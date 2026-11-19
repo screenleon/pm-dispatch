@@ -158,6 +158,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
+| CC-716 | 🟢 someday | **[gate 的 reviewer 發現沒有回流成確定性檢查，也不知道哪個 reviewer 值得派]** `gate stats` 已有每個 reviewer 的參與次數與「有發現的比例」；下一步是讓重複出現的發現能被歸類並提案成 lint／型別／測試，以及用比例資料檢討 tier 預設的 reviewer 名單。 | ops/gate | 2026-11-19 | — | P3 | design |
 
 ---
 
@@ -2934,3 +2935,17 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：新測試在舊程式失敗、在新程式通過，CI 全過。
 
 **See**: PR #803；[[CC-705]]。
+
+## CC-716 — gate 的 reviewer 發現沒有回流成確定性檢查 🟢 someday
+
+**Problem**：同一類問題被 reviewer 在不同 gate 重複指出（例如 DECISIONS 記錄的 `.gate-overrides.md` 四輪 `block-soft`、多次 CRLF／Windows 路徑類發現），但每次都是新的 reviewer session 重新推導，沒有機制把「已經被抓過 N 次」的發現變成 lint 規則、型別或 regression test。另一方面，tier 的預設 reviewer 名單（`core/policy/gate-tiers.tsv`）沒有任何資料說明每位 reviewer 在該 tier 的實際產出。
+
+**已有的基礎**：`pmctl gate stats` 的 `by_reviewer.<r>.participation`（`runs`、`finding_evidence_runs`、`runs_with_findings`），分母是讀得到發現的 gate，讀不到的不算「沒發現」。
+
+**Evidence boundary**：尚未對真實 state store 跑過新欄位，比例數字未知；n 太小時（例如某 reviewer 只有 3 次 evidence run）任何結論都不可靠。
+
+**Requirement**：(a) 先跑 `pmctl gate stats --json` 看各 reviewer、各 tier 的 `runs_with_findings / finding_evidence_runs`，並加上依 tier 分組；(b) 在 `gate_reviewer_result_v1` 的 finding 加一個可選的 `rule_candidate`（或 `category`）欄位，讓 reviewer 標記「這可以變成確定性檢查」，additive、不 bump schema_version；(c) `gate stats` 依該欄位聚合重複出現的類別，輸出「被指出 ≥ K 次、尚無對應檢查」的清單，作為開 lint 票的輸入，不自動產生規則；(d) 只有在 (a) 有足夠樣本時，才討論調整 tier 預設名單，且 hard-gate reviewer（security、risk、qa-tester）不因低比例被移除——它們的價值在於少數高嚴重度發現。
+
+**Done-when**：有一份真實資料的比例報告；`rule_candidate` 能被 reviewer 填寫並在 stats 聚合；至少一個重複類別被轉成確定性檢查並記錄來源。
+
+**See**: [[CC-685]]（gate 耗時）、`docs/review-model.md`、`docs/CONCEPTS.md`（把反覆出現的「不該那樣做」寫成 hook）。

@@ -13,6 +13,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - **Prompts arriving together start one background refresh on Ubuntu 26.04 as well (CC-705).** The refresh lock was a directory taken with `mkdir`. The uutils `mkdir` that Ubuntu 26.04 ships checks the path first and, when another process creates the directory between that check and its mkdir(2), still exits 0, so two prompts could both take the lock and start two refreshes. The lock and its reclaim fence are now won by a `claim` file created inside them with noclobber (`O_EXCL`); only the prompt that creates it starts the refresh.
 - **A detached gate waits the whole readiness timeout (CC-715).** `pmctl gate run` counted the timeout in whole-second ticks, so a wait that began late in a second ended up to one second early. With a 1-second timeout, a supervisor that had already died could be reported as "did not become ready" instead of "exited before readiness". The launcher now waits at least `PM_GATE_READY_TIMEOUT` seconds, and at most about one second more.
 
+### Changed
+
+- **`pmctl gate stats` shows how often each reviewer finds something (CC-716, first step).** Each `by_reviewer.<name>` now carries `participation`: `runs` (complete gates that list the reviewer), `finding_evidence_runs` (of those, gates whose findings could be read and include this reviewer) and `runs_with_findings` (of those, gates where it reported at least one finding). The text report prints `runs=N  with-findings=a/b`. The denominator is the evidence count, not `runs`, so a gate whose findings degraded to `unavailable` (no `reviewer_result_v1` block, or a malformed one) is counted as unknown rather than as a silent review. The field is additive; the existing `verdicts` and `findings` keys are unchanged. This is data for deciding which reviewers a tier should start, not a policy change: no reviewer is skipped because of it. Recording which findings recur and could become lint rules is the rest of CC-716.
+
 ## [0.11.0] — 2026-12-27
 
 ### Upgrading from v0.10.0
