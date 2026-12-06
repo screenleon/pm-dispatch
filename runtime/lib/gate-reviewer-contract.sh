@@ -23,6 +23,42 @@ verify_reviewer_artifact_hashes() {
   done
 }
 
+# gate_reviewer_settled_hashes <hash_cmd> <settle_seconds> <file> [...]
+# Issue #751: a reviewer process that exited non-zero (a timeout, a kill, a
+# crash) may still have written a complete report. Before such a report may be
+# verified, it must have stopped changing: print one line per file, in order,
+# holding its content hash when the file is a non-empty regular file whose
+# content is identical before and after one <settle_seconds> pause (one pause
+# for all files), and `unsettled` otherwise. This does not prove every
+# descendant of the reviewer has exited (native Windows cannot enumerate an
+# exited process's children); what follows does the rest: the verified copy
+# replaces the file, and the cross-reviewer tamper check compares that copy's
+# hash again before synthesis, so a later write through the path still fails
+# the gate closed.
+gate_reviewer_settled_hashes() {
+  local hash_cmd="$1" settle="$2" i
+  shift 2
+  local -a files=("$@") first=()
+  _gate_reviewer_settled_hash_one() {
+    [[ -f "$1" && -s "$1" && ! -L "$1" ]] || { printf 'unsettled\n'; return 0; }
+    # shellcheck disable=SC2086 # hash_cmd is the selected command plus fixed flags.
+    $hash_cmd < "$1" 2>/dev/null || printf 'unsettled\n'
+  }
+  for i in "${!files[@]}"; do
+    first[i]="$(_gate_reviewer_settled_hash_one "${files[$i]}")"
+  done
+  [[ "${#files[@]}" -eq 0 ]] || sleep "$settle"
+  local second
+  for i in "${!files[@]}"; do
+    second="$(_gate_reviewer_settled_hash_one "${files[$i]}")"
+    if [[ "${first[$i]}" != unsettled && "${first[$i]}" == "$second" ]]; then
+      printf '%s\n' "$second"
+    else
+      printf 'unsettled\n'
+    fi
+  done
+}
+
 # Validate a private copy: protocol verification can heal missing evidence.
 # Authenticate both the copy and the original against the post-exit baseline
 # before publishing that trusted transformation. Later checks use the digest

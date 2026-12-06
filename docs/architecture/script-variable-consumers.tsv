@@ -53,6 +53,9 @@ CODEX_GATE_STUB_*	CODEX_GATE_STUB_CONFLICTING_VERDICT	tests/shell/test-pr-gate.s
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_CROSS_TAMPER_REVIEWER	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_CROSS_TAMPER_VICTIM	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_DUPLICATE_HEADING	tests/shell/test-pr-gate.sh	test
+CODEX_GATE_STUB_*	CODEX_GATE_STUB_EXIT_AFTER_WRITE	tests/shell/test-pr-gate.sh	test
+CODEX_GATE_STUB_*	CODEX_GATE_STUB_EXIT_AFTER_WRITE_REVIEWER	tests/shell/test-pr-gate.sh	test
+CODEX_GATE_STUB_*	CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_FAIL_ONLY_FIRST	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_FAIL_REVIEWER	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_FRONTMATTER_FINAL	tests/shell/test-pr-gate.sh	test

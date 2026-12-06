@@ -143,6 +143,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-698 | ✅ closed 2026-11-06 | **[`pmctl artifacts list` 每筆 run 啟動多個外部程序，原生 Windows 約 0.18 秒/筆（issue #749）]** 60 筆約 11.8 秒、200 筆約 36 秒。改成批次 stat 取 mtime、用 bash 內建 `printf %()T` 轉時間，輸出逐字節不變；60 筆約 1.3 秒、200 筆約 2.1 秒。 | ops/portability | 2026-11-06 | feedback:2026-11-06 pr:#789 | P2 | hygiene | |
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 | CC-700 | 🔵 active | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
+| CC-701 | 🔵 active | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
 
 ---
 
@@ -2695,3 +2696,26 @@ symlink 或改名的 adapter 仍被拒絕。
 - 舊版本留下的、名稱沒有 `.staging` 的暫存 GO，仍然只能靠 `--consumer embedded` 拒絕。
 
 **See**: issue #750、#726、#736；[[CC-624]]（host refusal）、[[CC-620]]。
+
+## CC-701 — reviewer 行程失敗但報告完整時，先驗證報告再決定是否重跑 🔵 active
+
+**Problem**：issue #751（拆自 #726 B）。#726 的 QA reviewer 已寫出約 11 KB 報告，行程之後到 1260 秒上限被殺，gate 把它標成 transport failure，重跑又花了約 9 分鐘。
+
+**根因（main `5e9fc94`）**：parallel 路徑對 `wait` 非零的 reviewer 直接歸類為 `transport failure`（只先排除 sandbox 與 quota 兩種不可重試的情況），完全不看它留下的報告；重試回合也一樣，失敗的重試一律 `exhausted`。
+
+**修法**：
+- `gate_reviewer_settled_hashes`（`runtime/lib/gate-reviewer-contract.sh`）：對所有失敗 reviewer 的報告各算一次雜湊，暫停一次（預設 2 秒，`_PM_DISPATCH_GATE_REVIEWER_SETTLE_SECONDS`），再算一次；相同才算「停止變動」，否則 `unsettled`。
+- `pr-gate.sh` 第一回合：失敗 reviewer 若有報告且已停止變動，用該雜湊作基準跑與 exit 0 報告相同的 `gate_reviewer_protocol_verify_snapshot`；通過就接受（`accepted`，理由 `report complete after transport failure (exit N)`），不重跑。不通過仍是可重試的 transport failure，理由寫成 `transport failure: exit N; its report was still changing or unreadable` 或 `...; its report failed verification: <原因>`（stem 不變，所以重試資格與今天相同）。沒有報告時理由仍是 `transport failure`。
+- 重試回合：失敗的重試同樣以 settle 後的雜湊驗證，通過就 `recovered`；每個 reviewer 先重設 `GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR`，不再沿用前一個的錯誤。
+- 判定矩陣寫在 `docs/review-model.md`。
+
+**「writer 已停止」的界線**：settle 只證明內容在暫停期間沒變，不證明所有子行程都已結束（原生 Windows 無法列出已結束行程的子行程）。接受後由既有機制補上：驗證過的副本取代原檔，synthesis 前的 cross-reviewer tamper check 會再比一次雜湊，之後經由該路徑的寫入仍會讓 gate 失敗。
+
+**測試**：`test-pr-gate.sh` 的 `reviewer-recovery/report-after-transport-failure/{complete,retry-complete,still-writing,truncated,wrong-subject}`；stub 新增 `CODEX_GATE_STUB_EXIT_AFTER_WRITE[_REVIEWER|_SHAPE]`。三個 mutation（拿掉第一回合接受、拿掉 settle 暫停、拿掉重試回合接受）各讓對應案例失敗。
+
+**未做**：
+- sequential 模式不在範圍內（整份結果由一個 session 寫，失敗時沿用 CC-588 的重跑）。
+- 沒有在原生 Windows 上以真實逾時重現 #726（issue 驗收項 6）；fixture 的 pmctl shim 把非零 exit 都回報為 1，所以紀錄的 exit 值沒有在測試中固定。
+- QA reviewer 被殺時 QA helper 的測試證據是否完整，仍由既有的 QA evidence 檢查（[[CC-624]]）決定，本單不改。
+
+**See**: issue #751、#726、#736；[[CC-700]]、[[CC-588]]、[[CC-521]]。

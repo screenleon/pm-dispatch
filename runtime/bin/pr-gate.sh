@@ -3450,12 +3450,14 @@ RBRIEF_EOF
     FAILED_REVIEWERS=()
     TIMED_OUT_REVIEWERS=()
     REVIEWER_POST_WAIT_HASHES=()
+    declare -A REVIEWER_WAIT_EXIT=()
     for i in "${!DISPATCH_PIDS[@]}"; do
       pid="${DISPATCH_PIDS[$i]}"
       r="${REVIEWER_NAMES[$i]}"
       rf="${REVIEWER_OUTPUT_FILES[$i]}"
       _wait_exit=0
       wait "$pid" || _wait_exit=$?
+      REVIEWER_WAIT_EXIT["$r"]="$_wait_exit"
       if [[ "$_wait_exit" -ne 0 ]]; then
         [[ "$_wait_exit" -gt 128 ]] && TIMED_OUT_REVIEWERS+=("$r")
         FAILED_REVIEWERS+=("$r")
@@ -3476,7 +3478,29 @@ RBRIEF_EOF
     if [[ "${#FAILED_REVIEWERS[@]}" -gt 0 ]]; then
       printf 'Error: %d reviewer session(s) failed: %s\n' \
         "${#FAILED_REVIEWERS[@]}" "${FAILED_REVIEWERS[*]}" >&2
-      printf 'The failed reviewer session(s) are eligible for one bounded recovery attempt.\n' >&2
+      printf 'A failed session'"'"'s report is still accepted when it stopped changing and passes verification; otherwise the session is eligible for one bounded recovery attempt.\n' >&2
+    fi
+
+    # Issue #751: a reviewer whose process failed may still have written a
+    # complete report (#726: an 11 KB QA report, then a timeout and a nine-minute
+    # retry). Hash the report of every failed reviewer before and after one
+    # settle pause; only a report that stopped changing is verified below.
+    declare -A REVIEWER_SETTLED_HASH=()
+    _settle_names=()
+    _settle_files=()
+    for i in "${!REVIEWER_NAMES[@]}"; do
+      r="${REVIEWER_NAMES[$i]}"
+      if [[ "${REVIEWER_WAIT_EXIT[$r]:-0}" -ne 0 && -s "${REVIEWER_OUTPUT_FILES[$i]}" ]]; then
+        _settle_names+=("$r")
+        _settle_files+=("${REVIEWER_OUTPUT_FILES[$i]}")
+      fi
+    done
+    if [[ "${#_settle_files[@]}" -gt 0 ]]; then
+      mapfile -t _settled < <(gate_reviewer_settled_hashes "$_HASH_CMD" \
+        "${_PM_DISPATCH_GATE_REVIEWER_SETTLE_SECONDS:-2}" "${_settle_files[@]}")
+      for _si in "${!_settle_names[@]}"; do
+        REVIEWER_SETTLED_HASH["${_settle_names[$_si]}"]="${_settled[$_si]:-unsettled}"
+      done
     fi
 
     # Verify every reviewer wrote a non-empty output file -- a codex session can
@@ -3538,10 +3562,38 @@ RBRIEF_EOF
         gate_protocol_attempt_record reviewer "$r" 1 unrecoverable \
           "executor quota exhausted: ${_quota_line}" "$rf" || exit 2
       elif [[ " ${FAILED_REVIEWERS[*]:-} " == *" $r "* ]]; then
+        # Issue #751: the process failed. Accept its report only when the
+        # report stopped changing and passes the same verification as an
+        # exit-0 report (complete document, this attempt's file, this subject).
+        # Anything else stays a retryable transport failure, as before; the
+        # reason now says why a report that exists was not accepted.
+        _failed_exit="${REVIEWER_WAIT_EXIT[$r]:-1}"
+        _failed_reason="transport failure"
+        if [[ -s "$rf" ]]; then
+          _settled_hash="${REVIEWER_SETTLED_HASH[$r]:-unsettled}"
+          if [[ "$_settled_hash" == unsettled ]]; then
+            _failed_reason="transport failure: exit ${_failed_exit}; its report was still changing or unreadable"
+          elif gate_reviewer_protocol_verify_snapshot \
+              "$_HASH_CMD" "$_settled_hash" \
+              "$rf" "$r" "$SCOPE_MANIFEST_DIGEST" "$SCOPE_MANIFEST_PATH" true \
+              && reviewer_verdict="$(
+                _gate_reviewer_protocol_verdict_extract "$rf" "$r"
+              )"; then
+            REVIEWER_POST_WAIT_HASHES[i]="$GATE_REVIEWER_PROTOCOL_VERIFIED_HASH"
+            REVIEWER_VERDICTS+=("$reviewer_verdict")
+            say '  [reviewers] %s: process exited %s, but its report is complete and verified; accepted without a retry.\n' \
+              "$r" "$_failed_exit"
+            gate_protocol_attempt_record reviewer "$r" 1 accepted \
+              "report complete after transport failure (exit ${_failed_exit})" "$rf" || exit 2
+            continue
+          else
+            _failed_reason="transport failure: exit ${_failed_exit}; its report failed verification: ${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-<other>}"
+          fi
+        fi
         PROTOCOL_INVALID_OUTPUTS+=("$r")
-        PROTOCOL_INVALID_REASONS+=("transport failure")
+        PROTOCOL_INVALID_REASONS+=("$_failed_reason")
         gate_protocol_attempt_record reviewer "$r" 1 retryable-failure \
-          "transport failure" "$rf" || exit 2
+          "$_failed_reason" "$rf" || exit 2
       elif [[ ! -s "$rf" ]]; then
         PROTOCOL_INVALID_OUTPUTS+=("$r")
         PROTOCOL_INVALID_REASONS+=("missing reviewer result")
@@ -3743,9 +3795,11 @@ RETRY_RBRIEF_EOF
         _RETRY_WATCHDOG_PID=$!
 
         _RETRY_FAILED_PIDS=()
+        declare -A _RETRY_WAIT_EXIT=()
         for i in "${!_RETRY_PIDS[@]}"; do
           _retry_wait_exit=0
           wait "${_RETRY_PIDS[$i]}" || _retry_wait_exit=$?
+          _RETRY_WAIT_EXIT["${_RETRY_NAMES[$i]}"]="$_retry_wait_exit"
           if [[ "$_retry_wait_exit" -ne 0 ]]; then
             _RETRY_FAILED_PIDS+=("${_RETRY_NAMES[$i]}")
             _RETRY_POST_WAIT_HASHES+=("none")
@@ -3755,6 +3809,25 @@ RETRY_RBRIEF_EOF
         done
         kill "$_RETRY_WATCHDOG_PID" 2>/dev/null || true
         wait "$_RETRY_WATCHDOG_PID" 2>/dev/null || true
+
+        # Issue #751: as in the first round, a failed retry's report is
+        # verified only once it has stopped changing.
+        declare -A _RETRY_SETTLED_HASH=()
+        _settle_names=()
+        _settle_files=()
+        for i in "${!_RETRY_NAMES[@]}"; do
+          if [[ "${_RETRY_WAIT_EXIT[${_RETRY_NAMES[$i]}]:-0}" -ne 0 && -s "${_RETRY_OUTPUT_FILES[$i]}" ]]; then
+            _settle_names+=("${_RETRY_NAMES[$i]}")
+            _settle_files+=("${_RETRY_OUTPUT_FILES[$i]}")
+          fi
+        done
+        if [[ "${#_settle_files[@]}" -gt 0 ]]; then
+          mapfile -t _settled < <(gate_reviewer_settled_hashes "$_HASH_CMD" \
+            "${_PM_DISPATCH_GATE_REVIEWER_SETTLE_SECONDS:-2}" "${_settle_files[@]}")
+          for _si in "${!_settle_names[@]}"; do
+            _RETRY_SETTLED_HASH["${_settle_names[$_si]}"]="${_settled[$_si]:-unsettled}"
+          done
+        fi
 
         _retry_artifact_check_args=()
         for i in "${!_RETRY_OUTPUT_FILES[@]}"; do
@@ -3771,11 +3844,24 @@ RETRY_RBRIEF_EOF
         for i in "${!_RETRY_OUTPUT_FILES[@]}"; do
           r="${_RETRY_NAMES[$i]}"
           rf="${_RETRY_OUTPUT_FILES[$i]}"
-          if [[ " ${_RETRY_FAILED_PIDS[*]:-} " == *" $r "* ]] || \
+          _retry_baseline="${_RETRY_POST_WAIT_HASHES[$i]}"
+          _retry_exit="${_RETRY_WAIT_EXIT[$r]:-0}"
+          # Same reset as the first round (CC-545): never report the previous
+          # reviewer's verifier error as this one's reason.
+          GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR=""
+          if [[ "$_retry_exit" -ne 0 ]]; then
+            _retry_baseline="${_RETRY_SETTLED_HASH[$r]:-unsettled}"
+            if [[ "$_retry_baseline" == unsettled && -s "$rf" ]]; then
+              GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR="transport failure: exit ${_retry_exit}; its report was still changing or unreadable"
+            elif [[ "$_retry_baseline" == unsettled ]]; then
+              GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR="transport failure"
+            fi
+          fi
+          if [[ "$_retry_baseline" == unsettled ]] || \
              [[ " ${_RETRY_TAMPERED[*]:-} " == *" $r "* ]] || \
              [[ ! -s "$rf" ]] || \
              ! gate_reviewer_protocol_verify_snapshot \
-               "$_HASH_CMD" "${_RETRY_POST_WAIT_HASHES[$i]}" \
+               "$_HASH_CMD" "$_retry_baseline" \
                "$rf" "$r" "$SCOPE_MANIFEST_DIGEST" "$SCOPE_MANIFEST_PATH" true \
              || ! reviewer_verdict="$(_gate_reviewer_protocol_verdict_extract "$rf" "$r")"; then
             PROTOCOL_INVALID_OUTPUTS+=("$r")
@@ -3783,6 +3869,9 @@ RETRY_RBRIEF_EOF
               "${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-transport or protocol failure}" "$rf" || exit 2
             printf 'Error: retry still failed for %s\n' "$r" >&2
             continue
+          fi
+          if [[ "$_retry_exit" -ne 0 ]]; then
+            say '  [retry] %s: process exited %s, but its report is complete and verified.\n' "$r" "$_retry_exit"
           fi
           REVIEWER_VERDICTS+=("$reviewer_verdict")
           for j in "${!REVIEWER_NAMES[@]}"; do
