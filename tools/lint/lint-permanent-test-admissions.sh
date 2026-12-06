@@ -5,7 +5,7 @@
 #   - Permanent test admissions: <one line per finding whose remedy was a new
 #     permanent blocking test>
 #
-# commands/ship.md Step 3 requires this record at the point each gate finding is
+# commands/deliver.md Step 3 requires this record at the point each gate finding is
 # remediated; the prose reminder is not enough (three consecutive PRs omitted
 # it). This is the mechanical floor: it checks that the line is present and is
 # not `none` whenever the diff actually grew an existing suite. It does NOT
@@ -115,7 +115,7 @@ fail() { printf '%s: %s\n' "$self" "$1" >&2; }
 
 if [[ "$have_line" -ne 1 ]]; then
   fail "PR body is missing the 'Permanent test admissions:' line."
-  fail "  Add it from the commands/ship.md Step 4 template: one line per finding"
+  fail "  Add it from the commands/deliver.md Step 4 template: one line per finding"
   fail "  whose remedy was a new permanent blocking test, or 'none' if this PR"
   fail "  added no permanent test to a pre-existing suite."
   exit 1
@@ -183,7 +183,7 @@ if [[ "$no_claim" -eq 1 && "$new_fn_count" -gt 0 ]]; then
   fail "the admission record is '${admissions_claim:-<empty>}' but this PR adds ${new_fn_count} net-new"
   fail "  permanent test function(s) to pre-existing test file(s):"
   printf '    %s\n' "${changed_test_files[@]}" >&2
-  fail "  commands/ship.md Step 3 requires one line per finding whose remedy was a new"
+  fail "  commands/deliver.md Step 3 requires one line per finding whose remedy was a new"
   fail "  permanent blocking test -- naming the criteria met, or the alternative taken."
   fail "  (A brand-new test file is a feature's own contract and is exempt.)"
   exit 1

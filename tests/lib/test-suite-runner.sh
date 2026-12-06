@@ -149,8 +149,8 @@ SUITE_NAMES=(
   test-pmctl-memory
   test-pmctl-backlog
   test-pmctl-guard
-  test-pmctl-ship
-  test-pmctl-ship-finish
+  test-pmctl-deliver
+  test-pmctl-deliver-finish
   test-pmctl-worktree
   test-pmctl-discovery
   test-pre-release
@@ -287,8 +287,8 @@ declare -A SUITE_PATHS=(
   [test-pmctl-memory]="tests/shell/test-pmctl-memory.sh"
   [test-pmctl-backlog]="tests/shell/test-pmctl-backlog.sh"
   [test-pmctl-guard]="tests/shell/test-pmctl-guard.sh"
-  [test-pmctl-ship]="tests/shell/test-pmctl-ship.sh"
-  [test-pmctl-ship-finish]="tests/shell/test-pmctl-ship-finish.sh"
+  [test-pmctl-deliver]="tests/shell/test-pmctl-deliver.sh"
+  [test-pmctl-deliver-finish]="tests/shell/test-pmctl-deliver-finish.sh"
   [test-pmctl-worktree]="tests/shell/test-pmctl-worktree.sh"
   [test-pmctl-discovery]="tests/shell/test-pmctl-discovery.sh"
   [test-pre-release]="tests/shell/test-pre-release.sh"

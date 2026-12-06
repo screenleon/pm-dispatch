@@ -86,7 +86,7 @@ jobs:
         suite:
           - test-pmctl-memory
           - test-pmctl-pm
-          - test-pmctl-ship-finish
+          - test-pmctl-deliver-finish
           - test-host-write-parity
           - test-host-manifest
           - test-lint-model-aliases
@@ -886,19 +886,19 @@ jobs:
       - name: pmctl worktree regression suite
         run: bash tests/shell/test-pmctl-worktree.sh
 
-  test-pmctl-ship:
+  test-pmctl-deliver:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: pmctl ship regression suite
-        run: bash tests/shell/test-pmctl-ship.sh
+      - name: pmctl deliver regression suite
+        run: bash tests/shell/test-pmctl-deliver.sh
 
-  test-pmctl-ship-finish:
+  test-pmctl-deliver-finish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: pmctl ship finish regression suite
-        run: bash tests/shell/test-pmctl-ship-finish.sh
+      - name: pmctl deliver finish regression suite
+        run: bash tests/shell/test-pmctl-deliver-finish.sh
 
   lint-backlog:
     runs-on: ubuntu-latest

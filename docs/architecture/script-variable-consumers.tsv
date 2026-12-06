@@ -543,9 +543,9 @@ TMPDIR	TMPDIR	runtime/lib/install-receipt.sh	production
 TMPDIR	TMPDIR	runtime/lib/memory.sh	production
 TMPDIR	TMPDIR	runtime/lib/pmctl-artifacts.sh	production
 TMPDIR	TMPDIR	runtime/lib/pmctl-context.sh	production
+TMPDIR	TMPDIR	runtime/lib/pmctl-deliver.sh	production
 TMPDIR	TMPDIR	runtime/lib/pmctl-gate.sh	production
 TMPDIR	TMPDIR	runtime/lib/pmctl-pm.sh	production
-TMPDIR	TMPDIR	runtime/lib/pmctl-ship.sh	production
 TMPDIR	TMPDIR	runtime/lib/pmctl-time.sh	production
 TMPDIR	TMPDIR	runtime/lib/portable.sh	production
 TMPDIR	TMPDIR	tools/eval/gate-test-gap-live-eval.sh	production

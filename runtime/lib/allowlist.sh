@@ -25,7 +25,7 @@ dispatch_allowlist_entries() {
   # A headless `claude` dispatch (adapters/claude/dispatch.sh) always runs
   # with --permission-mode acceptEdits or stricter (isolation-map.yaml) --
   # acceptEdits auto-approves file EDITS but, empirically (confirmed via a
-  # real CC-441 ship --parallel dispatch), NOT Bash tool calls: a headlessly
+  # real CC-441 deliver --parallel dispatch), NOT Bash tool calls: a headlessly
   # dispatched executor asking "need user approval to run `pmctl gate run`"
   # has no approver and stalls until timeout.
   #
@@ -33,8 +33,8 @@ dispatch_allowlist_entries() {
   # dispatched lane's PATH resolves via this file's own adapter/*.sh
   # symlink-into-~/.local/bin install step, and the `bash cli/pmctl` form
   # used when invoking from inside the repo checkout) rather than pinned to
-  # the two specific subcommands the ship contract happens to need
-  # (`gate run` / `ship finish`). `pmctl` itself is the trusted, audited
+  # the two specific subcommands the deliver contract happens to need
+  # (`gate run` / `deliver finish`). `pmctl` itself is the trusted, audited
   # entry point -- every subcommand goes through brief-validate, guard
   # checks, and/or a manifest-tracked state mutation (worktree
   # create/remove, dispatch run, gate run, backlog archive, artifacts gc);
@@ -44,9 +44,9 @@ dispatch_allowlist_entries() {
   # different call than the raw `git push`/`gh pr create` widening pr-gate's
   # security/risk reviewers correctly blocked in an earlier draft of this
   # file (do not re-introduce a raw `Bash(git push:*)`/`Bash(gh *:*)` entry;
-  # push/PR must stay behind a wrapper like `pmctl ship finish` that
+  # push/PR must stay behind a wrapper like `pmctl deliver finish` that
   # constrains the exact form, e.g. no --force, no ref deletion, branch ==
-  # feat/<ticket-id> only -- pmctl-ship.sh:pmctl_ship_finish enforces this).
+  # feat/<ticket-id> only -- pmctl-deliver.sh:pmctl_deliver_finish enforces this).
   printf 'Bash(pmctl:*)\n'
   printf 'Bash(bash cli/pmctl:*)\n'
 }

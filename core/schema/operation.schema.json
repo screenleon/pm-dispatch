@@ -6,7 +6,7 @@
   "properties": {
     "schema_version": {"const": 1},
     "id": {"type": "string", "pattern": "^op-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{6}$"},
-    "kind": {"enum": ["gate", "ship", "task"]},
+    "kind": {"enum": ["gate", "deliver", "task", "ship"], "$comment": "ship is the pre-CC-702 name of deliver; records written before the rename keep it"},
     "working_dir": {"type": "string", "pattern": "^/"},
     "executor": {"type": ["string", "null"]},
     "state": {"enum": ["running", "cancelling", "completed", "failed", "cancelled", "indeterminate"]},

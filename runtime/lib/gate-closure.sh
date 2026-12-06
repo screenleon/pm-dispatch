@@ -68,7 +68,7 @@ _gate_closure_subject_json() {
 # gate_remediation_closure_publish <result> <assurance> <closure> [full-result] [ticket-ref]
 #
 # Gate calls this without a full result and therefore publishes a
-# non-authorizing closure. Ship calls it with the authoritative full-suite
+# non-authorizing closure. Deliver calls it with the authoritative full-suite
 # artifact and publishes a new immutable closure that can authorize release.
 # Both producers use this one builder so their evidence shape cannot drift.
 gate_remediation_closure_publish() {
@@ -275,7 +275,7 @@ gate_remediation_closure_publish() {
   fi
 
   # These are producer-owned facts: Gate verification is the focused check;
-  # ship adds the authoritative full suite. They are never inferred from prose.
+  # deliver adds the authoritative full suite. They are never inferred from prose.
   # digested here (not in the jq arguments: a command substitution in argument position drops its
   # status and would record an empty artifact_sha256)
   local result_sha_final

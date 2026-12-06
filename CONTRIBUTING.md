@@ -42,13 +42,13 @@ chore(cc-###): short summary
 Before opening a PR:
 
 The authoritative maintainer sequence and failure loop are defined in
-[`/ship` Steps 2.5–3.5](commands/ship.md#step-25--refactorreuse-audit).
+[`/deliver` Steps 2.5–3.5](commands/deliver.md#step-25--refactorreuse-audit).
 
-1. Use affected tests during implementation, then complete `/ship` Step 2.5's
+1. Use affected tests during implementation, then complete `/deliver` Step 2.5's
    refactor/reuse audit.
 2. Run `/pr-gate` in the main thread.
-3. Address findings and apply `/ship` Step 3's conditional recheck rule.
-4. After GO, complete `/ship` Step 3.5's authoritative full-suite check.
+3. Address findings and apply `/deliver` Step 3's conditional recheck rule.
+4. After GO, complete `/deliver` Step 3.5's authoritative full-suite check.
 5. Confirm the final checklist in your PR description.
 
 [`/pr-gate` skill](commands/pr-gate.md) is the hard-gate review entry point and is documented alongside the same execution patterns in [`docs/dispatch-brief.md`](docs/dispatch-brief.md).
@@ -119,7 +119,7 @@ bash tests/bin/run-all-tests.sh
 ```
 
 For full-suite failures and re-gating, follow the authoritative loop in
-[`/ship` Step 3.5](commands/ship.md#step-35--authoritative-full-suite).
+[`/deliver` Step 3.5](commands/deliver.md#step-35--authoritative-full-suite).
 
 This runs all suites (hooks, install, portable, pr-gate, usage, pm-scripts, etc.) and
 prints a pass/fail/skip summary. For a focused run on one suite, invoke it directly,

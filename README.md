@@ -194,14 +194,14 @@ router and [`cli/commands.tsv`](cli/commands.tsv).
 - `worktree list` — List managed worktrees. [experimental; JSON: true; mutating: false]
 - `worktree remove` — Remove a managed worktree. [experimental; JSON: false; mutating: true]
 - `worktree gc` — Remove stale managed worktree records. [experimental; JSON: false; mutating: true]
-- `ship` — Run the ticket delivery workflow. [experimental; JSON: false; mutating: true]
-- `ship prepare` — Prepare a ticket delivery run. [experimental; JSON: false; mutating: true]
-- `ship finish` — Finish a prepared ticket delivery run. [experimental; JSON: false; mutating: true]
-- `ship --parallel` — Run multiple ticket delivery workflows. [experimental; JSON: false; mutating: true]
-- `ship status` — Show and refresh a parallel ship run. [experimental; JSON: true; mutating: true]
-- `ship list` — List and refresh completed parallel ship runs. [experimental; JSON: true; mutating: true]
-- `ship cancel` — Cancel a ship parent operation and only its recorded child runs. [experimental; JSON: false; mutating: true]
-- `ship reconcile` — Reconcile a ship operation from trusted child terminal claims. [experimental; JSON: false; mutating: true]
+- `deliver` — Run the ticket delivery workflow. [experimental; JSON: false; mutating: true]
+- `deliver prepare` — Prepare a ticket delivery run. [experimental; JSON: false; mutating: true]
+- `deliver finish` — Finish a prepared ticket delivery run. [experimental; JSON: false; mutating: true]
+- `deliver --parallel` — Run multiple ticket delivery workflows. [experimental; JSON: false; mutating: true]
+- `deliver status` — Show and refresh a parallel deliver run. [experimental; JSON: true; mutating: true]
+- `deliver list` — List and refresh completed parallel deliver runs. [experimental; JSON: true; mutating: true]
+- `deliver cancel` — Cancel a deliver parent operation and only its recorded child runs. [experimental; JSON: false; mutating: true]
+- `deliver reconcile` — Reconcile a deliver operation from trusted child terminal claims. [experimental; JSON: false; mutating: true]
 - `trace tail` — Read normalized project events. [experimental; JSON: true; mutating: false]
 - `run-stats` — Per-adapter run outcome distribution from events.jsonl. [experimental; JSON: true; mutating: false]
 - `time` — Measure how long a command takes and where the time goes (cold/warm, p50/p95, phases). [experimental; JSON: true; mutating: false]
@@ -277,7 +277,7 @@ Slash commands installed into `~/.claude/commands/`. One line per file; see each
 - **/pm** — Route a request to the `project-pm` agent.
 - **/pr-gate** — Run the tiered pre-PR review pipeline on the current branch.
 - **/pre-impl** — Pre-implementation design review: define boundaries, dependencies, and change seams before writing any code.
-- **/ship** — Take one explicit backlog ticket from implementation through pr-gate to an open PR, without stopping for step-by-step confirmation.
+- **/deliver** — Take one explicit backlog ticket from implementation through pr-gate to an open PR, without stopping for step-by-step confirmation.
 - **/spike** — Run a spike investigation: plan angles, fan out one agent per angle, synthesize a committed `docs/spikes/<id>.md` decision file.
 - **/discover** — Divergent-mode opportunity scan: reads backlog + decisions + milestones and outputs a ranked leverage list for milestone planning.
 - **/research** — Grounded external research: anchor on internal memory/decisions, ask a directioning question, fetch external methods, then filter them against internal constraints into a feasibility list.

@@ -1,6 +1,6 @@
 {
   "title": "Verified publish assessment",
-  "description": "The single immutable assessment consumed by ship publication surfaces.",
+  "description": "The single immutable assessment consumed by deliver publication surfaces.",
   "type": "object",
   "required": [
     "kind",

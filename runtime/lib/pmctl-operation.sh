@@ -80,10 +80,10 @@ _pmctl_operation_dir() {
   printf '%s/operations/%s\n' "${project_dir%/}" "$operation_id"
 }
 
-# pmctl_operation_create <repo-root> <work-dir> <gate|ship|task> [executor]
+# pmctl_operation_create <repo-root> <work-dir> <gate|deliver|task> [executor]
 pmctl_operation_create() {
   local repo_root="$1" work_dir="$2" kind="$3" executor="${4:-}" id ts json attempt rc
-  [[ "$kind" =~ ^(gate|ship|task)$ ]] && _pmctl_operation_is_absolute_dir "$work_dir" && [[ -d "$work_dir" ]] || return 2
+  [[ "$kind" =~ ^(gate|deliver|task)$ ]] && _pmctl_operation_is_absolute_dir "$work_dir" && [[ -d "$work_dir" ]] || return 2
   _pmctl_operation_load_writer "$repo_root" || return 2
   # Timestamp-plus-random IDs make collisions extraordinarily unlikely, but
   # creation must still be non-destructive if one does occur.
@@ -124,11 +124,11 @@ pmctl_operation_attach_child() {
 }
 
 _pmctl_operation_usage() {
-  printf 'usage: pmctl <gate|ship|task> cancel <operation-id> --cd <work_dir> [--grace <seconds>]\n' >&2
+  printf 'usage: pmctl <gate|deliver|task> cancel <operation-id> --cd <work_dir> [--grace <seconds>]\n' >&2
 }
 
 _pmctl_operation_reconcile_usage() {
-  printf 'usage: pmctl <gate|ship|task> reconcile <operation-id> --cd <work_dir>\n' >&2
+  printf 'usage: pmctl <gate|deliver|task> reconcile <operation-id> --cd <work_dir>\n' >&2
 }
 
 # Operation records live in the machine-local state store, so an id copied from
@@ -171,6 +171,9 @@ _pmctl_operation_validate_record() {
   [[ -f "$record" ]] || return 5
   json="$(jq -c . "$record")" || return 2
   kind="$(jq -r '.kind // ""' <<<"$json")"
+  # `deliver` was called `ship` before CC-702; a record written by an older
+  # version keeps that kind and still belongs to `pmctl deliver cancel|reconcile`.
+  [[ "$kind" == ship && "$expected_kind" == deliver ]] && kind=deliver
   owner="$(jq -r '.working_dir // ""' <<<"$json")"
   # Compare canonicalized forms: on native Windows Git Bash the caller's
   # path and the record's stored path can both be valid but differently

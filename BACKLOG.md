@@ -144,6 +144,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 | CC-700 | ✅ closed 2026-12-06 | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
+| CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 
 ---
@@ -2720,6 +2721,29 @@ symlink 或改名的 adapter 仍被拒絕。
 - QA reviewer 被殺時 QA helper 的測試證據是否完整，仍由既有的 QA evidence 檢查（[[CC-624]]）決定，本單不改。
 
 **See**: issue #751、#726、#736；[[CC-700]]、[[CC-588]]、[[CC-521]]。
+
+## CC-702 — `/ship` 改名為 `/deliver`，`pmctl ship` 改為 `pmctl deliver` 🔵 active
+
+**Problem**：Claude Code 新增內建的 `/ship`（commit、push、開 PR 並盯到合併），和本 repo 的 `commands/ship.md` 同名；內建的優先，使用者看到「Not loaded: your /ship」，本 repo 的 `/ship` 不再載入。每個升級 Claude Code 的 pm-dispatch 使用者都會遇到。
+
+**決定（使用者，2026-12-06）**：
+- 新名稱 `deliver`。Codex CLI 0.174.0 沒有 `deliver` 子命令或斜線指令（搜尋主程式字串：內建斜線指令的說明文字找得到，`deliver` 只出現在 `delivery` 欄位名）；Claude Code 目前沒有內建 `/deliver`。
+- `pmctl ship` 直接移除，不留過渡別名：`pmctl ship ...` 現在是未知命令，錯誤訊息的建議改成同樣參數的 `deliver ...`（原本會建議拼字最近的 `state status`）。
+- 內部名稱一起改，讀取時相容舊名稱。
+
+**改了什麼**：
+- `commands/ship.md` → `commands/deliver.md`；`runtime/lib/pmctl-ship{,-parallel}.sh` → `pmctl-deliver{,-parallel}.sh`；`tests/shell/test-pmctl-ship{,-finish}.sh` → `test-pmctl-deliver{,-finish}.sh`；函式、變數、訊息、CI job、`cli/commands.tsv`、README 指令清單、現行文件一併改。
+- 寫到磁碟的名稱：lane 完成標記 `.pm-dispatch-deliver-finish.json`、追蹤檔 `deliver-lanes.jsonl`、`deliver-partial-<ticket>.json`、`.pm-dispatch/test-results/deliver-*.json`、operation kind `deliver`、自動 commit 的前綴 `deliver:`。
+- 舊資料相容：完成標記與 partial 紀錄先找新名、再找舊名；`ship-lanes.jsonl` 在第一次查詢時以 `mv -n` 改成新名（不會覆蓋已存在的新檔）；operation kind `ship` 的紀錄由 `deliver cancel|reconcile` 接手，其他 kind 不接受（`core/schema/operation.schema.json` 的 enum 保留 `ship`）；Gate subject 與 dirty-tree 檢查把兩個名字的完成標記都排除，所以升級前後的 fingerprint 相同。
+- 刻意不改：lane id 的雜湊前綴 `ship-lane-v1`／`ship-lane-legacy-v1`（改了會讓已記錄的 lane id 對不上）；CC-442 之前的 `ship-parallel.jsonl` 照舊只提示不讀。
+- `install.sh` 移除指向 `commands/ship.md` 的舊連結。
+- 歷史紀錄（BACKLOG 舊條目、CHANGELOG 舊版、DECISIONS、MILESTONES、spikes、audits、notes）保持原文。
+
+**測試**：`test-pmctl-deliver.sh` 新增 3 個案例（升級後 `deliver list` 讀到舊追蹤檔與舊完成標記；舊檔不覆蓋、不遮蔽新檔；舊完成標記不算 subject 也不算 dirty）；`test-pmctl-operation.sh` 新增 `ship` kind 紀錄由 deliver 接手、gate 拒絕；`test-install.sh` 的舊連結案例加上 `ship.md`；`test-pmctl-discovery.sh` 新增 `pmctl ship` 失敗並建議 `deliver`。
+
+**升級後使用者要做的事**：在每個安裝點（Windows、WSL）`git pull` 後重跑 `bash install.sh`；自己寫的腳本把 `pmctl ship` 改成 `pmctl deliver`。
+
+**See**：Claude Code 啟動訊息「Not loaded: your /ship」；[[CC-442]]、[[CC-443]]。
 
 ## CC-703 — 原生 Windows 背景 dispatch 收到被改寫的 `PM_*` 路徑；test-pmctl-ship 三個案例在 main 也失敗 🔵 active
 

@@ -28,7 +28,7 @@ done
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
 
 HEADER="# Claude agent / codex output — not for VCS or Docker"
-# pm-dispatch's own output comes from the one list the gate and ship use; .agents/ is the
+# pm-dispatch's own output comes from the one list the gate and deliver use; .agents/ is the
 # Codex-side directory, not pm-dispatch's output, so it stays listed here.
 # shellcheck source=runtime/lib/artifact-paths.sh
 # shellcheck disable=SC1091

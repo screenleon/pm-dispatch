@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Regression tests for `pmctl ship finish` and its gate/publish-assessment/
+# Regression tests for `pmctl deliver finish` and its gate/publish-assessment/
 # closure pipeline (including CC-584's dispatched-lane auto-commit). Split
-# out of `test-pmctl-ship.sh` (the dispatch/lifecycle half) in CC-584 gate
+# out of `test-pmctl-deliver.sh` (the dispatch/lifecycle half) in CC-584 gate
 # round 7 purely so each half completes within the QA harness's per-suite
 # timeout; the two files share the same fixtures verbatim by design -- keep
 # them in sync if a shared helper changes.
@@ -44,7 +44,7 @@ export XDG_RUNTIME_DIR="$_TEST_XDG_RUNTIME_DIR"
 # shared fixture root.
 trap 'if [[ "${BASHPID:-}" == "$$" ]]; then rm -rf "$tmp_root"; fi' EXIT
 
-# Fake codex AND claude on PATH so `pmctl ship --parallel` (detached
+# Fake codex AND claude on PATH so `pmctl deliver --parallel` (detached
 # dispatch; default adapter is `claude`, overridable with --adapter) never
 # shells out to a REAL executor CLI during this suite -- CC-441's lanes
 # launch a detached background supervisor that execs the adapter binary a
@@ -91,7 +91,7 @@ make_work_repo() {
   git -C "$path" config user.email test@example.com
   git -C "$path" config user.name test
   {
-    printf '## %s -- mock ticket for ship-parallel tests %s\n\n' "$ticket" "🔵 active"
+    printf '## %s -- mock ticket for deliver-parallel tests %s\n\n' "$ticket" "🔵 active"
     printf 'Problem: %s\n\nRequirement: %s\n\nDependencies: none.\n' "$problem" "$requirement"
   } > "$path/BACKLOG.md"
   printf '.pm-dispatch/\n' > "$path/.gitignore"
@@ -226,7 +226,7 @@ pmctl_gate_verify() {\
 ' "$path/cli/pmctl"
   # These CLI fixtures replace the external Gate path, so replace its closure
   # publisher too. The real publisher is covered by pr-gate integration tests.
-  cat >> "$path/runtime/lib/pmctl-ship.sh" <<'FIXTURE'
+  cat >> "$path/runtime/lib/pmctl-deliver.sh" <<'FIXTURE'
 gate_remediation_closure_publish() {
   printf '%s\n' '{}' > "$3"
   printf '%s\n' "$3"
@@ -235,7 +235,7 @@ gate_remediation_closure_publish() {
 gate_publish_assessment_build() {
   local output="$1" head tree
   head="$(git -C "$work_dir" rev-parse HEAD)"
-  tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$head")"
+  tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$head")"
   jq -n --arg head "$head" --arg tree "$tree" '
     {kind:"gate_publish_assessment_v1",schema_version:1,ticket:"CC-9001",
      subject:{repository_key:("a"*64),base_commit:("b"*40),head_commit:$head,tree_fingerprint:$tree},
@@ -307,7 +307,7 @@ run_finish_with_fake_gate() {
   gate_publish_assessment_build() {
       local output="$1" head tree _jq_prog
       head="$(git -C "$work_dir" rev-parse HEAD)"
-      tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$head")"
+      tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$head")"
       # A real temp file, not `-f /dev/stdin` off a heredoc (CC-588): on
       # native Windows Git Bash, jq opening its own stdin via
       # /proc/self/fd/0 to read a heredoc-backed filter program fails with
@@ -340,24 +340,24 @@ JQ
       esac
       return 0
     }
-    pmctl_ship_after_assessment_verify() {
+    pmctl_deliver_after_assessment_verify() {
       [[ "${PM_TEST_ASSESSMENT_REPLACE:-}" == 1 ]] || return 0
       printf "post-verification assessment replacement\n" > "$work_dir/post-assessment-replacement.txt"
       git -C "$work_dir" add post-assessment-replacement.txt
       git -C "$work_dir" -c user.email=test@example.com -c user.name=test commit -q -m post-assessment-replacement
       local forged_head forged_tree replacement
       forged_head="$(git -C "$work_dir" rev-parse HEAD)"
-      forged_tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$forged_head")"
+      forged_tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$forged_head")"
       replacement="$1.replacement"
       jq --arg head "$forged_head" --arg tree "$forged_tree" \
         '"'"' .subject.head_commit=$head | .subject.tree_fingerprint=$tree '"'"' "$1" > "$replacement" &&
         mv -- "$replacement" "$1"
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
     if [[ "${PM_TEST_FAIL_RECOVERY_RECORD:-}" == 1 ]]; then
-      _pmctl_ship_partial_record_write() { return 1; }
+      _pmctl_deliver_partial_record_write() { return 1; }
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id" "$@"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id" "$@"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$verdict" "$@"
 }
 
@@ -425,11 +425,11 @@ run_finish_with_real_publish_assessment() {
       '\''
     }
 
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_verify_full_suite() {
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_verify_full_suite() {
       local full="$work_dir/.pm-dispatch/test-results/full-result.json"
       jq -n --arg subject "$subject" '\''{kind:"pm_test_result_v2",contract:"full",authoritative:true,status:"pass",aggregate:{status:"pass"},exit_code:0,tree_fingerprint:$subject}'\'' > "$full"
-      PMCTL_SHIP_FULL_RESULT_FILE="$full"
+      PMCTL_DELIVER_FULL_RESULT_FILE="$full"
     }
     # real-closure mode leaves the real gate_remediation_closure_verify (sourced
     # transitively via gate-publish.sh above) live, so this harness proves the
@@ -464,7 +464,7 @@ JQ
         printf "%s\n" "$output"
       }
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$mode" "$body_file"
 }
 
@@ -517,7 +517,7 @@ run_real_publish_assessment_verify() {
 
 independent_fixed_tree_fingerprint() {
   local repo_root="$1" head_commit="$2" manifest entry metadata path mode object digest
-  manifest="$(mktemp "${TMPDIR:-/tmp}/ship-independent-tree.XXXXXX")" || return 2
+  manifest="$(mktemp "${TMPDIR:-/tmp}/deliver-independent-tree.XXXXXX")" || return 2
   while IFS= read -r -d '' entry; do
     metadata="${entry%%$'\t'*}"
     path="${entry#*$'\t'}"
@@ -558,8 +558,8 @@ run_finish_with_no_result_line() {
   bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"
     pmctl_gate_run() { printf "some unrelated gate output, no result line\n"; return 1; }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id"
 }
 
@@ -573,36 +573,36 @@ run_finish_with_broken_shared_verifier() {
       printf "Final: GO\n" > "$result_file"
       printf "result: %s\n" "$result_file"
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
     if [[ "$verifier_mode" == malformed ]]; then
       pmctl_gate_verify() { printf "{\"kind\":\"unexpected\"}\n"; }
     else
       unset -f pmctl_gate_verify 2>/dev/null || true
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$verifier_mode"
 }
 
-run_ship_parallel_capture_dispatch_argv() {
+run_deliver_parallel_capture_dispatch_argv() {
   local store="$1" work_dir="$2" ticket_id="$3"
   shift 3
   local argv_file="$tmp_root/captured-dispatch-argv.$$"
   rm -f "$argv_file"
   PM_DISPATCH_STATE_ROOT="$store" ARGV_CAPTURE_FILE="$argv_file" bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"; shift 3
-    for lib in portable state-writer state-paths pmctl-worktree pmctl-ship pmctl-ship-parallel; do
+    for lib in portable state-writer state-paths pmctl-worktree pmctl-deliver pmctl-deliver-parallel; do
       # shellcheck disable=SC1090
       . "$repo_root/runtime/lib/$lib.sh"
     done
     pmctl_dispatch_run() {
       shift
       printf "%s\n" "$@" > "$ARGV_CAPTURE_FILE"
-      # Preserve the public detached-run identifier contract: ship now records
+      # Preserve the public detached-run identifier contract: deliver now records
       # the returned id as an operation child, so a deliberately malformed
       # mock id would correctly be rejected before it reaches tracking.
       printf "run-20260724T000000Z-abcdef\n"
     }
-    pmctl_ship_parallel_run "$repo_root" "$work_dir" "$ticket_id" "$@"
+    pmctl_deliver_parallel_run "$repo_root" "$work_dir" "$ticket_id" "$@"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$@"
   cat "$argv_file" 2>/dev/null
 }
@@ -640,11 +640,11 @@ write_dispatched_lane_tracking_entry() {
       operation_id:"",operation_work_dir:"",adapter:$adapter,status:"running",
       created_ts:"2026-01-01T00:00:00Z",lane_id:"lane-test-fixture",
       declared_paths:$declared_paths}' \
-    >> "$reg_dir/ship-lanes.jsonl"
+    >> "$reg_dir/deliver-lanes.jsonl"
 }
 
 case_publish_assessment_binds_closure_and_full_suite() {
-  local name="ship publish assessment: closure and full suite must bind to the Gate subject"
+  local name="deliver publish assessment: closure and full suite must bind to the Gate subject"
   should_run "$name" || return 0
   local dir gate assurance closure full assessment out err status=0
   dir="$tmp_root/publish-assessment-bind"
@@ -684,7 +684,7 @@ case_publish_assessment_binds_closure_and_full_suite() {
 }
 
 case_publish_assessment_route_follows_reviewed_subject() {
-  local name="ship publish assessment: route follows the subject the primary review examined"
+  local name="deliver publish assessment: route follows the subject the primary review examined"
   should_run "$name" || return 0
   local final_fp same_fp other_fp row primary targeted expected actual dir n=0 bad=""
   final_fp="$(printf 'b%.0s' {1..64})"
@@ -717,29 +717,29 @@ case_publish_assessment_route_follows_reviewed_subject() {
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "route mismatches:$bad"; fi
 }
 
-case_ship_subject_fingerprint_requires_canonical_helper() {
-  local name="ship subject fingerprint requires canonical Gate helper"
+case_deliver_subject_fingerprint_requires_canonical_helper() {
+  local name="deliver subject fingerprint requires canonical Gate helper"
   should_run "$name" || return 0
-  local work="$tmp_root/ship-canonical-subject-helper" status=0
+  local work="$tmp_root/deliver-canonical-subject-helper" status=0
   make_work_repo "$work" "CC-9001"
   bash -c '
     repo_root="$1"; work_dir="$2"
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
     unset -f _gate_subject_tree_fingerprint
-    _pmctl_ship_tree_fingerprint "$work_dir" committed_head HEAD
+    _pmctl_deliver_tree_fingerprint "$work_dir" committed_head HEAD
   ' _ "$REPO_ROOT" "$work" >/dev/null 2>&1 || status=$?
   if [[ "$status" -ne 0 ]]; then
     pass "$name"
   else
-    fail "$name" "ship accepted a missing canonical subject helper"
+    fail "$name" "deliver accepted a missing canonical subject helper"
   fi
 }
 
-case_ship_subject_fingerprint_matches_independent_gate_oracle() {
-  local name="ship subject fingerprint matches independent Gate oracle and mutation contract"
+case_deliver_subject_fingerprint_matches_independent_gate_oracle() {
+  local name="deliver subject fingerprint matches independent Gate oracle and mutation contract"
   should_run "$name" || return 0
   local work head expected baseline mode_changed link_changed content_changed excluded status=0
-  work="$tmp_root/ship-independent-subject-oracle"
+  work="$tmp_root/deliver-independent-subject-oracle"
   make_work_repo "$work" "CC-9001"
   printf 'regular fixture\n' > "$work/regular.txt"
   printf '#!/usr/bin/env bash\nprintf executable\\n\n' > "$work/run.sh"
@@ -1054,7 +1054,7 @@ case_subject_fingerprint_accepts_an_empty_listing() {
 }
 
 case_publish_assessment_rejects_existing_destination() {
-  local name="ship publish assessment: existing destination is not overwritten"
+  local name="deliver publish assessment: existing destination is not overwritten"
   should_run "$name" || return 0
   local dir status=0 before after
   dir="$tmp_root/publish-assessment-existing"
@@ -1072,7 +1072,7 @@ case_publish_assessment_rejects_existing_destination() {
 }
 
 case_publish_assessment_and_closure_are_concurrent_no_replace() {
-  local name="ship publish artifacts: concurrent writers have one immutable winner"
+  local name="deliver publish artifacts: concurrent writers have one immutable winner"
   should_run "$name" || return 0
   local assessment_dir closure_dir pid_a pid_b status_a status_b initial_success reuse_count
   assessment_dir="$tmp_root/publish-assessment-concurrent"
@@ -1142,7 +1142,7 @@ case_publish_assessment_and_closure_are_concurrent_no_replace() {
 }
 
 case_publish_assessment_verify_rejects_malformed_artifacts() {
-  local name="ship publish assessment: verifier rejects malformed required fields, unknown fields, and artifact paths"
+  local name="deliver publish assessment: verifier rejects malformed required fields, unknown fields, and artifact paths"
   should_run "$name" || return 0
   local dir assessment mutation status=0 variant
   dir="$tmp_root/publish-assessment-verify-negative"
@@ -1178,7 +1178,7 @@ case_publish_assessment_verify_rejects_malformed_artifacts() {
 }
 
 case_targeted_closure_requires_initial_finding_ledger() {
-  local name="ship closure: targeted GO must cover every initial blocker"
+  local name="deliver closure: targeted GO must cover every initial blocker"
   should_run "$name" || return 0
   local dir initial target assurance scope full closure scope_sha status=0
   dir="$tmp_root/targeted-closure-ledger"
@@ -1191,7 +1191,7 @@ case_targeted_closure_requires_initial_finding_ledger() {
     printf 'Final: NO-GO\n```synthesis_result_v1\n'
     jq -n '{kind:"gate_synthesis_result_v1",findings_union:[
       {id:"risk-reviewer-F001",origin:"diff_caused",hard_gate_class:"hard_block",source:{path:"runtime/lib/gate-closure.sh",line:145,symbol:"gate_remediation_closure_publish"}},
-      {id:"qa-tester-F001",origin:"diff_caused",hard_gate_class:"hard_block",source:{path:"tests/shell/test-pmctl-ship.sh",line:1,symbol:"concurrency"}}],selected_reviewers:["risk-reviewer","qa-tester"]}'
+      {id:"qa-tester-F001",origin:"diff_caused",hard_gate_class:"hard_block",source:{path:"tests/shell/test-pmctl-deliver.sh",line:1,symbol:"concurrency"}}],selected_reviewers:["risk-reviewer","qa-tester"]}'
     printf '```\n'
   } > "$initial"
   jq -n --arg scope_sha "$scope_sha" '{subject:{repository_key:("a"*64),base_commit:("b"*40),head_commit:("c"*40),tree_fingerprint:("d"*64),subject_kind:"committed_head"},evidence:{scope_manifest:{artifact:"scope.json",sha256:$scope_sha}}}' > "$initial.assurance.json"
@@ -1216,7 +1216,7 @@ case_targeted_closure_requires_initial_finding_ledger() {
 }
 
 case_targeted_closure_rejects_initial_subject_mismatch() {
-  local name="ship closure: targeted GO rejects initial subject provenance mismatch"
+  local name="deliver closure: targeted GO rejects initial subject provenance mismatch"
   should_run "$name" || return 0
   local dir initial target assurance scope full closure scope_sha status=0
   dir="$tmp_root/targeted-closure-subject-mismatch"
@@ -1252,7 +1252,7 @@ case_targeted_closure_rejects_initial_subject_mismatch() {
 }
 
 case_targeted_closure_rejects_legacy_initial_without_immutable_evidence() {
-  local name="ship closure: legacy targeted initial result is not publish-authorizing"
+  local name="deliver closure: legacy targeted initial result is not publish-authorizing"
   should_run "$name" || return 0
   local dir initial target assurance scope full closure scope_sha status=0
   dir="$tmp_root/targeted-closure-legacy-initial"
@@ -1284,20 +1284,20 @@ case_targeted_closure_rejects_legacy_initial_without_immutable_evidence() {
 }
 
 case_targeted_closure_accepts_clean_go_with_confirmations() {
-  local name="ship closure: clean targeted GO closes initial blockers through confirmation ledger"
+  local name="deliver closure: clean targeted GO closes initial blockers through confirmation ledger"
   should_run "$name" || return 0
   local dir initial target assurance scope full closure scope_sha status=0
   dir="$tmp_root/targeted-closure-confirmations"
   mkdir -p "$dir"
   initial="$dir/initial.md"; target="$dir/target.md"; assurance="$dir/target.md.assurance.json"
   scope="$dir/scope.json"; full="$dir/full.json"; closure="$dir/closure.json"
-  jq -n '{changes:{changed_paths:["runtime/lib/gate-closure.sh","tests/shell/test-pmctl-ship.sh"],renamed_paths:[],untracked_paths:[]},diff:{binary_or_special_paths:[]}}' > "$scope"
+  jq -n '{changes:{changed_paths:["runtime/lib/gate-closure.sh","tests/shell/test-pmctl-deliver.sh"],renamed_paths:[],untracked_paths:[]},diff:{binary_or_special_paths:[]}}' > "$scope"
   scope_sha="$(sha256sum "$scope" | awk '{print $1}')"
   {
     printf 'Final: NO-GO\n```synthesis_result_v1\n'
     jq -n '{kind:"gate_synthesis_result_v1",findings_union:[
       {id:"risk-reviewer-F001",origin:"diff_caused",hard_gate_class:"hard_block",source:{path:"runtime/lib/gate-closure.sh",line:145,symbol:"gate_remediation_closure_publish"}},
-      {id:"qa-tester-F001",origin:"diff_caused",hard_gate_class:"soft_block",source:{path:"tests/shell/test-pmctl-ship.sh",line:1,symbol:"case_targeted_closure_accepts_clean_go_with_confirmations"}}],selected_reviewers:["risk-reviewer","qa-tester"]}'
+      {id:"qa-tester-F001",origin:"diff_caused",hard_gate_class:"soft_block",source:{path:"tests/shell/test-pmctl-deliver.sh",line:1,symbol:"case_targeted_closure_accepts_clean_go_with_confirmations"}}],selected_reviewers:["risk-reviewer","qa-tester"]}'
     printf '```\n'
   } > "$initial"
   jq -n --arg scope_sha "$scope_sha" '{subject:{repository_key:("a"*64),base_commit:("b"*40),head_commit:("c"*40),tree_fingerprint:("d"*64),subject_kind:"committed_head"},evidence:{scope_manifest:{artifact:"scope.json",sha256:$scope_sha}}}' > "$initial.assurance.json"
@@ -1305,7 +1305,7 @@ case_targeted_closure_accepts_clean_go_with_confirmations() {
     printf 'Final: GO\n```synthesis_result_v1\n'
     jq -n '{kind:"gate_synthesis_result_v1",findings_union:[],remediation_confirmations:[
       {finding_id:"risk-reviewer-F001",status:"confirmed",summary:"Risk fix confirmed by targeted review.",evidence_refs:[{path:"runtime/lib/gate-closure.sh",line:145,symbol:"gate_remediation_closure_publish"}]},
-      {finding_id:"qa-tester-F001",status:"confirmed",summary:"QA fix confirmed by targeted review.",evidence_refs:[{path:"tests/shell/test-pmctl-ship.sh",line:1,symbol:"case_targeted_closure_accepts_clean_go_with_confirmations"}]}],selected_reviewers:["risk-reviewer","qa-tester"]}'
+      {finding_id:"qa-tester-F001",status:"confirmed",summary:"QA fix confirmed by targeted review.",evidence_refs:[{path:"tests/shell/test-pmctl-deliver.sh",line:1,symbol:"case_targeted_closure_accepts_clean_go_with_confirmations"}]}],selected_reviewers:["risk-reviewer","qa-tester"]}'
     printf '```\n'
   } > "$target"
   jq -n --arg scope_sha "$scope_sha" --arg initial "$initial" '{coordinates:{pass:{resolved:"targeted",initial_result:$initial}},subject:{repository_key:("a"*64),base_commit:("b"*40),head_commit:("c"*40),tree_fingerprint:("d"*64),subject_kind:"committed_head"},evidence:{scope_manifest:{artifact:"scope.json",sha256:$scope_sha}}}' > "$assurance"
@@ -1324,7 +1324,7 @@ case_targeted_closure_accepts_clean_go_with_confirmations() {
 }
 
 case_targeted_closure_accepts_uncertain_go_with_confirmation() {
-  local name="ship closure: uncertain initial blocker closes only with matching targeted confirmation"
+  local name="deliver closure: uncertain initial blocker closes only with matching targeted confirmation"
   should_run "$name" || return 0
   local dir initial target assurance scope full closure scope_sha status=0
   dir="$tmp_root/targeted-closure-uncertain-confirmation"
@@ -1362,7 +1362,7 @@ case_targeted_closure_accepts_uncertain_go_with_confirmation() {
 }
 
 case_publish_assessment_rejects_invalid_or_mismatched_evidence() {
-  local name="ship publish assessment: invalid or mismatched evidence is rejected"
+  local name="deliver publish assessment: invalid or mismatched evidence is rejected"
   should_run "$name" || return 0
   local mode dir status=0 failures=0
   for mode in closure-subject full-subject closure-authorization full-status; do
@@ -1399,7 +1399,7 @@ case_publish_assessment_rejects_invalid_or_mismatched_evidence() {
 }
 
 case_publish_assessment_rejects_post_build_source_mutation() {
-  local name="ship publish assessment: post-build source mutation is rejected before publication"
+  local name="deliver publish assessment: post-build source mutation is rejected before publication"
   should_run "$name" || return 0
   local source dir status=0 failures=0
   for source in gate assurance closure full_suite; do
@@ -1435,7 +1435,7 @@ case_publish_assessment_rejects_post_build_source_mutation() {
 }
 
 case_finish_real_publish_assessment_surfaces() {
-  local name="ship finish: real publish assessment drives stdout, PR body, and marker"
+  local name="deliver finish: real publish assessment drives stdout, PR body, and marker"
   should_run "$name" || return 0
   local mode work gh_bin body out err status pushed expected_producer expected_satisfaction expected_preferred
   local marker_assessment producer satisfaction preferred assessment_json marker_producer marker_satisfaction
@@ -1455,13 +1455,13 @@ case_finish_real_publish_assessment_surfaces() {
       "$work" "CC-9001" "$mode" "$body" > "$out" 2> "$err" || status=$?
     unset GH_PR_URL GH_PR_BODY_FILE
     git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
-    marker_assessment="$(jq -r '.publish_assessment // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
+    marker_assessment="$(jq -r '.publish_assessment // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
     assessment_json="$(cat "$marker_assessment" 2>/dev/null || true)"
     producer="$(jq -r '.policy.embedded_policy // empty' <<<"$assessment_json")"
     satisfaction="$(jq -r '.policy.policy_satisfaction // empty' <<<"$assessment_json")"
     preferred="$(jq -r '.policy.preferred_policy // empty' <<<"$assessment_json")"
-    marker_producer="$(jq -r '.publish_assurance.embedded_policy // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
-    marker_satisfaction="$(jq -r '.publish_assurance.policy_satisfaction // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
+    marker_producer="$(jq -r '.publish_assurance.embedded_policy // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
+    marker_satisfaction="$(jq -r '.publish_assurance.policy_satisfaction // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
     if [[ "$mode" == generic ]]; then
       expected_producer=generic expected_satisfaction=baseline expected_preferred=generic
     else
@@ -1483,7 +1483,7 @@ case_finish_real_publish_assessment_surfaces() {
 }
 
 case_finish_real_targeted_publish_assessment_path() {
-  local name="ship finish: targeted fallback uses real publish assessment and rejects invalid closure"
+  local name="deliver finish: targeted fallback uses real publish assessment and rejects invalid closure"
   should_run "$name" || return 0
   local gh_bin work_valid work_invalid body out err status=0 pushed=0
   gh_bin="$tmp_root/fake-gh-targeted-real"
@@ -1501,7 +1501,7 @@ case_finish_real_targeted_publish_assessment_path() {
   unset GH_PR_URL GH_PR_BODY_FILE
   git -C "$work_valid.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   local route_valid
-  route_valid="$(jq -r '.authorization.route // empty' "$(jq -r '.publish_assessment' "$work_valid/.pm-dispatch-ship-finish.json" 2>/dev/null)" 2>/dev/null)"
+  route_valid="$(jq -r '.authorization.route // empty' "$(jq -r '.publish_assessment' "$work_valid/.pm-dispatch-deliver-finish.json" 2>/dev/null)" 2>/dev/null)"
   if [[ "$status" -ne 0 || "$pushed" -ne 1 || "$route_valid" != primary_review_closure ]]; then
     fail "$name/valid" "expected targeted closure publication: status=$status pushed=$pushed route=$route_valid stdout=$(cat "$out") stderr=$(cat "$err")"
     return 1
@@ -1519,7 +1519,7 @@ case_finish_real_targeted_publish_assessment_path() {
   pushed=0
   git -C "$work_invalid.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   if [[ "$status" -eq 1 && "$pushed" -eq 0 \
-      && ! -e "$work_invalid/.pm-dispatch-ship-finish.json" ]]; then
+      && ! -e "$work_invalid/.pm-dispatch-deliver-finish.json" ]]; then
     pass "$name/invalid-closure"
   else
     fail "$name/invalid-closure" "expected refusal before push: status=$status pushed=$pushed stdout=$(cat "$out") stderr=$(cat "$err")"
@@ -1527,7 +1527,7 @@ case_finish_real_targeted_publish_assessment_path() {
 }
 
 case_finish_real_closure_verify_accepts_producer_output() {
-  local name="ship finish: real closure producer output survives the real closure verifier"
+  local name="deliver finish: real closure producer output survives the real closure verifier"
   should_run "$name" || return 0
   local work gh_bin body out err status=0 pushed=0
   work="$tmp_root/work-real-closure-verify"
@@ -1544,10 +1544,10 @@ case_finish_real_closure_verify_accepts_producer_output() {
   unset GH_PR_URL GH_PR_BODY_FILE
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   local closure_path closure_reverify_status=1
-  closure_path="$(jq -r '.remediation_closure // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
+  closure_path="$(jq -r '.remediation_closure // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
   if [[ -n "$closure_path" && -f "$closure_path" ]]; then
     local subject_fp scope_sha
-    subject_fp="$(jq -r '.subject.tree_fingerprint // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
+    subject_fp="$(jq -r '.subject.tree_fingerprint // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
     scope_sha="$(jq -r '.scope_manifest_sha256 // empty' "$closure_path")"
     if bash -c '
         . "$1/runtime/lib/gate-closure.sh"
@@ -1564,7 +1564,7 @@ case_finish_real_closure_verify_accepts_producer_output() {
 }
 
 case_publish_assessment_rejects_closure_mutated_after_real_publish() {
-  local name="ship publish assessment: real verify rejects a closure mutated after real publication"
+  local name="deliver publish assessment: real verify rejects a closure mutated after real publication"
   should_run "$name" || return 0
   local dir="$tmp_root/real-closure-mutation-reject"
   mkdir -p "$dir"
@@ -1617,7 +1617,7 @@ case_publish_assessment_rejects_closure_mutated_after_real_publish() {
 }
 
 case_finish_post_assessment_drift_refuses_publish() {
-  local name="ship finish: post-assessment HEAD/tree drift refuses push"
+  local name="deliver finish: post-assessment HEAD/tree drift refuses push"
   should_run "$name" || return 0
   local mutation work gh_bin out err status pushed failures=0
   for mutation in head tree; do
@@ -1645,7 +1645,7 @@ case_finish_post_assessment_drift_refuses_publish() {
 }
 
 case_finish_assessment_replacement_after_verification_refuses_publish() {
-  local name="ship finish: assessment replacement after verification refuses push"
+  local name="deliver finish: assessment replacement after verification refuses push"
   should_run "$name" || return 0
   local work gh_bin out err status=0 pushed=0
   work="$tmp_root/work-finish-assessment-replacement"
@@ -1667,7 +1667,7 @@ case_finish_assessment_replacement_after_verification_refuses_publish() {
 }
 
 case_finish_pushes_only_assessed_head_when_branch_advances_at_push() {
-  local name="ship finish: branch advance at push cannot publish an unassessed commit"
+  local name="deliver finish: branch advance at push cannot publish an unassessed commit"
   should_run "$name" || return 0
   local work gh_bin hook_bin marker out err status=0 real_git assessed_head local_head remote_head
   work="$tmp_root/work-finish-push-race"
@@ -1711,21 +1711,21 @@ FAKEOF
 }
 
 case_finish_requires_ticket() {
-  local name="ship finish: missing ticket-id exits 2"
+  local name="deliver finish: missing ticket-id exits 2"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-noarg"
   work="$tmp_root/work-finish-noarg"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-finish-noarg"; err="$tmp_root/err-finish-noarg"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship finish --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver finish --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 2 && \
     assert_file_contains "$name" "$err" "<ticket-id> is required" && \
     pass "$name"
 }
 
 case_finish_no_go_does_not_push() {
-  local name="ship finish: NO-GO exits 1, prints the result path, and never pushes"
+  local name="deliver finish: NO-GO exits 1, prints the result path, and never pushes"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-nogo"
@@ -1744,7 +1744,7 @@ case_finish_no_go_does_not_push() {
 }
 
 case_finish_missing_result_file() {
-  local name="ship finish: a gate that never prints a result: line exits 1 with a clear message"
+  local name="deliver finish: a gate that never prints a result: line exits 1 with a clear message"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-noresult"
@@ -1758,7 +1758,7 @@ case_finish_missing_result_file() {
 }
 
 case_finish_missing_shared_verifier_refuses_publish() {
-  local name="ship finish: missing shared gate verifier fails closed"
+  local name="deliver finish: missing shared gate verifier fails closed"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-missing-verifier"
@@ -1777,7 +1777,7 @@ case_finish_missing_shared_verifier_refuses_publish() {
 }
 
 case_finish_malformed_shared_assessment_refuses_publish() {
-  local name="ship finish: malformed shared gate assessment fails closed"
+  local name="deliver finish: malformed shared gate assessment fails closed"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-malformed-verifier"
@@ -1796,7 +1796,7 @@ case_finish_malformed_shared_assessment_refuses_publish() {
 }
 
 case_finish_go_stale_subject_does_not_push() {
-  local name="ship finish: GO with stale subject exits 1 before push"
+  local name="deliver finish: GO with stale subject exits 1 before push"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-stale-subject"
@@ -1821,7 +1821,7 @@ case_finish_go_stale_subject_does_not_push() {
 }
 
 case_finish_valid_supplied_gate_result_publishes_without_new_gate() {
-  local name="ship finish: valid absolute supplied Gate result is verified for publish without a new Gate"
+  local name="deliver finish: valid absolute supplied Gate result is verified for publish without a new Gate"
   should_run "$name" || return 0
   local work out err marker verify_argv status=0
   work="$tmp_root/work-finish-gate-supplied"
@@ -1857,7 +1857,7 @@ case_finish_valid_supplied_gate_result_publishes_without_new_gate() {
 }
 
 case_finish_missing_supplied_gate_result_reports_artifact_path() {
-  local name="ship finish: missing supplied Gate result reports the artifact path"
+  local name="deliver finish: missing supplied Gate result reports the artifact path"
   should_run "$name" || return 0
   local work out err marker status=0
   work="$tmp_root/work-finish-gate-missing"
@@ -1887,7 +1887,7 @@ case_finish_missing_supplied_gate_result_reports_artifact_path() {
 }
 
 case_finish_stale_supplied_gate_result_refuses_publish() {
-  local name="ship finish: stale supplied Gate result refuses publication"
+  local name="deliver finish: stale supplied Gate result refuses publication"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-gate-stale"
@@ -1916,7 +1916,7 @@ case_finish_stale_supplied_gate_result_refuses_publish() {
 }
 
 case_finish_invalid_supplied_gate_result_refuses_publish() {
-  local name="ship finish: invalid supplied Gate result refuses publication"
+  local name="deliver finish: invalid supplied Gate result refuses publication"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-gate-invalid"
@@ -1945,14 +1945,14 @@ case_finish_invalid_supplied_gate_result_refuses_publish() {
 }
 
 case_finish_gate_result_rejects_reviewers() {
-  local name="ship finish: supplied Gate result rejects reviewers"
+  local name="deliver finish: supplied Gate result rejects reviewers"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-gate-reviewers"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-finish-gate-reviewers"
   err="$tmp_root/err-finish-gate-reviewers"
-  "$PMCTL" ship finish CC-9001 --cd "$work" \
+  "$PMCTL" deliver finish CC-9001 --cd "$work" \
     --gate-result result.md --reviewers critic > "$out" 2> "$err" || status=$?
   if [[ "$status" -eq 2 ]] \
       && grep -q -- '--gate-result cannot be combined with --reviewers' "$err"; then
@@ -1963,11 +1963,11 @@ case_finish_gate_result_rejects_reviewers() {
 }
 
 case_finish_help_names_artifact_options() {
-  local name="ship finish: help names the artifact-reuse options"
+  local name="deliver finish: help names the artifact-reuse options"
   should_run "$name" || return 0
   local out status=0 missing=""
   out="$tmp_root/out-finish-help"
-  "$PMCTL" ship finish --help > "$out" 2>&1 || status=$?
+  "$PMCTL" deliver finish --help > "$out" 2>&1 || status=$?
   local flag
   for flag in --gate-result --full-result; do
     grep -q -- "$flag" "$out" || missing+=" $flag"
@@ -1980,7 +1980,7 @@ case_finish_help_names_artifact_options() {
 }
 
 case_finish_go_dirty_tree_refuses_push() {
-  local name="ship finish: GO with an uncommitted (dirty) tree refuses to push -- committed-diff guard"
+  local name="deliver finish: GO with an uncommitted (dirty) tree refuses to push -- committed-diff guard"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-dirty"
@@ -1999,7 +1999,7 @@ case_finish_go_dirty_tree_refuses_push() {
   fi
 }
 
-# Behavior: (CC-629 b) the publication guards of `ship finish` test whether the worktree is clean, and
+# Behavior: (CC-629 b) the publication guards of `deliver finish` test whether the worktree is clean, and
 # they used to do it with `[[ -n "$(git status ...)" ]]`, which discards git's status: a `git status`
 # that FAILED read as an empty, clean tree and the guard waved the push through. A failed `git status`
 # must refuse the publication instead.
@@ -2008,7 +2008,7 @@ case_finish_go_dirty_tree_refuses_push() {
 # call; then fail each of the calls the finish makes and assert exit 1, "unable to read the worktree
 # status" on stderr and no pushed branch.
 case_finish_unreadable_worktree_status_refuses_push() {
-  local name="ship finish: a failing git status refuses the push instead of reading as a clean tree"
+  local name="deliver finish: a failing git status refuses the push instead of reading as a clean tree"
   should_run "$name" || return 0
   local work stub real_git gh_bin out err log count pushed status calls n
   stub="$tmp_root/finish-status-stub"
@@ -2064,7 +2064,7 @@ STUBEOF
 }
 
 case_finish_dispatched_lane_auto_commits_before_gate() {
-  local name="ship finish: an --adapter-dispatched lane's uncommitted output is staged and committed before gating (CC-584) -- pm-dispatch bookkeeping paths excluded"
+  local name="deliver finish: an --adapter-dispatched lane's uncommitted output is staged and committed before gating (CC-584) -- pm-dispatch bookkeeping paths excluded"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-autocommit"
@@ -2096,7 +2096,7 @@ case_finish_dispatched_lane_auto_commits_before_gate() {
     && [[ "$committed_files" != *".dispatch-results"* ]] \
     && [[ "$committed_files" != *".pm-dispatch-state"* ]] \
     && [[ "$pushed" -eq 1 ]] \
-    && [[ "$commit_subject" == "ship: CC-9001 dispatched implementation -- produce OUTPUT.md with the deliverable text." ]] \
+    && [[ "$commit_subject" == "deliver: CC-9001 dispatched implementation -- produce OUTPUT.md with the deliverable text." ]] \
     && grep -q "committed dispatched changes for CC-9001" "$err"; then
     pass "$name"
   else
@@ -2112,7 +2112,7 @@ case_finish_dispatched_lane_auto_commits_before_gate() {
 # Steps: a dispatched lane with an uncommitted deliverable and a git wrapper failing the 1st, then the
 # 2nd `git status` call; assert exit 1, the unable-to-read message, an unchanged HEAD and no push.
 case_finish_dispatched_lane_unreadable_status_refuses() {
-  local name="ship finish: a dispatched lane whose git status cannot be read commits nothing and pushes nothing"
+  local name="deliver finish: a dispatched lane whose git status cannot be read commits nothing and pushes nothing"
   should_run "$name" || return 0
   local store work out err status stub real_git gh_bin n pre_head post_head pushed count
   stub="$tmp_root/finish-dispatched-status-stub"
@@ -2163,7 +2163,7 @@ STUBEOF
 }
 
 case_finish_manual_lane_still_refuses_on_dirty_tree_when_not_dispatched() {
-  local name="ship finish: a manual/in-place lane (no adapter tracking entry) keeps refusing on a dirty tree -- CC-584's auto-commit never fires without dispatch provenance"
+  local name="deliver finish: a manual/in-place lane (no adapter tracking entry) keeps refusing on a dirty tree -- CC-584's auto-commit never fires without dispatch provenance"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-manual-dirty"
@@ -2171,7 +2171,7 @@ case_finish_manual_lane_still_refuses_on_dirty_tree_when_not_dispatched() {
   make_work_repo "$work" "CC-9001"
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
-  # No tracking entry written at all -- _pmctl_ship_lane_was_dispatched must
+  # No tracking entry written at all -- _pmctl_deliver_lane_was_dispatched must
   # find nothing and the pre-existing dirty-tree refusal must still apply.
   printf 'uncommitted\n' > "$work/dirty.txt"
   out="$tmp_root/out-finish-manual-dirty"; err="$tmp_root/err-finish-manual-dirty"
@@ -2186,7 +2186,7 @@ case_finish_manual_lane_still_refuses_on_dirty_tree_when_not_dispatched() {
 }
 
 case_finish_dispatched_lane_refuses_undeclared_collateral_file() {
-  local name="ship finish: an --adapter-dispatched lane refuses to auto-commit when it touched a file outside its declared allowlist (CC-584)"
+  local name="deliver finish: an --adapter-dispatched lane refuses to auto-commit when it touched a file outside its declared allowlist (CC-584)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-collateral"
@@ -2216,7 +2216,7 @@ case_finish_dispatched_lane_refuses_undeclared_collateral_file() {
 }
 
 case_finish_dispatched_lane_refuses_executor_authored_gitignore() {
-  local name="ship finish: an --adapter-dispatched lane refuses to auto-commit when the EXECUTOR (not the host) already modified .gitignore before dispatch finished (CC-584)"
+  local name="deliver finish: an --adapter-dispatched lane refuses to auto-commit when the EXECUTOR (not the host) already modified .gitignore before dispatch finished (CC-584)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-executor"
@@ -2225,7 +2225,7 @@ case_finish_dispatched_lane_refuses_executor_authored_gitignore() {
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
   # Declares only OUTPUT.md -- .gitignore is NOT declared. Unlike the host's
-  # own later patch (_pmctl_ship_ensure_gitignore), this .gitignore change
+  # own later patch (_pmctl_deliver_ensure_gitignore), this .gitignore change
   # is already dirty BEFORE finish runs, simulating an executor that
   # rewrote it (e.g. to hide further collateral output from porcelain
   # status) -- it must be treated exactly like any other undeclared file,
@@ -2249,7 +2249,7 @@ case_finish_dispatched_lane_refuses_executor_authored_gitignore() {
 }
 
 case_finish_dispatched_lane_refuses_symlinked_gitignore_even_with_bookkeeping_target() {
-  local name="ship finish: a symlinked .gitignore is refused even when its target is pure bookkeeping content (CC-585)"
+  local name="deliver finish: a symlinked .gitignore is refused even when its target is pure bookkeeping content (CC-585)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-symlink"
@@ -2259,7 +2259,7 @@ case_finish_dispatched_lane_refuses_symlinked_gitignore_even_with_bookkeeping_ta
   add_bare_origin "$work"
   # Declares only OUTPUT.md -- .gitignore is NOT declared. The symlink's
   # TARGET content is pure bookkeeping (would pass the content check on its
-  # own), but _pmctl_ship_gitignore_is_bookkeeping_only requires a real,
+  # own), but _pmctl_deliver_gitignore_is_bookkeeping_only requires a real,
   # single-linked regular file (`! -L`) before it even reads content -- a
   # symlink fails that check regardless of what it resolves to (CC-585 gate
   # review, security-reviewer-F001: this is the boundary preventing an
@@ -2291,7 +2291,7 @@ case_finish_dispatched_lane_refuses_symlinked_gitignore_even_with_bookkeeping_ta
 }
 
 case_finish_dispatched_lane_accepts_preexisting_bookkeeping_only_gitignore() {
-  local name="ship finish: a .gitignore already dirty BEFORE finish runs, containing ONLY known bookkeeping patterns, is still auto-staged as bookkeeping (CC-585)"
+  local name="deliver finish: a .gitignore already dirty BEFORE finish runs, containing ONLY known bookkeeping patterns, is still auto-staged as bookkeeping (CC-585)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-prebookkeeping"
@@ -2303,7 +2303,7 @@ case_finish_dispatched_lane_accepts_preexisting_bookkeeping_only_gitignore() {
   printf 'dispatched output\n' > "$work/OUTPUT.md"
   # Simulate a `.gitignore` some OTHER host-side feature (e.g.
   # pmctl_context_workflow_refresh) legitimately created earlier in the same
-  # run, BEFORE _pmctl_ship_ensure_gitignore's own patch runs -- i.e. it is
+  # run, BEFORE _pmctl_deliver_ensure_gitignore's own patch runs -- i.e. it is
   # already dirty at pre_ensure_status time, same as the executor-authored
   # case above. Unlike that case, every line here is a known bookkeeping
   # pattern; the old time-based "was it dirty before the patch" judgment
@@ -2326,7 +2326,7 @@ case_finish_dispatched_lane_accepts_preexisting_bookkeeping_only_gitignore() {
 }
 
 case_finish_dispatched_lane_accepts_bookkeeping_only_gitignore_with_crlf() {
-  local name="ship finish: a pre-existing bookkeeping-only .gitignore with CRLF line endings is still auto-staged as bookkeeping (CC-585)"
+  local name="deliver finish: a pre-existing bookkeeping-only .gitignore with CRLF line endings is still auto-staged as bookkeeping (CC-585)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-crlf"
@@ -2337,7 +2337,7 @@ case_finish_dispatched_lane_accepts_bookkeeping_only_gitignore_with_crlf() {
   write_dispatched_lane_tracking_entry "$store" "$work" "CC-9001" "codex" "OUTPUT.md"
   printf 'dispatched output\n' > "$work/OUTPUT.md"
   # Same scenario as case_finish_dispatched_lane_accepts_preexisting_bookkeeping_only_gitignore,
-  # but with CRLF line endings -- _pmctl_ship_gitignore_is_bookkeeping_only
+  # but with CRLF line endings -- _pmctl_deliver_gitignore_is_bookkeeping_only
   # strips a trailing \r per line before matching against the allowlist;
   # this is the only case exercising that branch directly (CC-585 gate
   # review, all four reviewers independently flagged the CRLF branch as
@@ -2359,7 +2359,7 @@ case_finish_dispatched_lane_accepts_bookkeeping_only_gitignore_with_crlf() {
 }
 
 case_finish_dispatched_lane_accepts_gitignore_with_every_bookkeeping_pattern() {
-  local name="ship finish: a pre-existing .gitignore listing every bookkeeping pattern (mixed bare/trailing-slash forms) is still auto-staged as bookkeeping (CC-585)"
+  local name="deliver finish: a pre-existing .gitignore listing every bookkeeping pattern (mixed bare/trailing-slash forms) is still auto-staged as bookkeeping (CC-585)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-allpatterns"
@@ -2393,7 +2393,7 @@ case_finish_dispatched_lane_accepts_gitignore_with_every_bookkeeping_pattern() {
 }
 
 case_finish_dispatched_lane_accepts_gitignore_with_only_blank_and_comment_lines() {
-  local name="ship finish: a pre-existing .gitignore containing only blank lines and comments is still auto-staged as bookkeeping (CC-585)"
+  local name="deliver finish: a pre-existing .gitignore containing only blank lines and comments is still auto-staged as bookkeeping (CC-585)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-gitignore-blankcomment"
@@ -2403,7 +2403,7 @@ case_finish_dispatched_lane_accepts_gitignore_with_only_blank_and_comment_lines(
   add_bare_origin "$work"
   write_dispatched_lane_tracking_entry "$store" "$work" "CC-9001" "codex" "OUTPUT.md"
   printf 'dispatched output\n' > "$work/OUTPUT.md"
-  # CC-585 gate review, critic-F001: _pmctl_ship_gitignore_is_bookkeeping_only
+  # CC-585 gate review, critic-F001: _pmctl_deliver_gitignore_is_bookkeeping_only
   # treats blank and comment-only lines as vacuously bookkeeping (there is no
   # non-bookkeeping content to object to), but nothing exercised a
   # .gitignore that is ENTIRELY blank/comment lines with no actual pattern
@@ -2426,7 +2426,7 @@ case_finish_dispatched_lane_accepts_gitignore_with_only_blank_and_comment_lines(
 }
 
 case_finish_dispatched_lane_refuses_with_no_declared_allowlist() {
-  local name="ship finish: an --adapter-dispatched lane with no declared edit-path allowlist refuses to auto-commit at all (CC-584)"
+  local name="deliver finish: an --adapter-dispatched lane with no declared edit-path allowlist refuses to auto-commit at all (CC-584)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-no-allowlist"
@@ -2453,7 +2453,7 @@ case_finish_dispatched_lane_refuses_with_no_declared_allowlist() {
 }
 
 case_finish_dispatched_lane_bookkeeping_only_reports_explicitly_and_gates_old_head() {
-  local name="ship finish: an --adapter-dispatched lane whose only dirty paths are pm-dispatch bookkeeping reports explicitly and never claims a ticket deliverable was committed (CC-584)"
+  local name="deliver finish: an --adapter-dispatched lane whose only dirty paths are pm-dispatch bookkeeping reports explicitly and never claims a ticket deliverable was committed (CC-584)"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-finish-bookkeeping-only"
@@ -2490,24 +2490,24 @@ case_finish_dispatched_lane_bookkeeping_only_reports_explicitly_and_gates_old_he
   fi
 }
 
-# Purpose: prove a dispatched lane's SECOND (or later) `pmctl ship finish` --
+# Purpose: prove a dispatched lane's SECOND (or later) `pmctl deliver finish` --
 # one whose `.gitignore` a prior attempt already fully patched -- completes
-# instead of dying silently (CC-586: _pmctl_ship_ensure_gitignore's last
+# instead of dying silently (CC-586: _pmctl_deliver_ensure_gitignore's last
 # statement was a bare `[[ cond ]] && printf`, so an empty `added` array made
 # the function's own implicit return status 1, which the real CLI's
 # `set -euo pipefail` turned into a zero-output, zero-diagnostic abort).
 #   Arrange: a dispatched-lane tracking entry declaring `OUTPUT.md`; a
 #     `.gitignore` pre-seeded with every bookkeeping pattern and committed
-#     (so this run's `_pmctl_ship_ensure_gitignore` call has nothing new to
+#     (so this run's `_pmctl_deliver_ensure_gitignore` call has nothing new to
 #     add); a real, uncommitted `OUTPUT.md` deliverable; a real `cli/pmctl`
 #     binary via `make_cli_fixture_with_fake_gate` (genuine `set -e`, unlike
 #     this suite's non-set-e `run_finish_with_fake_gate` fixture).
-#   Act: invoke that real CLI's `ship finish CC-9001 --cd <work>`.
+#   Act: invoke that real CLI's `deliver finish CC-9001 --cd <work>`.
 #   Assert: exit 0, the branch is pushed to the bare origin, and stderr
 #     reports the deliverable commit -- not the silent status=1/no-output
 #     failure this case guards against.
 case_finish_dispatched_lane_already_fully_gitignore_patched_does_not_abort() {
-  local name="ship finish: a dispatched lane whose .gitignore ALREADY has every bookkeeping pattern (nothing new to add) still commits and pushes (CC-586)"
+  local name="deliver finish: a dispatched lane whose .gitignore ALREADY has every bookkeeping pattern (nothing new to add) still commits and pushes (CC-586)"
   should_run "$name" || return 0
   # This MUST run through a real `cli/pmctl` binary (`set -euo pipefail` at
   # its own top), not run_finish_with_fake_gate's `bash -c '...'` fixture --
@@ -2522,7 +2522,7 @@ case_finish_dispatched_lane_already_fully_gitignore_patched_does_not_abort() {
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
   write_dispatched_lane_tracking_entry "$store" "$work" "CC-9001" "codex" "OUTPUT.md"
-  # Pre-seed .gitignore with every bookkeeping pattern _pmctl_ship_ensure_gitignore
+  # Pre-seed .gitignore with every bookkeeping pattern _pmctl_deliver_ensure_gitignore
   # would otherwise add -- reproducing a lane that already went through one
   # finish attempt (or was seeded some other way): this finish call has
   # nothing new to append, so `added` stays empty.
@@ -2535,7 +2535,7 @@ case_finish_dispatched_lane_already_fully_gitignore_patched_does_not_abort() {
   install_fake_gh "$gh_bin" "https://example.invalid/pr/gitignore-prepatched"
   out="$tmp_root/out-finish-gitignore-prepatched"; err="$tmp_root/err-finish-gitignore-prepatched"
   PM_DISPATCH_STATE_ROOT="$store" PATH="$gh_bin:$PATH" \
-    "$product/cli/pmctl" ship finish CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
+    "$product/cli/pmctl" deliver finish CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   if [[ "$status" -eq 0 && "$pushed" -eq 1 ]] && grep -q "committed dispatched changes for CC-9001" "$err"; then
@@ -2546,7 +2546,7 @@ case_finish_dispatched_lane_already_fully_gitignore_patched_does_not_abort() {
 }
 
 case_finish_go_head_moved_refuses_push() {
-  local name="ship finish: GO but HEAD moved during the gate run refuses to push an un-gated commit"
+  local name="deliver finish: GO but HEAD moved during the gate run refuses to push an un-gated commit"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-headmoved"
@@ -2579,8 +2579,8 @@ case_finish_go_head_moved_refuses_push() {
         }
       }'"'"'
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work" "CC-9001" > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
@@ -2592,7 +2592,7 @@ case_finish_go_head_moved_refuses_push() {
 }
 
 case_finish_supplied_gate_result_head_moved_refuses_push() {
-  local name="ship finish: supplied Gate result reports HEAD drift without claiming a Gate ran"
+  local name="deliver finish: supplied Gate result reports HEAD drift without claiming a Gate ran"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-supplied-headmoved"
@@ -2626,8 +2626,8 @@ case_finish_supplied_gate_result_head_moved_refuses_push() {
         }
       }'"'"'
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id" \
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id" \
       --gate-result "$work_dir/gate.md"
   ' _ "$REPO_ROOT" "$work" "CC-9001" > "$out" 2> "$err" || status=$?
   local pushed=0
@@ -2644,7 +2644,7 @@ case_finish_supplied_gate_result_head_moved_refuses_push() {
 }
 
 case_finish_gh_missing_refuses_before_gate_or_push() {
-  local name="ship finish: gh unavailable refuses before the gate even runs -- no push, no gate round spent"
+  local name="deliver finish: gh unavailable refuses before the gate even runs -- no push, no gate round spent"
   should_run "$name" || return 0
   # The PATH without gh is built from links to the real tools; native Git Bash copies the .exe files without their DLLs.
   th_require_symlinks "$name" || return 0
@@ -2676,8 +2676,8 @@ case_finish_gh_missing_refuses_before_gate_or_push() {
   PATH="$nogh_bin" bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"; gate_call_marker="$4"
     pmctl_gate_run() { touch "$gate_call_marker"; printf "result: /dev/null\n"; return 1; }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work" "CC-9001" "$gate_call_marker" > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
@@ -2689,7 +2689,7 @@ case_finish_gh_missing_refuses_before_gate_or_push() {
 }
 
 case_finish_wrong_branch_refuses_before_gate_or_push() {
-  local name="ship finish: checked-out branch not matching feat/<ticket-id> refuses before the gate runs -- branch/ticket-identity guard"
+  local name="deliver finish: checked-out branch not matching feat/<ticket-id> refuses before the gate runs -- branch/ticket-identity guard"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-wrongbranch"
@@ -2704,8 +2704,8 @@ case_finish_wrong_branch_refuses_before_gate_or_push() {
   bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"; gate_call_marker="$4"
     pmctl_gate_run() { touch "$gate_call_marker"; printf "result: /dev/null\n"; return 1; }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work" "CC-9001" "$gate_call_marker" > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet some-other-branch 2>/dev/null && pushed=1
@@ -2717,7 +2717,7 @@ case_finish_wrong_branch_refuses_before_gate_or_push() {
 }
 
 case_finish_go_pushes_and_opens_pr() {
-  local name="ship finish: GO + clean tree + gh available pushes, opens PR, writes GO marker with the pr_url"
+  local name="deliver finish: GO + clean tree + gh available pushes, opens PR, writes GO marker with the pr_url"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-go"
@@ -2731,16 +2731,16 @@ case_finish_go_pushes_and_opens_pr() {
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   local marker_verdict marker_pr marker_schema marker_satisfaction marker_assessment assurance_line=0
-  marker_verdict="$(jq -r '.verdict // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
-  marker_pr="$(jq -r '.pr_url // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
-  marker_schema="$(jq -r '.schema_version // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
-  marker_satisfaction="$(jq -r '.publish_assurance.policy_satisfaction // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
-  marker_assessment="$(jq -r '.publish_assessment // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
+  marker_verdict="$(jq -r '.verdict // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
+  marker_pr="$(jq -r '.pr_url // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
+  marker_schema="$(jq -r '.schema_version // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
+  marker_satisfaction="$(jq -r '.publish_assurance.policy_satisfaction // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
+  marker_assessment="$(jq -r '.publish_assessment // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
   grep -Fq 'publish assurance: producer=maintainer satisfaction=preferred' "$out" && assurance_line=1
   if [[ "$status" -eq 0 && "$pushed" -eq 1 && "$marker_verdict" == "GO" \
       && "$marker_pr" == "https://example.invalid/pr/99" \
       && "$marker_schema" == "2" && "$marker_satisfaction" == "preferred" \
-      && "$marker_assessment" == *ship-publish-assessment-CC-9001-* \
+      && "$marker_assessment" == *deliver-publish-assessment-CC-9001-* \
       && "$assurance_line" -eq 1 ]]; then
     pass "$name"
   else
@@ -2751,7 +2751,7 @@ case_finish_go_pushes_and_opens_pr() {
 case_finish_runs_and_verifies_current_tree_full_suite_before_publish() {
   # Behavior: a successful finish produces and verifies current-tree full-suite evidence before publishing.
   # Steps: run a GO fixture with a recording runner, then require both full-run and verify calls plus a pushed branch.
-  local name="ship finish: fresh current-tree full suite is run and canonically verified before push/PR"
+  local name="deliver finish: fresh current-tree full suite is run and canonically verified before push/PR"
   should_run "$name" || return 0
   local work out err log status=0
   work="$tmp_root/work-finish-full-auto"
@@ -2777,7 +2777,7 @@ case_finish_runs_and_verifies_current_tree_full_suite_before_publish() {
 case_finish_invalid_supplied_full_result_refuses_publish() {
   # Behavior: supplied evidence cannot bypass canonical full-result verification.
   # Steps: make the runner reject a caller artifact and require no remote branch is created.
-  local name="ship finish: invalid caller-supplied full result fails closed before push/PR"
+  local name="deliver finish: invalid caller-supplied full result fails closed before push/PR"
   should_run "$name" || return 0
   local work out err log artifact status=0
   work="$tmp_root/work-finish-full-invalid"
@@ -2807,7 +2807,7 @@ case_finish_invalid_supplied_full_result_refuses_publish() {
 case_finish_failed_full_suite_refuses_publish() {
   # Behavior: a fresh full-suite failure blocks all publication side effects.
   # Steps: force the recording runner's full invocation to fail and require no remote branch is created.
-  local name="ship finish: failed fresh full suite refuses push/PR"
+  local name="deliver finish: failed fresh full suite refuses push/PR"
   should_run "$name" || return 0
   local work out err log status=0
   work="$tmp_root/work-finish-full-failed"
@@ -2835,7 +2835,7 @@ case_finish_failed_full_suite_refuses_publish() {
 case_finish_post_suite_head_drift_refuses_publish() {
   # Behavior: publication rejects a commit created after the gate and during an otherwise-successful full suite.
   # Steps: make the runner commit a fixture mutation, then require the post-suite HEAD guard and no remote branch.
-  local name="ship finish: HEAD changed while a full suite ran refuses push/PR despite runner success"
+  local name="deliver finish: HEAD changed while a full suite ran refuses push/PR despite runner success"
   should_run "$name" || return 0
   local work out err log status=0
   work="$tmp_root/work-finish-full-head-drift"
@@ -2862,7 +2862,7 @@ case_finish_post_suite_head_drift_refuses_publish() {
 case_finish_valid_supplied_full_result_publishes() {
   # Behavior: a canonically accepted caller full-result artifact may satisfy the publish evidence requirement.
   # Steps: supply a relative artifact path to a passing recording verifier and require verification plus a pushed branch.
-  local name="ship finish: valid supplied full result is resolved against --cd, verified, and permits publish"
+  local name="deliver finish: valid supplied full result is resolved against --cd, verified, and permits publish"
   should_run "$name" || return 0
   local work out err log status=0
   work="$tmp_root/work-finish-full-supplied"
@@ -2893,13 +2893,13 @@ case_finish_valid_supplied_full_result_publishes() {
 case_finish_cli_forwards_full_result_option() {
   # Behavior: the public CLI recognizes --full-result rather than rejecting it as an unknown finish option.
   # Steps: invoke the real CLI with a missing option value and require the finish-specific argument diagnostic.
-  local name="ship finish CLI: --full-result is forwarded to the finish contract"
+  local name="deliver finish CLI: --full-result is forwarded to the finish contract"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-cli-full-result"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-finish-cli-full-result"; err="$tmp_root/err-finish-cli-full-result"
-  "$PMCTL" ship finish CC-9001 --full-result --cd "$work" > "$out" 2> "$err" || status=$?
+  "$PMCTL" deliver finish CC-9001 --full-result --cd "$work" > "$out" 2> "$err" || status=$?
   if [[ "$status" -eq 2 ]] && grep -q -- '--full-result requires an artifact path' "$err"; then
     pass "$name"
   else
@@ -2908,14 +2908,14 @@ case_finish_cli_forwards_full_result_option() {
 }
 
 case_finish_cli_forwards_gate_result_option() {
-  local name="ship finish CLI: --gate-result is forwarded to the finish contract"
+  local name="deliver finish CLI: --gate-result is forwarded to the finish contract"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-cli-gate-result"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-finish-cli-gate-result"
   err="$tmp_root/err-finish-cli-gate-result"
-  "$PMCTL" ship finish CC-9001 --gate-result --cd "$work" \
+  "$PMCTL" deliver finish CC-9001 --gate-result --cd "$work" \
     > "$out" 2> "$err" || status=$?
   if [[ "$status" -eq 2 ]] \
       && grep -q -- '--gate-result requires an artifact path' "$err"; then
@@ -2926,7 +2926,7 @@ case_finish_cli_forwards_gate_result_option() {
 }
 
 case_finish_cli_valid_gate_result_publishes() {
-  local name="ship finish CLI: valid --gate-result reaches publish verification"
+  local name="deliver finish CLI: valid --gate-result reaches publish verification"
   should_run "$name" || return 0
   local work product out err status=0
   work="$tmp_root/work-finish-cli-gate-success"
@@ -2944,7 +2944,7 @@ case_finish_cli_valid_gate_result_publishes() {
   out="$tmp_root/out-finish-cli-gate-success"
   err="$tmp_root/err-finish-cli-gate-success"
   PATH="$gh_bin:$PATH" \
-    "$product/cli/pmctl" ship finish CC-9001 --cd "$work" \
+    "$product/cli/pmctl" deliver finish CC-9001 --cd "$work" \
       --gate-result evidence/gate.md > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 \
@@ -2960,7 +2960,7 @@ case_finish_cli_valid_gate_result_publishes() {
 case_finish_cli_valid_full_result_publishes() {
   # Behavior: a valid public --full-result invocation reaches the real finish verifier and publish path.
   # Steps: invoke a minimal real CLI/runtime fixture with a post-load fake gate, then require resolved verification and push.
-  local name="ship finish CLI: valid --full-result reaches verifier and permits publish"
+  local name="deliver finish CLI: valid --full-result reaches verifier and permits publish"
   should_run "$name" || return 0
   local work product out err log status=0
   work="$tmp_root/work-finish-cli-full-success"
@@ -2978,7 +2978,7 @@ case_finish_cli_valid_full_result_publishes() {
   install_fake_gh "$gh_bin" "https://example.invalid/pr/cli-full-success"
   out="$tmp_root/out-finish-cli-full-success"; err="$tmp_root/err-finish-cli-full-success"
   PM_TEST_RUNNER_LOG="$log" PATH="$gh_bin:$PATH" \
-    "$product/cli/pmctl" ship finish CC-9001 --cd "$work" --full-result evidence/full.json > "$out" 2> "$err" || status=$?
+    "$product/cli/pmctl" deliver finish CC-9001 --cd "$work" --full-result evidence/full.json > "$out" 2> "$err" || status=$?
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   if [[ "$status" -eq 0 && "$pushed" -eq 1 ]] \
@@ -2990,7 +2990,7 @@ case_finish_cli_valid_full_result_publishes() {
 }
 
 case_finish_gh_pr_create_runtime_failure_writes_pushed_pr_failed_marker() {
-  local name="ship finish: gh pr create fails at runtime after a successful push -- writes PUSHED_PR_FAILED marker, exits nonzero"
+  local name="deliver finish: gh pr create fails at runtime after a successful push -- writes PUSHED_PR_FAILED marker, exits nonzero"
   should_run "$name" || return 0
   local work out err status=0
   work="$tmp_root/work-finish-prfail"
@@ -3004,7 +3004,7 @@ case_finish_gh_pr_create_runtime_failure_writes_pushed_pr_failed_marker() {
   local pushed=0
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   local marker_verdict
-  marker_verdict="$(jq -r '.verdict // ""' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null)"
+  marker_verdict="$(jq -r '.verdict // ""' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null)"
   if [[ "$status" -ne 0 && "$pushed" -eq 1 && "$marker_verdict" == "PUSHED_PR_FAILED" ]]; then
     pass "$name"
   else
@@ -3013,7 +3013,7 @@ case_finish_gh_pr_create_runtime_failure_writes_pushed_pr_failed_marker() {
 }
 
 case_finish_pr_failure_persists_fallback_when_marker_write_fails() {
-  local name="ship finish: PR failure persists queryable fallback when marker write fails"
+  local name="deliver finish: PR failure persists queryable fallback when marker write fails"
   should_run "$name" || return 0
   local store work gh_bin out err status=0 pushed=0 reg_dir partial partial_verdict lane_status
   store="$tmp_root/state-finish-prfail-fallback"
@@ -3021,7 +3021,7 @@ case_finish_pr_failure_persists_fallback_when_marker_write_fails() {
   make_work_repo "$work" "CC-9001"
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
-  mkdir -p "$work/.pm-dispatch-ship-finish.json"
+  mkdir -p "$work/.pm-dispatch-deliver-finish.json"
   gh_bin="$tmp_root/fake-gh-prfail-fallback-bin"
   install_fake_gh_pr_create_fails "$gh_bin"
   out="$tmp_root/out-finish-prfail-fallback"; err="$tmp_root/err-finish-prfail-fallback"
@@ -3029,11 +3029,11 @@ case_finish_pr_failure_persists_fallback_when_marker_write_fails() {
     run_finish_with_fake_gate "$work" "CC-9001" "GO" > "$out" 2> "$err" || status=$?
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   reg_dir="$(reg_dir_for "$store" "$work")"
-  partial="$reg_dir/ship-partial-CC-9001.json"
+  partial="$reg_dir/deliver-partial-CC-9001.json"
   partial_verdict="$(jq -r '.verdict // ""' "$partial" 2>/dev/null || true)"
   lane_status="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '
-    . "$1/runtime/lib/pmctl-ship.sh"
-    _pmctl_ship_lane_status "$2" "" "" CC-9001
+    . "$1/runtime/lib/pmctl-deliver.sh"
+    _pmctl_deliver_lane_status "$2" "" "" CC-9001
   ' _ "$REPO_ROOT" "$work" 2>/dev/null || true)"
   if [[ "$status" -ne 0 && "$pushed" -eq 1 && "$partial_verdict" == "PUSHED_PR_FAILED" \
       && "$lane_status" == "partial" ]] \
@@ -3045,7 +3045,7 @@ case_finish_pr_failure_persists_fallback_when_marker_write_fails() {
 }
 
 case_finish_go_persists_fallback_when_marker_write_fails() {
-  local name="ship finish: GO persists recovery record when marker write fails"
+  local name="deliver finish: GO persists recovery record when marker write fails"
   should_run "$name" || return 0
   local store work gh_bin out err status=0 pushed=0 reg_dir recovery recovery_verdict lane_status
   store="$tmp_root/state-finish-go-fallback"
@@ -3053,7 +3053,7 @@ case_finish_go_persists_fallback_when_marker_write_fails() {
   make_work_repo "$work" "CC-9001"
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
-  mkdir -p "$work/.pm-dispatch-ship-finish.json"
+  mkdir -p "$work/.pm-dispatch-deliver-finish.json"
   gh_bin="$tmp_root/fake-gh-go-fallback"
   install_fake_gh "$gh_bin" "https://example.invalid/pr/go-fallback"
   out="$tmp_root/out-finish-go-fallback"; err="$tmp_root/err-finish-go-fallback"
@@ -3061,11 +3061,11 @@ case_finish_go_persists_fallback_when_marker_write_fails() {
     run_finish_with_fake_gate "$work" "CC-9001" GO > "$out" 2> "$err" || status=$?
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   reg_dir="$(reg_dir_for "$store" "$work")"
-  recovery="$reg_dir/ship-partial-CC-9001.json"
+  recovery="$reg_dir/deliver-partial-CC-9001.json"
   recovery_verdict="$(jq -r '.verdict // ""' "$recovery" 2>/dev/null || true)"
   lane_status="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '
-    . "$1/runtime/lib/pmctl-ship.sh"
-    _pmctl_ship_lane_status "$2" "" "" CC-9001
+    . "$1/runtime/lib/pmctl-deliver.sh"
+    _pmctl_deliver_lane_status "$2" "" "" CC-9001
   ' _ "$REPO_ROOT" "$work" 2>/dev/null || true)"
   if [[ "$status" -eq 0 && "$pushed" -eq 1 && "$recovery_verdict" == GO \
       && "$lane_status" == go ]] && grep -q 'durable publication recovery record' "$err"; then
@@ -3076,7 +3076,7 @@ case_finish_go_persists_fallback_when_marker_write_fails() {
 }
 
 case_finish_go_fails_when_all_recovery_sinks_fail() {
-  local name="ship finish: GO returns partial failure when all recovery sinks fail"
+  local name="deliver finish: GO returns partial failure when all recovery sinks fail"
   should_run "$name" || return 0
   local store work gh_bin out err status=0 pushed=0 lane_status
   store="$tmp_root/state-finish-go-recovery-failure"
@@ -3084,7 +3084,7 @@ case_finish_go_fails_when_all_recovery_sinks_fail() {
   make_work_repo "$work" "CC-9001"
   checkout_ticket_branch "$work" "CC-9001"
   add_bare_origin "$work"
-  mkdir -p "$work/.pm-dispatch-ship-finish.json"
+  mkdir -p "$work/.pm-dispatch-deliver-finish.json"
   gh_bin="$tmp_root/fake-gh-go-recovery-failure"
   install_fake_gh "$gh_bin" "https://example.invalid/pr/go-recovery-failure"
   out="$tmp_root/out-finish-go-recovery-failure"; err="$tmp_root/err-finish-go-recovery-failure"
@@ -3092,8 +3092,8 @@ case_finish_go_fails_when_all_recovery_sinks_fail() {
     run_finish_with_fake_gate "$work" "CC-9001" GO > "$out" 2> "$err" || status=$?
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
   lane_status="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '
-    . "$1/runtime/lib/pmctl-ship.sh"
-    _pmctl_ship_lane_status "$2" "" "" CC-9001
+    . "$1/runtime/lib/pmctl-deliver.sh"
+    _pmctl_deliver_lane_status "$2" "" "" CC-9001
   ' _ "$REPO_ROOT" "$work" 2>/dev/null || true)"
   if [[ "$status" -ne 0 && "$pushed" -eq 1 && "$lane_status" != go ]] \
       && grep -q 'no durable recovery record was persisted' "$err" \
@@ -3105,7 +3105,7 @@ case_finish_go_fails_when_all_recovery_sinks_fail() {
 }
 
 case_finish_retries_after_pr_create_failure() {
-  local name="ship finish: retry after PR-create failure reuses verified assessment"
+  local name="deliver finish: retry after PR-create failure reuses verified assessment"
   should_run "$name" || return 0
   local work gh_bin first_marker body out1 err1 out2 err2 status1=0 status2=0 pushed=0 marker_verdict
   work="$tmp_root/work-finish-pr-retry"
@@ -3125,7 +3125,7 @@ case_finish_retries_after_pr_create_failure() {
     "$work" "CC-9001" real-closure "$body" > "$out2" 2> "$err2" || status2=$?
   unset GH_PR_URL GH_PR_BODY_FILE
   git -C "$work.bare-origin.git" show-ref --quiet feat/CC-9001 2>/dev/null && pushed=1
-  marker_verdict="$(jq -r '.verdict // empty' "$work/.pm-dispatch-ship-finish.json" 2>/dev/null || true)"
+  marker_verdict="$(jq -r '.verdict // empty' "$work/.pm-dispatch-deliver-finish.json" 2>/dev/null || true)"
   if [[ "$status1" -ne 0 && "$status2" -eq 0 && "$pushed" -eq 1 \
       && "$marker_verdict" == GO ]] \
       && grep -q 'reusing unchanged assessment' "$err2"; then
@@ -3136,7 +3136,7 @@ case_finish_retries_after_pr_create_failure() {
 }
 
 case_finish_reviewers_flag_reaches_gate_call() {
-  local name="ship finish: --reviewers reaches pmctl_gate_run's argv"
+  local name="deliver finish: --reviewers reaches pmctl_gate_run's argv"
   should_run "$name" || return 0
   local work
   work="$tmp_root/work-finish-reviewers"
@@ -3155,8 +3155,8 @@ case_finish_reviewers_flag_reaches_gate_call() {
       printf "result: %s\n" "$result_file"
       return 1
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id" --reviewers critic,qa-tester
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id" --reviewers critic,qa-tester
   ' _ "$REPO_ROOT" "$work" "CC-9001" "$argv_file" >/dev/null 2>&1 || true
   local argv
   argv="$(cat "$argv_file" 2>/dev/null)"
@@ -3211,7 +3211,7 @@ case_finish_cli_forwards_full_result_option
 case_finish_cli_forwards_gate_result_option
 case_finish_cli_valid_gate_result_publishes
 case_finish_cli_valid_full_result_publishes
-case_ship_subject_fingerprint_requires_canonical_helper
+case_deliver_subject_fingerprint_requires_canonical_helper
 case_publish_assessment_binds_closure_and_full_suite
 case_publish_assessment_route_follows_reviewed_subject
 case_publish_assessment_rejects_existing_destination
@@ -3222,7 +3222,7 @@ case_targeted_closure_rejects_initial_subject_mismatch
 case_targeted_closure_rejects_legacy_initial_without_immutable_evidence
 case_targeted_closure_accepts_clean_go_with_confirmations
 case_targeted_closure_accepts_uncertain_go_with_confirmation
-case_ship_subject_fingerprint_matches_independent_gate_oracle
+case_deliver_subject_fingerprint_matches_independent_gate_oracle
 case_subject_working_tree_follows_recorded_mode_when_filemode_off
 case_subject_working_tree_follows_filesystem_mode_when_filemode_on
 case_subject_fingerprint_fails_when_git_fails
@@ -3246,7 +3246,7 @@ case_finish_requires_ticket
 
 # Detached dispatch supervisors from the fake-codex/claude runs above can
 # still be mid-write (dispatch record, trace files) a moment after their
-# `pmctl ship --parallel` call returned. These are daemonized (setsid) --
+# `pmctl deliver --parallel` call returned. These are daemonized (setsid) --
 # no longer child processes of this shell -- so plain `wait` cannot block
 # on them; `tail --pid=<pid> -f /dev/null` is the sleep-free blocking
 # primitive used instead: it blocks on that PID's actual exit (real
@@ -3261,14 +3261,14 @@ for _lingering_pid in $(pgrep -f -- "$tmp_root" 2>/dev/null); do
     # the harness EXIT cleanup and recreate files beneath tmp_root. Reap its
     # descendants first, then the supervisor; all processes here are suite
     # fixtures discovered by the tmp_root path filter above.
-    _ship_reap_tree() {
+    _deliver_reap_tree() {
       local pid="$1" child
       for child in $(pgrep -P "$pid" 2>/dev/null || true); do
-        _ship_reap_tree "$child"
+        _deliver_reap_tree "$child"
       done
       kill -TERM "$pid" 2>/dev/null || true
     }
-    _ship_reap_tree "$_lingering_pid"
+    _deliver_reap_tree "$_lingering_pid"
     timeout 2 tail --pid="$_lingering_pid" -f /dev/null < /dev/null > /dev/null 2>&1 || \
       kill -KILL "$_lingering_pid" 2>/dev/null || true
   fi

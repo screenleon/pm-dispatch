@@ -425,9 +425,9 @@ should_run "using-git-worktrees: documents orphan recovery via gc" && assert_fil
 should_run "using-git-worktrees: excludes --parallel gate reviewer isolation from scope" && assert_file_contains "using-git-worktrees: excludes --parallel gate reviewer isolation from scope" "$USING_GIT_WORKTREES" "does not touch the \`--parallel\` PR gate" && pass "using-git-worktrees: excludes --parallel gate reviewer isolation from scope"
 should_run "using-git-worktrees: no CC ticket references" && assert_not_contains "using-git-worktrees: no CC ticket references" "$USING_GIT_WORKTREES" "CC-"
 
-# ── ship.md contract ─────────────────────────────────────────────────────────
+# ── deliver.md contract ─────────────────────────────────────────────────────────
 
-SHIP="$COMMANDS_DIR/ship.md"
+DELIVER="$COMMANDS_DIR/deliver.md"
 PR_GATE="$COMMANDS_DIR/pr-gate.md"
 
 extract_pr_gate_bash_fence() {
@@ -560,118 +560,118 @@ STUB
 }
 pr_gate_fence_assurance_behavior
 
-assert_frontmatter "ship: frontmatter valid" "$SHIP"
-should_run "ship: scoped to a single named ticket per invocation" && assert_file_contains "ship: scoped to a single named ticket per invocation" "$SHIP" "one ticket per invocation" && pass "ship: scoped to a single named ticket per invocation"
-should_run "ship: does not batch-scan BACKLOG for candidates" && assert_file_contains "ship: does not batch-scan BACKLOG for candidates" "$SHIP" "Do not scan" && pass "ship: does not batch-scan BACKLOG for candidates"
+assert_frontmatter "deliver: frontmatter valid" "$DELIVER"
+should_run "deliver: scoped to a single named ticket per invocation" && assert_file_contains "deliver: scoped to a single named ticket per invocation" "$DELIVER" "one ticket per invocation" && pass "deliver: scoped to a single named ticket per invocation"
+should_run "deliver: does not batch-scan BACKLOG for candidates" && assert_file_contains "deliver: does not batch-scan BACKLOG for candidates" "$DELIVER" "Do not scan" && pass "deliver: does not batch-scan BACKLOG for candidates"
 # Step 0 pre-flight consistency check: the one legal stopping point
-should_run "ship: has Step 0 pre-flight consistency check" && assert_file_contains "ship: has Step 0 pre-flight consistency check" "$SHIP" "Step 0" && pass "ship: has Step 0 pre-flight consistency check"
-should_run "ship: checks DECISIONS.md Constraints introduced" && assert_file_contains "ship: checks DECISIONS.md Constraints introduced" "$SHIP" "Constraints introduced" && pass "ship: checks DECISIONS.md Constraints introduced"
-should_run "ship: checks unmet Dependencies before starting" && assert_file_contains "ship: checks unmet Dependencies before starting" "$SHIP" "Dependencies" && pass "ship: checks unmet Dependencies before starting"
-should_run "ship: conflict stops before branching or implementing" && assert_file_contains "ship: conflict stops before branching or implementing" "$SHIP" "Do not create a branch" && pass "ship: conflict stops before branching or implementing"
-should_run "ship: keeps DECISIONS.md out of dispatch briefs" && assert_file_contains "ship: keeps DECISIONS.md out of dispatch briefs" "$SHIP" "do not paste it into any dispatch brief" && pass "ship: keeps DECISIONS.md out of dispatch briefs"
+should_run "deliver: has Step 0 pre-flight consistency check" && assert_file_contains "deliver: has Step 0 pre-flight consistency check" "$DELIVER" "Step 0" && pass "deliver: has Step 0 pre-flight consistency check"
+should_run "deliver: checks DECISIONS.md Constraints introduced" && assert_file_contains "deliver: checks DECISIONS.md Constraints introduced" "$DELIVER" "Constraints introduced" && pass "deliver: checks DECISIONS.md Constraints introduced"
+should_run "deliver: checks unmet Dependencies before starting" && assert_file_contains "deliver: checks unmet Dependencies before starting" "$DELIVER" "Dependencies" && pass "deliver: checks unmet Dependencies before starting"
+should_run "deliver: conflict stops before branching or implementing" && assert_file_contains "deliver: conflict stops before branching or implementing" "$DELIVER" "Do not create a branch" && pass "deliver: conflict stops before branching or implementing"
+should_run "deliver: keeps DECISIONS.md out of dispatch briefs" && assert_file_contains "deliver: keeps DECISIONS.md out of dispatch briefs" "$DELIVER" "do not paste it into any dispatch brief" && pass "deliver: keeps DECISIONS.md out of dispatch briefs"
 # ticket-id validation: empty / malformed / nonexistent must fail fast, distinct from the discussion stop
-should_run "ship: validates ticket id before any other step" && assert_file_contains "ship: validates ticket id before any other step" "$SHIP" "Ticket-id validation" && pass "ship: validates ticket id before any other step"
-should_run "ship: handles empty argument" && assert_file_contains "ship: handles empty argument" "$SHIP" "stop and report \"empty argument\"" && pass "ship: handles empty argument"
-should_run "ship: handles malformed ticket-id shape" && assert_file_contains "ship: handles malformed ticket-id shape" "$SHIP" "does not match this repo's ticket-id shape" && pass "ship: handles malformed ticket-id shape"
-should_run "ship: distinguishes already-archived ticket from no-such-ticket" && assert_file_contains "ship: distinguishes already-archived ticket from no-such-ticket" "$SHIP" "the ticket is already terminal" && pass "ship: distinguishes already-archived ticket from no-such-ticket"
-should_run "ship: consistency check only ever reads active BACKLOG.md" && assert_file_contains "ship: consistency check only ever reads active BACKLOG.md" "$SHIP" "resolves to an active \`BACKLOG.md\`" && pass "ship: consistency check only ever reads active BACKLOG.md"
-should_run "ship: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from" && assert_file_contains "ship: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from" "$SHIP" "never as a source to" && pass "ship: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from"
-should_run "ship: distinguishes fail-fast validation from the discussion stop" && assert_file_contains "ship: distinguishes fail-fast validation from the discussion stop" "$SHIP" "not a discussion point" && pass "ship: distinguishes fail-fast validation from the discussion stop"
+should_run "deliver: validates ticket id before any other step" && assert_file_contains "deliver: validates ticket id before any other step" "$DELIVER" "Ticket-id validation" && pass "deliver: validates ticket id before any other step"
+should_run "deliver: handles empty argument" && assert_file_contains "deliver: handles empty argument" "$DELIVER" "stop and report \"empty argument\"" && pass "deliver: handles empty argument"
+should_run "deliver: handles malformed ticket-id shape" && assert_file_contains "deliver: handles malformed ticket-id shape" "$DELIVER" "does not match this repo's ticket-id shape" && pass "deliver: handles malformed ticket-id shape"
+should_run "deliver: distinguishes already-archived ticket from no-such-ticket" && assert_file_contains "deliver: distinguishes already-archived ticket from no-such-ticket" "$DELIVER" "the ticket is already terminal" && pass "deliver: distinguishes already-archived ticket from no-such-ticket"
+should_run "deliver: consistency check only ever reads active BACKLOG.md" && assert_file_contains "deliver: consistency check only ever reads active BACKLOG.md" "$DELIVER" "resolves to an active \`BACKLOG.md\`" && pass "deliver: consistency check only ever reads active BACKLOG.md"
+should_run "deliver: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from" && assert_file_contains "deliver: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from" "$DELIVER" "never as a source to" && pass "deliver: BACKLOG-ARCHIVE.md is error-message-only, never a source to implement from"
+should_run "deliver: distinguishes fail-fast validation from the discussion stop" && assert_file_contains "deliver: distinguishes fail-fast validation from the discussion stop" "$DELIVER" "not a discussion point" && pass "deliver: distinguishes fail-fast validation from the discussion stop"
 # dirty-tree precondition is deterministic fail-safe, not a second ask path
-should_run "ship: dirty tree aborts fail-fast, does not auto-mutate" && assert_file_contains "ship: dirty tree aborts fail-fast, does not auto-mutate" "$SHIP" "do not stash, commit, or" && pass "ship: dirty tree aborts fail-fast, does not auto-mutate"
-should_run "ship: dirty-tree abort is not the negotiated stop" && assert_file_contains "ship: dirty-tree abort is not the negotiated stop" "$SHIP" "not the negotiated stop this command reserves" && pass "ship: dirty-tree abort is not the negotiated stop"
+should_run "deliver: dirty tree aborts fail-fast, does not auto-mutate" && assert_file_contains "deliver: dirty tree aborts fail-fast, does not auto-mutate" "$DELIVER" "do not stash, commit, or" && pass "deliver: dirty tree aborts fail-fast, does not auto-mutate"
+should_run "deliver: dirty-tree abort is not the negotiated stop" && assert_file_contains "deliver: dirty-tree abort is not the negotiated stop" "$DELIVER" "not the negotiated stop this command reserves" && pass "deliver: dirty-tree abort is not the negotiated stop"
 # implementation stays main-thread, not dispatched
-should_run "ship: implementation is not dispatched to an executor" && assert_file_contains "ship: implementation is not dispatched to an executor" "$SHIP" "to codex/claude/opencode" && pass "ship: implementation is not dispatched to an executor"
+should_run "deliver: implementation is not dispatched to an executor" && assert_file_contains "deliver: implementation is not dispatched to an executor" "$DELIVER" "to codex/claude/opencode" && pass "deliver: implementation is not dispatched to an executor"
 # pre-gate maintainability checkpoint
-should_run "ship: has refactor/reuse audit before first gate" && assert_file_contains "ship: has refactor/reuse audit before first gate" "$SHIP" "Step 2.5 — Refactor/reuse audit" && assert_file_contains "ship: has refactor/reuse audit before first gate" "$SHIP" "before the first PR gate" && pass "ship: has refactor/reuse audit before first gate"
-if should_run "ship: refactor/reuse audit section precedes gate section"; then
-  ship_audit_line=$(grep -n '^## Step 2\.5 — Refactor/reuse audit$' "$SHIP" | cut -d: -f1)
-  ship_gate_line=$(grep -n '^## Step 3 — Gate loop$' "$SHIP" | cut -d: -f1)
-  if [[ -n "$ship_audit_line" && -n "$ship_gate_line" && "$ship_audit_line" -lt "$ship_gate_line" ]]; then
-    pass "ship: refactor/reuse audit section precedes gate section"
+should_run "deliver: has refactor/reuse audit before first gate" && assert_file_contains "deliver: has refactor/reuse audit before first gate" "$DELIVER" "Step 2.5 — Refactor/reuse audit" && assert_file_contains "deliver: has refactor/reuse audit before first gate" "$DELIVER" "before the first PR gate" && pass "deliver: has refactor/reuse audit before first gate"
+if should_run "deliver: refactor/reuse audit section precedes gate section"; then
+  deliver_audit_line=$(grep -n '^## Step 2\.5 — Refactor/reuse audit$' "$DELIVER" | cut -d: -f1)
+  deliver_gate_line=$(grep -n '^## Step 3 — Gate loop$' "$DELIVER" | cut -d: -f1)
+  if [[ -n "$deliver_audit_line" && -n "$deliver_gate_line" && "$deliver_audit_line" -lt "$deliver_gate_line" ]]; then
+    pass "deliver: refactor/reuse audit section precedes gate section"
   else
-    fail "ship: refactor/reuse audit section precedes gate section" "audit_line=$ship_audit_line gate_line=$ship_gate_line"
+    fail "deliver: refactor/reuse audit section precedes gate section" "audit_line=$deliver_audit_line gate_line=$deliver_gate_line"
   fi
 fi
-should_run "ship: audit inspects actual diff and existing helpers" && assert_file_contains "ship: audit inspects actual diff and existing helpers" "$SHIP" "actual diff" && assert_file_contains "ship: audit inspects actual diff and existing helpers" "$SHIP" "existing helpers" && pass "ship: audit inspects actual diff and existing helpers"
-should_run "ship: audit rejects speculative abstraction" && assert_file_contains "ship: audit rejects speculative abstraction" "$SHIP" "do not introduce speculative abstractions" && pass "ship: audit rejects speculative abstraction"
-should_run "ship: initial audit records changed or no-change result" && assert_file_contains "ship: initial audit records changed or no-change result" "$SHIP" "CHANGED:" && assert_file_contains "ship: initial audit records changed or no-change result" "$SHIP" "PASS: no warranted refactor/reuse change" && pass "ship: initial audit records changed or no-change result"
-should_run "ship: structural gate fixes require re-audit" && assert_file_contains "ship: structural gate fixes require re-audit" "$SHIP" "Re-run the refactor/reuse audit" && assert_file_contains "ship: structural gate fixes require re-audit" "$SHIP" "layer boundary" && pass "ship: structural gate fixes require re-audit"
-should_run "ship: localized gate fixes may skip re-audit with reason" && assert_file_contains "ship: localized gate fixes may skip re-audit with reason" "$SHIP" "Skip the re-audit with a recorded reason" && assert_file_contains "ship: localized gate fixes may skip re-audit with reason" "$SHIP" "localized corrections" && pass "ship: localized gate fixes may skip re-audit with reason"
-should_run "ship: uses affected tests before first gate" && assert_file_contains "ship: uses affected tests before first gate" "$SHIP" "tests/bin/run-tests.sh --base <base-ref>" && assert_file_contains "ship: uses affected tests before first gate" "$SHIP" 'Do not run `run-all-tests.sh` before the first PR gate' && pass "ship: uses affected tests before first gate"
-should_run "ship: runs authoritative full suite only after GO" && assert_file_contains "ship: runs authoritative full suite only after GO" "$SHIP" "Only after PR-gate returns GO" && assert_file_contains "ship: runs authoritative full suite only after GO" "$SHIP" "bash tests/bin/run-all-tests.sh" && pass "ship: runs authoritative full suite only after GO"
-should_run "ship: diff-caused full failure returns through targeted review" && assert_file_contains "ship: diff-caused full failure returns through targeted review" "$SHIP" "full suite finds a diff-caused failure" && assert_file_contains "ship: diff-caused full failure returns through targeted review" "$SHIP" "return to the targeted" && pass "ship: diff-caused full failure returns through targeted review"
+should_run "deliver: audit inspects actual diff and existing helpers" && assert_file_contains "deliver: audit inspects actual diff and existing helpers" "$DELIVER" "actual diff" && assert_file_contains "deliver: audit inspects actual diff and existing helpers" "$DELIVER" "existing helpers" && pass "deliver: audit inspects actual diff and existing helpers"
+should_run "deliver: audit rejects speculative abstraction" && assert_file_contains "deliver: audit rejects speculative abstraction" "$DELIVER" "do not introduce speculative abstractions" && pass "deliver: audit rejects speculative abstraction"
+should_run "deliver: initial audit records changed or no-change result" && assert_file_contains "deliver: initial audit records changed or no-change result" "$DELIVER" "CHANGED:" && assert_file_contains "deliver: initial audit records changed or no-change result" "$DELIVER" "PASS: no warranted refactor/reuse change" && pass "deliver: initial audit records changed or no-change result"
+should_run "deliver: structural gate fixes require re-audit" && assert_file_contains "deliver: structural gate fixes require re-audit" "$DELIVER" "Re-run the refactor/reuse audit" && assert_file_contains "deliver: structural gate fixes require re-audit" "$DELIVER" "layer boundary" && pass "deliver: structural gate fixes require re-audit"
+should_run "deliver: localized gate fixes may skip re-audit with reason" && assert_file_contains "deliver: localized gate fixes may skip re-audit with reason" "$DELIVER" "Skip the re-audit with a recorded reason" && assert_file_contains "deliver: localized gate fixes may skip re-audit with reason" "$DELIVER" "localized corrections" && pass "deliver: localized gate fixes may skip re-audit with reason"
+should_run "deliver: uses affected tests before first gate" && assert_file_contains "deliver: uses affected tests before first gate" "$DELIVER" "tests/bin/run-tests.sh --base <base-ref>" && assert_file_contains "deliver: uses affected tests before first gate" "$DELIVER" 'Do not run `run-all-tests.sh` before the first PR gate' && pass "deliver: uses affected tests before first gate"
+should_run "deliver: runs authoritative full suite only after GO" && assert_file_contains "deliver: runs authoritative full suite only after GO" "$DELIVER" "Only after PR-gate returns GO" && assert_file_contains "deliver: runs authoritative full suite only after GO" "$DELIVER" "bash tests/bin/run-all-tests.sh" && pass "deliver: runs authoritative full suite only after GO"
+should_run "deliver: diff-caused full failure returns through targeted review" && assert_file_contains "deliver: diff-caused full failure returns through targeted review" "$DELIVER" "full suite finds a diff-caused failure" && assert_file_contains "deliver: diff-caused full failure returns through targeted review" "$DELIVER" "return to the targeted" && pass "deliver: diff-caused full failure returns through targeted review"
 # gate loop contract
-should_run "ship: delegates model selection policy" && assert_file_contains "ship: delegates model selection policy" "$SHIP" "gate model diversity policy" && assert_file_contains "ship: delegates model selection policy" "$SHIP" "actual model identities" && pass "ship: delegates model selection policy"
+should_run "deliver: delegates model selection policy" && assert_file_contains "deliver: delegates model selection policy" "$DELIVER" "gate model diversity policy" && assert_file_contains "deliver: delegates model selection policy" "$DELIVER" "actual model identities" && pass "deliver: delegates model selection policy"
 should_run "pr-gate: delegates model selection policy" && assert_file_contains "pr-gate: delegates model selection policy" "$PR_GATE" "gate model diversity policy" && assert_file_contains "pr-gate: delegates model selection policy" "$PR_GATE" "actual model identities" && pass "pr-gate: delegates model selection policy"
 should_run "pr-gate: documents external evidence is non-authorizing" && assert_file_contains "pr-gate: documents external evidence is non-authorizing" "$PR_GATE" "externally supplied result" && assert_file_contains "pr-gate: documents external evidence is non-authorizing" "$PR_GATE" "non-authorizing" && assert_file_contains "pr-gate: documents external evidence is non-authorizing" "$PR_GATE" "OIDC/provenance verifier" && pass "pr-gate: documents external evidence is non-authorizing"
 should_run "review-model: selects by model not host or adapter" && assert_file_contains "review-model: selects by model not host or adapter" "$REPO_ROOT/docs/review-model.md" "actual primary" && assert_file_contains "review-model: selects by model not host or adapter" "$REPO_ROOT/docs/review-model.md" "host names are not reliable model" && assert_file_contains "review-model: selects by model not host or adapter" "$REPO_ROOT/docs/review-model.md" "OpenCode can" && pass "review-model: selects by model not host or adapter"
-should_run "ship: never invokes pr-gate.sh directly" && assert_file_contains "ship: never invokes pr-gate.sh directly" "$SHIP" "never \`bash runtime/bin/pr-gate.sh\` directly" && pass "ship: never invokes pr-gate.sh directly"
-if should_run "ship: every gate invocation uses --lifecycle foreground"; then
-  ship_flat=$(tr '\n' ' ' < "$SHIP" | tr -s ' ')
-  ship_gate_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>' <<< "$ship_flat" | wc -l)
-  ship_foreground_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>[^`]*--lifecycle foreground' <<< "$ship_flat" | wc -l)
-  if [[ "$ship_gate_calls" -gt 0 && "$ship_gate_calls" -eq "$ship_foreground_calls" ]]; then
-    pass "ship: every gate invocation uses --lifecycle foreground"
+should_run "deliver: never invokes pr-gate.sh directly" && assert_file_contains "deliver: never invokes pr-gate.sh directly" "$DELIVER" "never \`bash runtime/bin/pr-gate.sh\` directly" && pass "deliver: never invokes pr-gate.sh directly"
+if should_run "deliver: every gate invocation uses --lifecycle foreground"; then
+  deliver_flat=$(tr '\n' ' ' < "$DELIVER" | tr -s ' ')
+  deliver_gate_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>' <<< "$deliver_flat" | wc -l)
+  deliver_foreground_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>[^`]*--lifecycle foreground' <<< "$deliver_flat" | wc -l)
+  if [[ "$deliver_gate_calls" -gt 0 && "$deliver_gate_calls" -eq "$deliver_foreground_calls" ]]; then
+    pass "deliver: every gate invocation uses --lifecycle foreground"
   else
-    fail "ship: every gate invocation uses --lifecycle foreground" "found $ship_gate_calls occurrence(s) of the gate call but only $ship_foreground_calls paired with --lifecycle foreground in $SHIP"
+    fail "deliver: every gate invocation uses --lifecycle foreground" "found $deliver_gate_calls occurrence(s) of the gate call but only $deliver_foreground_calls paired with --lifecycle foreground in $DELIVER"
   fi
 fi
-if should_run "ship: every gate invocation uses maintainer policy"; then
-  ship_flat=$(tr '\n' ' ' < "$SHIP" | tr -s ' ')
-  ship_gate_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>' <<< "$ship_flat" | wc -l)
-  ship_policy_calls=$(grep -oE 'pmctl gate run --executor <gate_executor> --policy maintainer' <<< "$ship_flat" | wc -l)
-  if [[ "$ship_gate_calls" -gt 0 && "$ship_gate_calls" -eq "$ship_policy_calls" ]]; then
-    pass "ship: every gate invocation uses maintainer policy"
+if should_run "deliver: every gate invocation uses maintainer policy"; then
+  deliver_flat=$(tr '\n' ' ' < "$DELIVER" | tr -s ' ')
+  deliver_gate_calls=$(grep -oE 'pmctl gate run --executor <gate_executor>' <<< "$deliver_flat" | wc -l)
+  deliver_policy_calls=$(grep -oE 'pmctl gate run --executor <gate_executor> --policy maintainer' <<< "$deliver_flat" | wc -l)
+  if [[ "$deliver_gate_calls" -gt 0 && "$deliver_gate_calls" -eq "$deliver_policy_calls" ]]; then
+    pass "deliver: every gate invocation uses maintainer policy"
   else
-    fail "ship: every gate invocation uses maintainer policy" "found $ship_gate_calls occurrence(s) of the gate call but only $ship_policy_calls paired with --policy maintainer in $SHIP"
+    fail "deliver: every gate invocation uses maintainer policy" "found $deliver_gate_calls occurrence(s) of the gate call but only $deliver_policy_calls paired with --policy maintainer in $DELIVER"
   fi
 fi
-should_run "ship: explains why detached+wait is unnecessary here" && assert_file_contains "ship: explains why detached+wait is unnecessary here" "$SHIP" "nothing else for the main thread to do while it waits" && pass "ship: explains why detached+wait is unnecessary here"
-should_run "ship: reads Final GO/NO-GO verdict" && assert_file_contains "ship: reads Final GO/NO-GO verdict" "$SHIP" "Final:" && pass "ship: reads Final GO/NO-GO verdict"
-should_run "ship: NO-GO fixes every finding not only blocking ones" && assert_file_contains "ship: NO-GO fixes every finding not only blocking ones" "$SHIP" "the blocking ones" && pass "ship: NO-GO fixes every finding not only blocking ones"
-should_run "ship: a permanent-test remedy is checked and the decision recorded either way" && assert_file_contains "ship: a permanent-test remedy is checked and the decision recorded either way" "$SHIP" "the *form* of the fix is a judgment" && assert_file_contains "ship: a permanent-test remedy is checked and the decision recorded either way" "$SHIP" "Record the decision in the PR body either way" && assert_file_contains "ship: a permanent-test remedy is checked and the decision recorded either way" "$SHIP" "name the criteria it meets" && pass "ship: a permanent-test remedy is checked and the decision recorded either way"
-should_run "ship: re-runs gate with explicit targeted coordinates" && assert_file_contains "ship: re-runs gate with explicit targeted coordinates" "$SHIP" "--pass targeted" && assert_file_contains "ship: re-runs gate with explicit targeted coordinates" "$SHIP" "--reviewers <reviewer,...>" && assert_file_contains "ship: re-runs gate with explicit targeted coordinates" "$SHIP" "--initial-result" && pass "ship: re-runs gate with explicit targeted coordinates"
-should_run "ship: references project-pm Rules A/B synthesis" && assert_file_contains "ship: references project-pm Rules A/B synthesis" "$SHIP" "Rules A/B" && pass "ship: references project-pm Rules A/B synthesis"
+should_run "deliver: explains why detached+wait is unnecessary here" && assert_file_contains "deliver: explains why detached+wait is unnecessary here" "$DELIVER" "nothing else for the main thread to do while it waits" && pass "deliver: explains why detached+wait is unnecessary here"
+should_run "deliver: reads Final GO/NO-GO verdict" && assert_file_contains "deliver: reads Final GO/NO-GO verdict" "$DELIVER" "Final:" && pass "deliver: reads Final GO/NO-GO verdict"
+should_run "deliver: NO-GO fixes every finding not only blocking ones" && assert_file_contains "deliver: NO-GO fixes every finding not only blocking ones" "$DELIVER" "the blocking ones" && pass "deliver: NO-GO fixes every finding not only blocking ones"
+should_run "deliver: a permanent-test remedy is checked and the decision recorded either way" && assert_file_contains "deliver: a permanent-test remedy is checked and the decision recorded either way" "$DELIVER" "the *form* of the fix is a judgment" && assert_file_contains "deliver: a permanent-test remedy is checked and the decision recorded either way" "$DELIVER" "Record the decision in the PR body either way" && assert_file_contains "deliver: a permanent-test remedy is checked and the decision recorded either way" "$DELIVER" "name the criteria it meets" && pass "deliver: a permanent-test remedy is checked and the decision recorded either way"
+should_run "deliver: re-runs gate with explicit targeted coordinates" && assert_file_contains "deliver: re-runs gate with explicit targeted coordinates" "$DELIVER" "--pass targeted" && assert_file_contains "deliver: re-runs gate with explicit targeted coordinates" "$DELIVER" "--reviewers <reviewer,...>" && assert_file_contains "deliver: re-runs gate with explicit targeted coordinates" "$DELIVER" "--initial-result" && pass "deliver: re-runs gate with explicit targeted coordinates"
+should_run "deliver: references project-pm Rules A/B synthesis" && assert_file_contains "deliver: references project-pm Rules A/B synthesis" "$DELIVER" "Rules A/B" && pass "deliver: references project-pm Rules A/B synthesis"
 should_run "project-pm: classifies refactor/reuse recheck after gate fixes" && assert_file_contains "project-pm: classifies refactor/reuse recheck after gate fixes" "$PROJECT_PM" "refactor_reuse_recheck: required" && assert_file_contains "project-pm: classifies refactor/reuse recheck after gate fixes" "$PROJECT_PM" "refactor_reuse_recheck: skip" && pass "project-pm: classifies refactor/reuse recheck after gate fixes"
 # exactly two stop conditions, no more
-should_run "ship: stop condition heading enumerates the loop's halt cases" && assert_file_contains "ship: stop condition heading enumerates the loop's halt cases" "$SHIP" "Stop the loop only when" && pass "ship: stop condition heading enumerates the loop's halt cases"
-if should_run "ship: exactly one genuine wait-for-user-direction path"; then
-  ship_wait_count=$(grep -c "wait for the user's direction" "$SHIP")
-  if [[ "$ship_wait_count" -eq 1 ]]; then
-    pass "ship: exactly one genuine wait-for-user-direction path"
+should_run "deliver: stop condition heading enumerates the loop's halt cases" && assert_file_contains "deliver: stop condition heading enumerates the loop's halt cases" "$DELIVER" "Stop the loop only when" && pass "deliver: stop condition heading enumerates the loop's halt cases"
+if should_run "deliver: exactly one genuine wait-for-user-direction path"; then
+  deliver_wait_count=$(grep -c "wait for the user's direction" "$DELIVER")
+  if [[ "$deliver_wait_count" -eq 1 ]]; then
+    pass "deliver: exactly one genuine wait-for-user-direction path"
   else
-    fail "ship: exactly one genuine wait-for-user-direction path" "expected exactly 1 wait-for-user-direction occurrence, found $ship_wait_count in $SHIP"
+    fail "deliver: exactly one genuine wait-for-user-direction path" "expected exactly 1 wait-for-user-direction occurrence, found $deliver_wait_count in $DELIVER"
   fi
 fi
-if should_run "ship: stop-condition list has exactly two numbered cases"; then
-  ship_stop_count=$(awk '/^\*\*Stop the loop only when\*\*:/{in_sec=1; next} in_sec && /^## /{exit} in_sec && /^[0-9]+\. /{c++} END{print c+0}' "$SHIP")
-  if [[ "$ship_stop_count" -eq 2 ]]; then
-    pass "ship: stop-condition list has exactly two numbered cases"
+if should_run "deliver: stop-condition list has exactly two numbered cases"; then
+  deliver_stop_count=$(awk '/^\*\*Stop the loop only when\*\*:/{in_sec=1; next} in_sec && /^## /{exit} in_sec && /^[0-9]+\. /{c++} END{print c+0}' "$DELIVER")
+  if [[ "$deliver_stop_count" -eq 2 ]]; then
+    pass "deliver: stop-condition list has exactly two numbered cases"
   else
-    fail "ship: stop-condition list has exactly two numbered cases" "expected exactly 2 numbered items in the 'Stop the loop only when' section, found $ship_stop_count in $SHIP"
+    fail "deliver: stop-condition list has exactly two numbered cases" "expected exactly 2 numbered items in the 'Stop the loop only when' section, found $deliver_stop_count in $DELIVER"
   fi
 fi
-should_run "ship: round count alone is not a stop signal" && assert_file_contains "ship: round count alone is not a stop signal" "$SHIP" "this is taking many rounds" && pass "ship: round count alone is not a stop signal"
-should_run "ship: any other NO-GO continues without asking" && assert_file_contains "ship: any other NO-GO continues without asking" "$SHIP" "gets fixed and re-gated without asking" && pass "ship: any other NO-GO continues without asking"
+should_run "deliver: round count alone is not a stop signal" && assert_file_contains "deliver: round count alone is not a stop signal" "$DELIVER" "this is taking many rounds" && pass "deliver: round count alone is not a stop signal"
+should_run "deliver: any other NO-GO continues without asking" && assert_file_contains "deliver: any other NO-GO continues without asking" "$DELIVER" "gets fixed and re-gated without asking" && pass "deliver: any other NO-GO continues without asking"
 # PR template
-should_run "ship: opens PR via gh pr create" && assert_file_contains "ship: opens PR via gh pr create" "$SHIP" "gh pr create" && pass "ship: opens PR via gh pr create"
-should_run "ship: PR body template records gate rounds and verdict" && assert_file_contains "ship: PR body template records gate rounds and verdict" "$SHIP" "Final verdict" && pass "ship: PR body template records gate rounds and verdict"
-should_run "ship: PR body template has a slot for permanent test admission decisions" && assert_file_contains "ship: PR body template has a slot for permanent test admission decisions" "$SHIP" "Permanent test admissions:" && pass "ship: PR body template has a slot for permanent test admission decisions"
-should_run "ship: admission template requires alternative-path lines too, not just none" && assert_file_contains "ship: admission template requires alternative-path lines too, not just none" "$SHIP" "alternative lines name the alternative taken and why" && assert_file_contains "ship: admission template requires alternative-path lines too, not just none" "$SHIP" "none\` ONLY when no finding this round needed the assessment at all" && pass "ship: admission template requires alternative-path lines too, not just none"
-should_run "ship: admission template explanation forbids none standing in for an alternative" && assert_file_contains "ship: admission template explanation forbids none standing in for an alternative" "$SHIP" "\`none\` never stands" && assert_file_contains "ship: admission template explanation forbids none standing in for an alternative" "$SHIP" "in for an alternative-path finding's own record" && pass "ship: admission template explanation forbids none standing in for an alternative"
-should_run "ship: GO is not merge authorization" && assert_file_contains "ship: GO is not merge authorization" "$SHIP" "GO is not merge authorization" && pass "ship: GO is not merge authorization"
-should_run "ship: no CC ticket references" && assert_not_contains "ship: no CC ticket references" "$SHIP" "CC-[0-9]"
+should_run "deliver: opens PR via gh pr create" && assert_file_contains "deliver: opens PR via gh pr create" "$DELIVER" "gh pr create" && pass "deliver: opens PR via gh pr create"
+should_run "deliver: PR body template records gate rounds and verdict" && assert_file_contains "deliver: PR body template records gate rounds and verdict" "$DELIVER" "Final verdict" && pass "deliver: PR body template records gate rounds and verdict"
+should_run "deliver: PR body template has a slot for permanent test admission decisions" && assert_file_contains "deliver: PR body template has a slot for permanent test admission decisions" "$DELIVER" "Permanent test admissions:" && pass "deliver: PR body template has a slot for permanent test admission decisions"
+should_run "deliver: admission template requires alternative-path lines too, not just none" && assert_file_contains "deliver: admission template requires alternative-path lines too, not just none" "$DELIVER" "alternative lines name the alternative taken and why" && assert_file_contains "deliver: admission template requires alternative-path lines too, not just none" "$DELIVER" "none\` ONLY when no finding this round needed the assessment at all" && pass "deliver: admission template requires alternative-path lines too, not just none"
+should_run "deliver: admission template explanation forbids none standing in for an alternative" && assert_file_contains "deliver: admission template explanation forbids none standing in for an alternative" "$DELIVER" "\`none\` never stands" && assert_file_contains "deliver: admission template explanation forbids none standing in for an alternative" "$DELIVER" "in for an alternative-path finding's own record" && pass "deliver: admission template explanation forbids none standing in for an alternative"
+should_run "deliver: GO is not merge authorization" && assert_file_contains "deliver: GO is not merge authorization" "$DELIVER" "GO is not merge authorization" && pass "deliver: GO is not merge authorization"
+should_run "deliver: no CC ticket references" && assert_not_contains "deliver: no CC ticket references" "$DELIVER" "CC-[0-9]"
 # git publication path: branch creation and push are the only side effects before PR creation
-should_run "ship: creates the feature branch via git checkout -b" && assert_file_contains "ship: creates the feature branch via git checkout -b" "$SHIP" "git checkout -b feat/<ticket-id>" && pass "ship: creates the feature branch via git checkout -b"
-should_run "ship: pushes the branch before opening the PR" && assert_file_contains "ship: pushes the branch before opening the PR" "$SHIP" "git push -u origin feat/<ticket-id>" && pass "ship: pushes the branch before opening the PR"
+should_run "deliver: creates the feature branch via git checkout -b" && assert_file_contains "deliver: creates the feature branch via git checkout -b" "$DELIVER" "git checkout -b feat/<ticket-id>" && pass "deliver: creates the feature branch via git checkout -b"
+should_run "deliver: pushes the branch before opening the PR" && assert_file_contains "deliver: pushes the branch before opening the PR" "$DELIVER" "git push -u origin feat/<ticket-id>" && pass "deliver: pushes the branch before opening the PR"
 # Step 5 close-out report: pins all four named outcomes so the reporting contract cannot silently erode
-should_run "ship: has Step 5 close-out report" && assert_file_contains "ship: has Step 5 close-out report" "$SHIP" "## Step 5 — Close-out report" && pass "ship: has Step 5 close-out report"
-should_run "ship: close-out report has exactly four named outcomes" && assert_file_contains "ship: close-out report has exactly four named outcomes" "$SHIP" "Report one of four outcomes" && pass "ship: close-out report has exactly four named outcomes"
-should_run "ship: close-out outcome 1 covers invalid ticket id" && assert_file_contains "ship: close-out outcome 1 covers invalid ticket id" "$SHIP" "(1) invalid ticket id" && pass "ship: close-out outcome 1 covers invalid ticket id"
-should_run "ship: close-out outcome 2 covers dirty-tree abort" && assert_file_contains "ship: close-out outcome 2 covers dirty-tree abort" "$SHIP" "(2)" && assert_file_contains "ship: close-out outcome 2 covers dirty-tree abort" "$SHIP" "dirty tree — that \`/ship\` aborted" && pass "ship: close-out outcome 2 covers dirty-tree abort"
-should_run "ship: close-out outcome 3 covers consistency-check stop" && assert_file_contains "ship: close-out outcome 3 covers consistency-check stop" "$SHIP" "(3) consistency-check" && pass "ship: close-out outcome 3 covers consistency-check stop"
-should_run "ship: close-out outcome 4 covers PR opened with URL" && assert_file_contains "ship: close-out outcome 4 covers PR opened with URL" "$SHIP" "or (4) PR opened" && assert_file_contains "ship: close-out outcome 4 covers PR opened with URL" "$SHIP" "the PR URL." && pass "ship: close-out outcome 4 covers PR opened with URL"
+should_run "deliver: has Step 5 close-out report" && assert_file_contains "deliver: has Step 5 close-out report" "$DELIVER" "## Step 5 — Close-out report" && pass "deliver: has Step 5 close-out report"
+should_run "deliver: close-out report has exactly four named outcomes" && assert_file_contains "deliver: close-out report has exactly four named outcomes" "$DELIVER" "Report one of four outcomes" && pass "deliver: close-out report has exactly four named outcomes"
+should_run "deliver: close-out outcome 1 covers invalid ticket id" && assert_file_contains "deliver: close-out outcome 1 covers invalid ticket id" "$DELIVER" "(1) invalid ticket id" && pass "deliver: close-out outcome 1 covers invalid ticket id"
+should_run "deliver: close-out outcome 2 covers dirty-tree abort" && assert_file_contains "deliver: close-out outcome 2 covers dirty-tree abort" "$DELIVER" "(2)" && assert_file_contains "deliver: close-out outcome 2 covers dirty-tree abort" "$DELIVER" "dirty tree — that \`/deliver\` aborted" && pass "deliver: close-out outcome 2 covers dirty-tree abort"
+should_run "deliver: close-out outcome 3 covers consistency-check stop" && assert_file_contains "deliver: close-out outcome 3 covers consistency-check stop" "$DELIVER" "(3) consistency-check" && pass "deliver: close-out outcome 3 covers consistency-check stop"
+should_run "deliver: close-out outcome 4 covers PR opened with URL" && assert_file_contains "deliver: close-out outcome 4 covers PR opened with URL" "$DELIVER" "or (4) PR opened" && assert_file_contains "deliver: close-out outcome 4 covers PR opened with URL" "$DELIVER" "the PR URL." && pass "deliver: close-out outcome 4 covers PR opened with URL"
 
 # ── summary ──────────────────────────────────────────────────────────────────
 

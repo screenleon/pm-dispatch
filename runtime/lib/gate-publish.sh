@@ -4,7 +4,7 @@
 # Gate verification answers whether a Gate artifact is valid/current/applicable.
 # This module answers the narrower publish question: whether that verified Gate,
 # its remediation closure, and the authoritative full suite all describe the
-# same final tree and authorize publication. Ship's human and machine outputs
+# same final tree and authorize publication. Deliver's human and machine outputs
 # must consume this assessment instead of recomputing any of those facts.
 
 if ! declare -F gate_structural_schema_verify >/dev/null 2>&1; then
