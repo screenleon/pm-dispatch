@@ -144,6 +144,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 | CC-700 | ✅ closed 2026-12-06 | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
+| CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/dispatch | 2026-12-06 | feedback:2026-12-06 | P1 | hygiene |
 
 ---
 
@@ -2719,3 +2720,52 @@ symlink 或改名的 adapter 仍被拒絕。
 - QA reviewer 被殺時 QA helper 的測試證據是否完整，仍由既有的 QA evidence 檢查（[[CC-624]]）決定，本單不改。
 
 **See**: issue #751、#726、#736；[[CC-700]]、[[CC-588]]、[[CC-521]]。
+
+## CC-703 — 原生 Windows 背景 dispatch 收到被改寫的 `PM_*` 路徑；test-pmctl-ship 三個案例在 main 也失敗 🔵 active
+
+**來源**：CC-702（PR #800）在原生 Windows 上跑 `test-pmctl-ship` 時，有三個案例失敗，用同樣方式跑 main 也一樣失敗：
+- `ok record without Final: GO surfaces as status=no-go`
+- `repository-ROOT deliverable ... (CC-584)`
+- `--isolation and --model, forwarded by cli/pmctl's OWN parser, reach the real adapter invocation`
+
+**原因一（產品問題，案例 1 與 3）**：
+- Windows 上的背景啟動（`detached_launch_windows_launch`）會經過 `powershell.exe` 這個原生程式。
+- MSYS 會把看起來像 POSIX 路徑的環境變數改寫成 Windows 形式：`PM_DISPATCH_STATE_ROOT=/tmp/x` 變成 `C:/Users/.../Temp/x`。它再啟動的 `bash.exe` 不會改回來。
+- supervisor 由 state root 推出 trace 目錄，`sw_resolve_trace_dir` 要求 `/` 開頭，所以回 `--trace-dir / PM_DISPATCH_TRACE_DIR must be an absolute path: C:/...`。adapter 還沒啟動，run 就以 `failed` 結束。
+- 實際影響：只要設定了 `PM_DISPATCH_STATE_ROOT`（或 `PMCTL_WORKTREE_ROOT` 等），原生 Windows 上每個背景 dispatch，包括 `pmctl ship --parallel` 和 `--adapter`，都會失敗。#794 在預設 state root 被拒時，正是建議使用者改設這個變數。
+- `XDG_DATA_HOME` 以 POSIX 形式設定時也一樣。兩者都未設定時，state root 由 `HOME` 推出，而 `HOME` 由 MSYS 雙向轉換，所以不受影響。
+
+**原因二（測試 fixture，案例 2）**：
+- 假的 gate 用 `jq -f /dev/stdin <<JQ` 寫 publish assessment。原生 Windows 的 jq 開不了 `/proc/self/fd/0`，檔案是空的，finish 因此以 `HEAD moved before push (unknown -> ...)` 拒絕推送。
+- `test-pmctl-ship-finish.sh` 早在 CC-588 就改成暫存檔，這個檔案的兩處漏掉了。
+
+**修法**：
+- `runtime/lib/detached-launch.sh`：只對這一次 `powershell.exe` 啟動設定 `MSYS2_ENV_CONV_EXCL=PM_;PMCTL_;XDG_DATA_HOME`（預設 state root 在 `XDG_DATA_HOME` 底下）。呼叫端原本已有的值會保留，接在前面。
+  - PATH、HOME、TMP 仍由 MSYS 自己雙向轉換，不受影響。
+  - 子行程會繼承這個設定。這個 repo 交給 PowerShell 的 `PM_*` 值（`state-writer.sh`、`portable.sh`）都先經過 `cygpath -w`，不依賴自動轉換。
+- `tests/shell/test-pmctl-ship.sh` 的兩處 fixture 改用 `mktemp` 暫存檔，和 CC-588 相同。
+
+**測試**：
+- 新增 `test-detached-launch.sh` 的 `detached-launch/windows child sees PM_* and PMCTL_* paths unchanged`，只在原生 Windows 上跑。它經由真正的 Job Object 啟動器檢查：
+  - `PM_DISPATCH_STATE_ROOT`、`PMCTL_WORKTREE_ROOT`、`XDG_DATA_HOME` 原樣到達
+  - 其他變數仍被轉換
+  - 呼叫端的 `MSYS2_ENV_CONV_EXCL` 被保留
+- 拿掉修正後，這個案例失敗。
+- 三個原本失敗的案例在原生 Windows 上通過。把 fixture 改回 `/dev/stdin` 時，案例 2 會再出現 `jq: Could not open /proc/self/fd/0`。
+- `test-dispatch-cancel` 的 `in-flight run terminates group and wait exits 130` 在 main 上會卡住（240 秒逾時，整組 25 分鐘跑不完），本單修正後 37 秒通過：這組測試也設定了 `PM_DISPATCH_STATE_ROOT`，背景 run 在啟動前就死掉，測試一直等不到它開始。
+- 其他在原生 Windows 上跑過的：dispatch-lifecycle 41 通過、pmctl-operation 23 通過、pmctl-gate 86 通過、detached-launch 17 通過；WSL 上 detached-launch 與 pmctl-ship 也通過。
+
+**本機跑測試注意**：
+- 這台機器的 Temp 會繼承 `CodexSandboxUsers` 的寫入權限，state root 因此被拒，所以 `TMPDIR` 要指向只有自己能寫的資料夾。
+- 資料夾路徑要短。放在 scratchpad 深處時，案例 2 的 bare repo 推送會超過 260 字元（`Filename too long`）。
+
+**main 上本來就失敗、本單不處理（原生 Windows，同樣設定在 main 上結果相同）**：
+- `test-dispatch-cancel` 四個案例：`setsid decoy unavailable`，原生 Windows 沒有 setsid。
+- `test-pmctl-dispatch` 四個 auto-pack 案例：期待 `/c/Users/...`，實際是 `c:/Users/...`，路徑寫法不一致。
+- `test-gate-lifecycle` 在第 845 行中斷：路徑沒加引號，`TMPDIR` 含空白（`Lien Chen`）時被切開。
+
+**與 CC-702 的關係**：
+- 本單以 main 為基礎，所以測試檔仍叫 `test-pmctl-ship.sh`。
+- #800 合併後，若本單還沒合併，要 rebase 到 `test-pmctl-deliver.sh`。
+
+**See**: [[CC-702]]、[[CC-588]]、[[CC-584]]；issue #606（Windows Job Object 啟動）；PR #794。

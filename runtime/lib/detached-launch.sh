@@ -134,6 +134,19 @@ detached_launch_windows_launch() {
 
   argv_b64="$(printf '%s\0' "$script_path" "$@" | base64 -w0 2>/dev/null)" || return 1
 
+  # powershell.exe is a native program, so MSYS rewrites every environment value
+  # that looks like a POSIX path (PM_DISPATCH_STATE_ROOT=/tmp/x becomes
+  # C:/Users/.../Temp/x) on the way in, and the bash.exe it starts does not
+  # rewrite it back. The supervisor then sees a state root that is not an
+  # absolute POSIX path and the run fails before the adapter starts (CC-703).
+  # Keep pm-dispatch's own variables, and XDG_DATA_HOME (the default state
+  # root sits under it), as they are; PATH, HOME and TMP are
+  # converted both ways by MSYS itself, and a value the caller already set is kept.
+  # The child inherits the setting; the PM_* values this repo hands to
+  # PowerShell itself (state-writer.sh, portable.sh) are cygpath -w'd first.
+  local env_conv_excl="PM_;PMCTL_;XDG_DATA_HOME"
+  [[ -n "${MSYS2_ENV_CONV_EXCL:-}" ]] && env_conv_excl="$MSYS2_ENV_CONV_EXCL;$env_conv_excl"
+  MSYS2_ENV_CONV_EXCL="$env_conv_excl" \
   powershell.exe -NoProfile -NonInteractive -File "$ps1_win" \
     -Action Launch -BashExe "$bash_exe_win" -ChildPidFile "$child_pid_win" \
     -LogFile "$log_win" -TargetArgsB64 "$argv_b64" \
