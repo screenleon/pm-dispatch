@@ -59,6 +59,7 @@ CODEX_GATE_STUB_*	CODEX_GATE_STUB_FRONTMATTER_FINAL	tests/shell/test-pr-gate.sh	
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_FRONTMATTER_OPENING	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_HEADER_ONLY_VERDICT	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_INJECT_FILE	tests/shell/test-pr-gate.sh	test
+CODEX_GATE_STUB_*	CODEX_GATE_STUB_KILL_GATE_AFTER_WRITE	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_MODE	tests/lib/test-pr-gate-fixture.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_MODE	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_MULTIPLE_VERDICTS	tests/shell/test-pr-gate.sh	test

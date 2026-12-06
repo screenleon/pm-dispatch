@@ -142,6 +142,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-697 | ✅ closed 2026-11-06 | **[`gate` 的 scope manifest 超預算時仍掃完所有來源（issue #781）]** 127 個變更路徑的 full-tier gate 在原生 Windows 建 manifest 花 495 秒才以 INCOMPLETE 結束。省略計數只增不減，只要來源、符號、搜尋匹配或契約消費者任一項已超預算，結果就是 INCOMPLETE，其後的掃描只是白花時間。修法：不接受截斷時，在來源之間一發現超預算就停止並註明省略數是下限；接受截斷時照舊掃完。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#788 | P2 | hygiene | |
 | CC-698 | ✅ closed 2026-11-06 | **[`pmctl artifacts list` 每筆 run 啟動多個外部程序，原生 Windows 約 0.18 秒/筆（issue #749）]** 60 筆約 11.8 秒、200 筆約 36 秒。改成批次 stat 取 mtime、用 bash 內建 `printf %()T` 轉時間，輸出逐字節不變；60 筆約 1.3 秒、200 筆約 2.1 秒。 | ops/portability | 2026-11-06 | feedback:2026-11-06 pr:#789 | P2 | hygiene | |
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
+| CC-700 | 🔵 active | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
 
 ---
 
@@ -2662,3 +2663,35 @@ symlink 或改名的 adapter 仍被拒絕。
 **未做**：放寬 `echo` 或其他後綴；讓 guard check 不由模型組字串（例如由 supervisor 代跑）；審查員用 `cd … && git diff`／`git -C` 讀 diff 被視為不受信任的設定而被拒，目前只能少讀內容。
 
 **See**: 2026-11-06 gate 執行紀錄、CC-697。
+
+---
+
+## CC-700 — gate 的暫存結果與正式結果分開，被硬殺不留未綁定的 GO 🔵 active
+
+**Problem**：issue #750（拆自 #726 E）。#726 取消 gate 之後看到一份帶 GO 的報告，`gate verify --consumer embedded --json` 回 `artifact_valid=pass`、`subject_current`／`policy_applicable` 為 `unavailable`（`immutable_subject_unavailable`／`consumer_applicability_unavailable`）。
+
+**根因（main `4abf05e`，程式碼與函式層重現）**：
+1. executor 的暫存結果（只有 `pr_gate_result_v1`、沒有 `gate_assurance`）直接寫在 `$OUTPUT_FILE`，也就是正式結果的路徑；`gate_finalize_assurance` 最後才在原地改寫成綁定版本。中間這段時間，正式路徑上是一份未綁定、寫著 `Final: GO` 的文件。
+2. 原生 Windows 的取消一律硬殺（`detached_launch_kill_process_group` 的 `-Action Kill`，沒有 TERM），`pr-gate.sh` 的 TERM／EXIT trap 都不執行，`GATE_CANCELLED` 的刪除不會發生，暫存 GO 原樣留在工作樹的 `.gate-results/`。POSIX 先送 TERM，trap 只有 `--grace`（預設 5 秒）。
+3. 讀取端分不出來：把同一份暫存 GO 放在原位，`pmctl gate verify`（預設 `--consumer inspect`）印 `gate result OK`、exit 0；`--consumer embedded` 仍先印 `gate result OK`，exit 1。三軸與 reason code 和 #726 相同。授權沒有被繞過（embedded 需三軸通過，`gate wait` 只在 sentinel 為 GO／NO-GO 時讀結果），缺陷是辨識與清理。
+
+**修法**：
+- `pr-gate.sh`：`RESULT_FILE` 是正式路徑，`OUTPUT_FILE` 改為 `<result>.staging`，executor 寫它、發布前的所有步驟（normalize、驗證、preflight 標記、override 稽核區塊、post-gate hook、座標區塊）都讀寫它；sidecar、closure、handoff、`result:`、結束碼的判定用 `RESULT_FILE`。`gate-*.md` 的讀者（`gate-result-read.sh`、`pmctl gate result`、`gate-stats`）都不會匹配 `.md.staging`。
+- `gate_finalize_assurance <result> <assurance> [<staging>]`：從暫存讀判定與內容，sidecar 先發布，綁定後的結果才移到正式路徑，之後刪除暫存檔，並設 `GATE_RESULT_PUBLISHED=true`（之後的 closure 或 attestation 失敗也一樣）。不傳第三個參數時行為不變。
+- EXIT trap：取消時只在沒有發布任何東西的情況下刪除本次產物；已發布的結果照常搬到 run dir，不因事後取消而被刪（issue 驗收項 4）。失敗時的 `failure-result:` 指向已發布的結果（若 finalize 已完成），否則指向暫存檔。用旗標而不是「正式路徑存在」判斷，`--output` 指到既有檔案時不會把舊結果當成本次的。
+- `pmctl gate verify`：檔名為 `*.staging` 時 `artifact_valid` 失敗（`unpublished_staging_document`），另兩軸 `unavailable`，不印 `gate result OK`，所有 consumer（含預設 inspect）都 exit 非零。檔名由 gate 決定，偽造這個檔名只會讓驗證失敗，不會讓任何東西通過。
+- `pmctl gate result <id>`：沒有已發布的結果時，列出留下的暫存文件並註明不是 gate 結果。
+- 文件：`docs/review-model.md` 的發布順序一節。
+
+**測試**：
+- `test-pr-gate.sh`：新案例 `hard-killed-gate-leaves-only-staging-document`（executor stub 寫完 `Final: GO` 後 SIGKILL 所有 `pr-gate.sh` 祖先行程，模擬 Windows 的取消；斷言沒有 `gate-*.md`、沒有 sidecar，只有內含 `Final: GO` 的 `.md.staging`）；`post-gate-hook-runs` 改為斷言 hook 執行時只有暫存文件、正式路徑與 sidecar 都還不存在，發布後沒有殘留的暫存檔。
+- `test-pmctl-gate.sh`：`gate/verify: an unpublished staging document is not a gate result`（預設與 embedded 兩種 consumer）。
+- `test-gate-lifecycle.sh`：`gate result` 的退回查找不會選到較新的暫存文件；沒有結果時列出它。
+
+**未做**：
+- 發布後、handoff 前收到取消時保留結果的路徑沒有自動化測試（要在 finalize 與 handoff 之間注入 TERM）。
+- 沒有在原生 Windows 上以真實 `gate cancel` 重跑四種時點（issue 驗收項 1、2）。
+- issue 中「並行／重試」的回歸測試：沿用既有 synthesis 重試案例，沒有新增。
+- 舊版本留下的、名稱沒有 `.staging` 的暫存 GO，仍然只能靠 `--consumer embedded` 拒絕。
+
+**See**: issue #750、#726、#736；[[CC-624]]（host refusal）、[[CC-620]]。

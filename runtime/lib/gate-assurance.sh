@@ -32,8 +32,16 @@ _gate_assurance_destination_check() {
     fi
   fi
 }
+# gate_finalize_assurance <result_file> <assurance_file> [<staging_file>]
+# Binds the result to a new assurance sidecar and publishes both. With a
+# staging file (pr-gate.sh, issue #750) the verdict and content are read from
+# it, the bound copy is moved to <result_file> only after the sidecar exists,
+# and the staging file is removed: <result_file> never holds an unbound result.
+# Without one, <result_file> is read and rewritten in place, as before.
+# Sets GATE_RESULT_PUBLISHED=true once <result_file> holds the bound copy, even
+# if a later step (closure, attestation) then fails.
 gate_finalize_assurance() {
-  local result_file="$1" assurance_file="$2"
+  local result_file="$1" assurance_file="$2" staging_file="${3:-$1}"
   local final requested_json outcomes_json independence_status implementation_isolated
   local per_reviewer_independent expected_count capture_count assurance_tmp result_tmp
   local result_sha assurance_sha subject_sha attestation_tmp run_ids_json attestation_pointer
@@ -43,7 +51,7 @@ gate_finalize_assurance() {
   local closure_file closure_sha closure_tmp closure_json
   local -a capture_files=()
 
-  final="$(grep -E '^Final: (GO|NO-GO|INCOMPLETE)$' "$result_file" | awk '{print $2}')"
+  final="$(grep -E '^Final: (GO|NO-GO|INCOMPLETE)$' "$staging_file" | awk '{print $2}')"
   [[ -n "$final" ]] || {
     printf 'Error: cannot finalize gate assurance without a unique final verdict\n' >&2
     return 1
@@ -239,7 +247,7 @@ gate_finalize_assurance() {
     }
     fence == 1 && /^gate_assurance:/ { next }
     { print }
-  ' "$result_file" > "$result_tmp" || {
+  ' "$staging_file" > "$result_tmp" || {
     rm -f -- "$result_tmp"
     return 1
   }
@@ -339,9 +347,9 @@ gate_finalize_assurance() {
     return 1
   }
   # Publish the sidecar before the v2 Markdown result that references it. A verifier
-  # racing this boundary sees either the original self-contained v1 result or
-  # the complete bound pair; a host failure cannot strand a v2/v3 result with
-  # a permanently missing sidecar.
+  # racing this boundary sees either no result (staging mode) or the original
+  # self-contained v1 result (in-place mode), or the complete bound pair; a host
+  # failure cannot strand a v2/v3 result with a permanently missing sidecar.
   mv -- "$assurance_tmp" "$assurance_file" || {
     rm -f -- "$assurance_tmp" "$result_tmp"
     return 1
@@ -350,6 +358,11 @@ gate_finalize_assurance() {
     rm -f -- "$result_tmp"
     return 1
   }
+  # shellcheck disable=SC2034 # read by pr-gate.sh's EXIT trap
+  GATE_RESULT_PUBLISHED=true
+  if [[ "$staging_file" != "$result_file" ]]; then
+    rm -f -- "$staging_file"
+  fi
   # No full verification here (issue #754). The one after the closure below checks the same result and the
   # same sidecar plus the closure evidence added to it, so it covers everything this one would, and it
   # was about 10 s of a 37 s tail. An invalid pair now fails there instead of before the closure is built.

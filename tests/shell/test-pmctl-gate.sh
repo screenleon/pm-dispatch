@@ -1198,6 +1198,39 @@ case_verify_valid() {
   fi
 }
 
+# Behavior: the same content that case_verify_valid accepts, named `<result>.staging`
+# (the executor's document of a gate that stopped before publication, #750), is
+# never reported as a gate result: no "gate result OK", artifact_valid fails with
+# unpublished_staging_document, and every consumer (inspect included) exits nonzero.
+# Steps: write a valid v1 GO under a .staging name; run verify with the default
+# consumer, and with --consumer embedded --json; assert exit, text and reason codes.
+case_verify_staging_document_is_not_a_result() {
+  local name="gate/verify: an unpublished staging document is not a gate result"
+  should_run "$name" || return 0
+  local result="$tmp_root/v6-staging/gate-20261206-120000.md.staging"
+  _mk_gate_result "$result" GO
+  local out code json json_code ok=1 detail=""
+  set +e; out="$("$PMCTL" gate verify "$result" 2>&1)"; code=$?; set -e
+  [[ "$code" -ne 0 && "$out" != *"gate result OK"* \
+     && "$out" == *"is an unpublished staging document, not a gate result"* \
+     && "$out" == *"artifact_valid: fail"* \
+     && "$out" == *"artifact_valid reasons: unpublished_staging_document"* ]] \
+    || { ok=0; detail+="[inspect: $code $out] "; }
+  set +e; json="$("$PMCTL" gate verify "$result" --consumer embedded --json 2>/dev/null)"; json_code=$?; set -e
+  if [[ "$json_code" -eq 0 ]] || ! jq -e '
+      .axes.artifact_valid.status == "fail"
+      and .axes.artifact_valid.reason_codes == ["unpublished_staging_document"]
+      and .axes.subject_current.status == "unavailable"
+      and .axes.policy_applicable.status == "unavailable"' <<<"$json" >/dev/null 2>&1; then
+    ok=0; detail+="[embedded: $json_code $json] "
+  fi
+  if [[ "$ok" -eq 1 ]]; then
+    pass "$name"
+  else
+    fail "$name" "$detail"
+  fi
+}
+
 # Behavior: `gate verify` given something that is not a file says what it takes (CC-671).
 # Steps: pass a gate id, then a missing path; both exit 2 naming the "result:" line, and only the
 # gate id gets the pointer to `pmctl artifacts show`.
@@ -3647,6 +3680,7 @@ case_run_rejects_bad_arguments_in_the_parent
 case_pmctl_routing
 case_help_bypasses_detached_default
 case_verify_valid
+case_verify_staging_document_is_not_a_result
 case_verify_non_file_argument_is_explained
 case_verify_v2_assurance
 case_verify_result_v3_reviewer_protocol

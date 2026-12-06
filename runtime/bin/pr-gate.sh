@@ -1487,6 +1487,8 @@ _ARTIFACT_ROOT="${GATE_RUN_DIR_OVERRIDE:-$WORK_DIR}"
 # foreground/legacy runs have no supervisor and skip it.
 GATE_HANDOFF_FILE="${GATE_RUN_DIR_OVERRIDE:+$GATE_RUN_DIR_OVERRIDE/pr-gate.handoff}"
 GATE_HANDOFF_PUBLISHED=""
+# Set by gate_finalize_assurance once it has moved the bound result to RESULT_FILE.
+GATE_RESULT_PUBLISHED=false
 _gate_write_handoff() {
   [[ -n "${GATE_HANDOFF_FILE:-}" ]] || return 0
   # A published `result:` is terminal. The EXIT trap fires its
@@ -1528,7 +1530,17 @@ mkdir -p "$(dirname "$OUTPUT_FILE")"
 _output_parent="$(cd "$(dirname "$OUTPUT_FILE")" && pwd -P)"
 OUTPUT_FILE="$_output_parent/$(basename "$OUTPUT_FILE")"
 unset _output_parent
-ASSURANCE_FILE="${OUTPUT_FILE}.assurance.json"
+# Issue #750: the published result and the staging document are two files.
+# RESULT_FILE is the published path; only gate_finalize_assurance creates it,
+# by moving the bound copy there after the assurance sidecar exists, so that
+# path never holds an unbound result. OUTPUT_FILE is the staging document the
+# executor writes and every pre-publication step reads and rewrites. A gate
+# that is killed (a native Windows cancel is always a hard kill, so no trap
+# runs) leaves at most `<result>.staging`, which no `gate-*.md` reader matches
+# and whose name says it is not a result.
+RESULT_FILE="$OUTPUT_FILE"
+OUTPUT_FILE="${RESULT_FILE}.staging"
+ASSURANCE_FILE="${RESULT_FILE}.assurance.json"
 # shellcheck disable=SC2034 # consumed by the canonical assurance module
 ASSURANCE_POINTER="$(basename "$ASSURANCE_FILE")"
 ASSURANCE_ATTESTATION_FILE=""
@@ -1549,7 +1561,9 @@ fi
 
 
 if [[ -n "$INITIAL_RESULT_RESOLVED" \
-    && ( "$OUTPUT_FILE" == "$INITIAL_RESULT_RESOLVED" \
+    && ( "$RESULT_FILE" == "$INITIAL_RESULT_RESOLVED" \
+      || ( -e "$RESULT_FILE" && "$RESULT_FILE" -ef "$INITIAL_RESULT_RESOLVED" ) \
+      || "$OUTPUT_FILE" == "$INITIAL_RESULT_RESOLVED" \
       || ( -e "$OUTPUT_FILE" && "$OUTPUT_FILE" -ef "$INITIAL_RESULT_RESOLVED" ) ) ]]; then
   printf 'Error: --output must not overwrite the referenced --initial-result: %s\n' \
     "$INITIAL_RESULT_RESOLVED" >&2
@@ -1611,6 +1625,9 @@ relocate_gate_artifacts() {
   # NO-GO grep) follow it out of the repo.
   if [[ "$OUTPUT_FILE" == "$WORK_DIR/.gate-results/"* ]]; then
     OUTPUT_FILE="$_result_dest_dir/$(basename "$OUTPUT_FILE")"
+  fi
+  if [[ "$RESULT_FILE" == "$WORK_DIR/.gate-results/"* ]]; then
+    RESULT_FILE="$_result_dest_dir/$(basename "$RESULT_FILE")"
   fi
   # Drop the in-repo dir only if now empty (tolerate a concurrent run's files).
   rmdir "$WORK_DIR/.gate-results" 2>/dev/null || true
@@ -1715,10 +1732,14 @@ gate_exit_cleanup() {
   # Relocate first (preserves the result artifact out-of-repo for post-mortem on failure
   # paths), then drop transient briefs. Both are idempotent / no-ops on the success path
   # where relocation already ran inline.
-  if [[ "$GATE_CANCELLED" == true ]]; then
+  if [[ "$GATE_CANCELLED" == true && "${GATE_RESULT_PUBLISHED:-false}" != true ]]; then
     # Cancellation is an operation terminal, not a reviewer verdict.  Do not
     # publish an empty/partial result that a later consumer could mistake for a
     # late gate outcome; operation state remains the cancellation evidence.
+    # Only runs that published nothing get here: a result that
+    # gate_finalize_assurance already bound and published is kept and
+    # relocated like any other (issue #750: a cancel arriving after
+    # publication must not silently delete the result and its evidence).
     rm -f -- "$WORK_DIR/.gate-results/"*"${TIMESTAMP}"* 2>/dev/null || true
     if [[ "$GATE_OUTPUT_EXISTED" != true ]]; then
       rm -f -- "$OUTPUT_FILE"
@@ -1748,10 +1769,16 @@ gate_exit_cleanup() {
   # failure to produce one. The log fallback takes the LAST match, so emitting
   # the line here would mislead a copy-mode supervisor exactly as the handoff
   # file would.
+  # The post-mortem artifact is the published result when finalization got that
+  # far (a failure after it, e.g. in the closure), otherwise the staging document.
+  local _gate_postmortem_file="${OUTPUT_FILE:-}"
+  if [[ "${GATE_RESULT_PUBLISHED:-false}" == true && -e "${RESULT_FILE:-}" ]]; then
+    _gate_postmortem_file="$RESULT_FILE"
+  fi
   if [[ "$_gate_exit_status" -ne 0 && -z "${GATE_HANDOFF_PUBLISHED:-}" \
-      && -n "${OUTPUT_FILE:-}" && -e "${OUTPUT_FILE:-}" ]]; then
-    printf 'failure-result: %s\n' "$OUTPUT_FILE"
-    _gate_write_handoff failure-result "$OUTPUT_FILE"
+      && -n "$_gate_postmortem_file" && -e "$_gate_postmortem_file" ]]; then
+    printf 'failure-result: %s\n' "$_gate_postmortem_file"
+    _gate_write_handoff failure-result "$_gate_postmortem_file"
   fi
   cleanup_briefs
   return "$_gate_exit_status"
@@ -1972,13 +1999,13 @@ say 'pr-gate: policy minimum-tier=%s required-reviewers=%s recommended-mode=%s m
   "$(jq -r '.resolution.recommended_mode' <<<"$GATE_POLICY_RESOLUTION")" \
   "$POLICY_MODE_SELECTION_SOURCE" "$POLICY_MODE_RECOMMENDATION_OVERRIDDEN" \
   "$POLICY_SCOPE_FINGERPRINT"
-say 'result will be written to: %s\n\n' "$OUTPUT_FILE"
+say 'result will be written to: %s\n\n' "$RESULT_FILE"
 if [[ -n "${GATE_RUN_DIR_OVERRIDE:-}" ]]; then
   # What `pmctl gate status` shows as the plan: the comparison, why this tier, who reviews.
   gate_phase_emit context info "repo=$WORK_DIR branch=$(git -C "$WORK_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null) head=$HEAD_REF base=$BASE"
   gate_phase_emit context info "tier=$TIER_REQUESTED->$TIER_RESOLVED mode=$MODE_RESOLVED pass=$PASS_KIND_RESOLVED signals=${POLICY_ESCALATION_SIGNALS_DISPLAY:-none}"
   gate_phase_emit context info "reviewers=$COVERAGE_SELECTED_DISPLAY"
-  gate_phase_emit context info "result=$OUTPUT_FILE"
+  gate_phase_emit context info "result=$RESULT_FILE"
 fi
 gate_phase_emit prepare end
 
@@ -4346,7 +4373,7 @@ gate_append_truthful_coordinate_label "$OUTPUT_FILE"
 # v3, while pre-dispatch fail-fast routes without reviewer protocol remain v2.
 # The shared verifier then checks result/pointer/envelope
 # parity before publication or relocation.
-gate_finalize_assurance "$OUTPUT_FILE" "$ASSURANCE_FILE" || exit 2
+gate_finalize_assurance "$RESULT_FILE" "$ASSURANCE_FILE" "$OUTPUT_FILE" || exit 2
 gate_phase_emit assurance end
 
 # ── Finalize QA evidence before relocation ──────────────────────────────────
@@ -4378,17 +4405,18 @@ gate_phase_emit publish start
 relocate_gate_artifacts
 
 # ── Print result path for caller ─────────────────────────────────────────────
-# The result was written by the dispatched subprocess and already integrity-checked
-# in-process (gate_result_verify above). `pmctl gate verify "$OUTPUT_FILE"` re-runs
-# the same contract on demand for callers that want to re-confirm out of band.
-say '\nresult: %s\n' "$OUTPUT_FILE"
-_gate_write_handoff result "$OUTPUT_FILE"
-gate_phase_emit publish end "result=$OUTPUT_FILE"
+# The staging document was written by the dispatched subprocess, integrity-checked
+# in-process (gate_result_verify above) and published bound to its sidecar by
+# gate_finalize_assurance. `pmctl gate verify "$RESULT_FILE"` re-runs the same
+# contract on demand for callers that want to re-confirm out of band.
+say '\nresult: %s\n' "$RESULT_FILE"
+_gate_write_handoff result "$RESULT_FILE"
+gate_phase_emit publish end "result=$RESULT_FILE"
 if [[ -n "${GATE_RUN_DIR_OVERRIDE:-}" ]]; then
   say 'run-dir: %s\n' "${GATE_RUN_DIR_OVERRIDE:-}"
 fi
 
-_FINAL_EXIT_VERDICT=$(grep -m1 '^Final: ' "$OUTPUT_FILE" 2>/dev/null | awk '{print $2}' || true)
+_FINAL_EXIT_VERDICT=$(grep -m1 '^Final: ' "$RESULT_FILE" 2>/dev/null | awk '{print $2}' || true)
 if [[ "$_FINAL_EXIT_VERDICT" == "NO-GO" ]]; then
   exit 1
 fi

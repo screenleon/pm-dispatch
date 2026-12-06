@@ -1576,6 +1576,12 @@ pmctl_gate_result() {
     fi
     if [[ -z "$result" ]]; then
       printf 'pmctl gate result: gate %s has no published result yet; see pmctl gate status %s --cd %q\n' "$gate_id" "$gate_id" "$work_dir" >&2
+      # A run that stopped before publication (failed, or killed by a cancel) can
+      # leave the executor's staging document. Name it, and say what it is not.
+      for f in "$run_dir"/.gate-results/gate-*.md.staging; do
+        [[ -s "$f" ]] || continue
+        printf 'pmctl gate result: unpublished staging document (not a gate result, authorizes nothing): %s\n' "$f" >&2
+      done
       return 3
     fi
     printf 'gate: %s\n' "$gate_id"
@@ -1767,7 +1773,18 @@ pmctl_gate_verify() {
   verdict="$(grep -m1 -E '^Final: (GO|NO-GO)$' "$result_abs" 2>/dev/null \
     | awk '{print $2}' || true)"
   [[ "$verdict" == GO || "$verdict" == NO-GO ]] || verdict=unknown
-  if [[ "$verify_rc" -ne 0 ]]; then
+  if [[ "$result_abs" == *.staging ]]; then
+    # Issue #750: pr-gate.sh names the executor's document `<result>.staging` until
+    # gate_finalize_assurance publishes the bound copy at `<result>`. One left behind
+    # (a failed or killed run) is structurally a v1 result that may say Final: GO,
+    # but nothing published it: it is never a gate result, whatever it contains.
+    artifact_axis='{"status":"fail","reason_codes":["unpublished_staging_document"]}'
+    subject_axis='{"status":"unavailable","reason_codes":["artifact_invalid"]}'
+    policy_axis='{"status":"unavailable","reason_codes":["artifact_invalid"]}'
+    assurance_status=unavailable
+    printf 'pmctl gate verify: %s is an unpublished staging document, not a gate result; the gate that wrote it stopped before publication\n' \
+      "$result_abs" >&2
+  elif [[ "$verify_rc" -ne 0 ]]; then
     artifact_axis='{"status":"fail","reason_codes":["artifact_integrity_failed"]}'
     subject_axis='{"status":"unavailable","reason_codes":["artifact_invalid"]}'
     policy_axis='{"status":"unavailable","reason_codes":["artifact_invalid"]}'
