@@ -540,7 +540,19 @@ publish-consumer verification; it never guesses a latest artifact.
 
 The producer publishes the sidecar before atomically replacing the
 self-contained staging v1 result with the bound result that references it, so
-interruption cannot strand a result with a missing sidecar. A completed
+interruption cannot strand a result with a missing sidecar. The staging
+document and the result are two files: the executor writes
+`<result>.staging` (for example `.gate-results/gate-<timestamp>.md.staging`),
+every pre-publication step reads and rewrites that file, and finalization
+moves the bound copy to `<result>` only after the sidecar exists, then removes
+the staging file. The result path therefore never holds an unbound result, even
+when the gate is killed outright (a native Windows cancel is always a hard
+kill, so no cleanup trap runs; issue #750). A leftover `<result>.staging` is
+not a gate result whatever it says: no `gate-*.md` reader matches it, `pmctl
+gate verify` fails it with `unpublished_staging_document` for every consumer,
+and `pmctl gate result` names it as an unpublished staging document. A cancel
+that arrives after finalization keeps the published result and its evidence
+instead of deleting them. A completed
 selected-reviewer route becomes result v4; historical reviewer-only result v3
 remains readable, and a pre-dispatch fail-fast result with no reviewer protocol
 remains result v2. The protected attestation is published

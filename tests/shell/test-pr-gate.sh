@@ -125,6 +125,40 @@ done
 reviewer_name="$(awk '$1 == "Reviewer:" { print $2; exit }' "$brief_file")"
 : "${reviewer_name:=stub-reviewer}"
 
+# Issue #750: a native Windows cancel hard-kills the whole gate tree, so no trap
+# in pr-gate.sh runs. With this knob the sequential dispatch, once it has written
+# its result, SIGKILLs its pr-gate.sh ancestor the same way. Walks /proc
+# (Linux: status PPid, Cygwin/MSYS: ppid) and matches the command line.
+if [[ -n "${CODEX_GATE_STUB_KILL_GATE_AFTER_WRITE:-}" ]] && grep -q '^goal: Sequential ' "$brief_file"; then
+  # Every pr-gate.sh process in the ancestry is killed, not only the nearest: a
+  # subshell of pr-gate.sh has the same command line, and killing only that would
+  # let the main process run its traps. A process matches when one of its first
+  # two arguments is a file named exactly pr-gate.sh (the script itself, or bash
+  # running it): a substring match also hits the suite running this test
+  # (test-pr-gate.sh) and the outer `timeout` wrapper.
+  _stub_kill_gate_ancestor() {
+    local p="$PPID" next killed_pids="" arg0="" arg1=""
+    while [[ "$p" =~ ^[0-9]+$ && "$p" -gt 1 ]]; do
+      { IFS= read -r -d '' arg0 && IFS= read -r -d '' arg1; } < "/proc/$p/cmdline" 2>/dev/null || true
+      if [[ "${arg0##*/}" == pr-gate.sh || ( "${arg0##*/}" == bash && "${arg1##*/}" == pr-gate.sh ) ]]; then
+        killed_pids+="$p "
+      fi
+      arg0="" arg1=""
+      next="$(awk '$1 == "PPid:" { print $2; exit }' "/proc/$p/status" 2>/dev/null || true)"
+      [[ -n "$next" ]] || next="$(cat "/proc/$p/ppid" 2>/dev/null || true)"
+      p="$next"
+    done
+    if [[ -z "$killed_pids" ]]; then
+      printf 'no-pr-gate-ancestor\n' > "$CODEX_GATE_STUB_KILL_GATE_AFTER_WRITE"
+      return 0
+    fi
+    printf '%s\n' "$killed_pids" > "$CODEX_GATE_STUB_KILL_GATE_AFTER_WRITE"
+    # shellcheck disable=SC2086 # a list of pids
+    kill -KILL $killed_pids 2>/dev/null || true
+  }
+  trap _stub_kill_gate_ancestor EXIT
+fi
+
 # Record whether the synthesis/sequential result path exists on disk at the
 # very start of THIS dispatch (before this stub or anything else in this
 # invocation touches it) -- the property a synthesis retry must uphold is
@@ -3588,15 +3622,16 @@ test_sequential_no_final_line_aborts_gate() {
 #      5 reviewer sections then exits 124 (simulated timeout)
 #   3. Run gate in policy-selected sequential mode
 #   4. Assert non-zero exit, stderr reports Timeout + partial completion
-#      counts + the completed/incomplete reviewer names, and the output
-#      file on disk still contains the 2 completed reviewer sections
-#      (proving gate_exit_cleanup/cleanup_briefs did not delete it)
+#      counts + the completed/incomplete reviewer names, and the staging
+#      document (`<--output>.staging`, #750) still contains the 2 completed
+#      reviewer sections (proving gate_exit_cleanup/cleanup_briefs did not
+#      delete it), while nothing was published at the --output path itself
 test_sequential_timeout_preserves_partial_result() {
   local name="sequential-timeout-preserves-partial-result"
   should_run "$name" || return 0
   local dir="$TMP_ROOT/$name"
   local home="$dir/home" repo="$dir/repo" runner="$dir/runner"
-  local out="$dir/out" err="$dir/err" result="$dir/result.md"
+  local out="$dir/out" err="$dir/err" published="$dir/result.md" result="$dir/result.md.staging"
   mkdir -p "$dir"
   create_runner "$runner"
   create_agents "$home" critic qa-tester architecture-reviewer security-reviewer risk-reviewer
@@ -3604,11 +3639,15 @@ test_sequential_timeout_preserves_partial_result() {
 
   set +e
   CODEX_GATE_STUB_MODE=sequential-partial-timeout \
-    run_gate "$home" "$runner" "$repo" "$out" "$err" --base main --tier full --output "$result"
+    run_gate "$home" "$runner" "$repo" "$out" "$err" --base main --tier full --output "$published"
   local code=$?
   set -e
   if [[ "$code" -eq 0 ]]; then
     fail "$name" "expected non-zero exit on a simulated sequential timeout"
+    return
+  fi
+  if [[ -e "$published" ]]; then
+    fail "$name" "a timed-out gate published a file at the --output path: $published"
     return
   fi
   assert_file_contains "$name" "$err" "Timeout:" || return
@@ -7986,10 +8025,11 @@ test_pre_gate_hook_aborts_gate_on_failure() {
 }
 
 # Behavior: an executable .pm-dispatch/post-gate.sh runs after dispatch
-# completes.
-# Steps: create a repo with an executable post-gate hook that writes a
-# marker, run the gate with --allow-hooks, and assert exit 0 and the
-# marker exists.
+# completes, before publication: at that point the only result document is the
+# unbound `<result>.staging` and the published path does not exist yet (#750).
+# Steps: create a repo with an executable post-gate hook that checks the staging
+# document and the absence of any published gate-*.md, then writes a marker; run
+# the gate with --allow-hooks, and assert exit 0, the marker, and a bound result.
 test_post_gate_hook_runs() {
   local name="post-gate-hook-runs"
   should_run "$name" || return 0
@@ -8003,9 +8043,11 @@ test_post_gate_hook_runs() {
   mkdir -p "$repo/.pm-dispatch"
   {
     printf '#!/usr/bin/env bash\n'
-    printf 'result="$(find .gate-results -maxdepth 1 -type f -name '\''gate-*.md'\'' | head -n 1)"\n'
-    printf 'grep -q '\''^gate_result_version: pr_gate_result_v1$'\'' "$result" || exit 8\n'
-    printf 'test ! -e "${result}.assurance.json" || exit 9\n'
+    printf 'staging="$(find .gate-results -maxdepth 1 -type f -name '\''gate-*.md.staging'\'' | head -n 1)"\n'
+    printf 'test -n "$staging" || exit 7\n'
+    printf 'grep -q '\''^gate_result_version: pr_gate_result_v1$'\'' "$staging" || exit 8\n'
+    printf 'test ! -e "${staging%%.staging}" || exit 9\n'
+    printf 'test ! -e "${staging%%.staging}.assurance.json" || exit 10\n'
     printf 'touch "%s"\n' "$hook_marker"
   } > "$repo/.pm-dispatch/post-gate.sh"
   chmod +x "$repo/.pm-dispatch/post-gate.sh"
@@ -8027,6 +8069,55 @@ test_post_gate_hook_runs() {
   assert_file_contains "$name" "$result_path" "gate_result_version: pr_gate_result_v5" || return
   if [[ ! -s "${result_path}.assurance.json" ]]; then
     fail "$name" "assurance was not finalized after the successful post-gate hook"
+    return
+  fi
+  if [[ "$result_path" == *.staging || -e "${result_path}.staging" ]]; then
+    fail "$name" "published result is a staging document, or the staging document was left behind: $result_path"
+    return
+  fi
+  pass "$name"
+}
+
+# Behavior: a gate killed outright after the executor wrote a Final: GO (what a
+# native Windows cancel does: no trap runs) leaves only `<result>.staging`; no
+# `gate-*.md` file exists, so no reader can take the unbound GO for a result (#750).
+# Steps: run a sequential gate whose executor stub SIGKILLs its pr-gate.sh
+# ancestor right after writing; assert the kill happened, a staging document
+# with Final: GO is the only result-shaped file, and no gate-*.md or sidecar exists.
+test_hard_killed_gate_leaves_only_staging_document() {
+  local name="hard-killed-gate-leaves-only-staging-document"
+  should_run "$name" || return 0
+  local dir="$TMP_ROOT/$name"
+  local home="$dir/home" repo="$dir/repo" runner="$dir/runner"
+  local out="$dir/out" err="$dir/err" killed="$dir/killed" code=0
+  mkdir -p "$dir"
+  create_runner "$runner"
+  create_agents "$home" critic qa-tester
+  create_repo "$repo" docs
+  CODEX_GATE_STUB_KILL_GATE_AFTER_WRITE="$killed" \
+    run_gate "$home" "$runner" "$repo" "$out" "$err" \
+      --base main --reviewers critic,qa-tester --mode sequential || code=$?
+  if [[ ! -s "$killed" || "$(cat "$killed")" == no-pr-gate-ancestor ]]; then
+    fail "$name" "the stub did not kill pr-gate.sh (marker: $(cat "$killed" 2>/dev/null || printf missing); exit=$code)"
+    return
+  fi
+  if [[ "$code" -eq 0 ]]; then
+    fail "$name" "a killed gate exited 0"
+    return
+  fi
+  local published staging
+  published="$(find "$repo/.gate-results" -maxdepth 1 -name 'gate-*.md' 2>/dev/null)"
+  staging="$(find "$repo/.gate-results" -maxdepth 1 -name 'gate-*.md.staging' 2>/dev/null)"
+  if [[ -n "$published" ]]; then
+    fail "$name" "a killed gate left a file at the published result path: $published"
+    return
+  fi
+  if [[ -z "$staging" ]] || ! grep -qx 'Final: GO' "$staging"; then
+    fail "$name" "expected the executor's Final: GO under a staging name, found: [$staging]"
+    return
+  fi
+  if compgen -G "$repo/.gate-results/*.assurance.json" > /dev/null; then
+    fail "$name" "a killed gate left an assurance sidecar"
     return
   fi
   pass "$name"
@@ -10472,6 +10563,7 @@ test_claude_windows_modified_guard_source_rejected() {
 run_test test_pre_gate_hook_runs
 run_test test_pre_gate_hook_aborts_gate_on_failure
 run_test test_post_gate_hook_runs
+run_test test_hard_killed_gate_leaves_only_staging_document
 run_test test_post_gate_hook_aborts_on_failure
 run_test test_pre_gate_hook_not_executable
 run_test test_post_gate_hook_not_executable
@@ -10859,14 +10951,20 @@ test_relative_output_normalized_to_absolute() {
     fail "$name" "exit $code, expected 0 (relative --output should be normalized, not abort the gate)"
     return
   fi
-  # The guard-check constraint must carry the absolute, repo-rooted output path.
+  # The guard-check constraint must carry the absolute, repo-rooted path of the
+  # staging document the executor writes (`<--output>.staging`, #750).
   # MSYS /tmp aliases a native directory; compare its canonical spelling.
   local canonical_result
-  canonical_result="$(cd "$repo/sub" && pwd -P)/rel-result.md"
+  canonical_result="$(cd "$repo/sub" && pwd -P)/rel-result.md.staging"
   assert_file_contains "$name" "$brief" "--file '$canonical_result'" || return
   # And must NOT carry the bare relative form that the write-guard would reject.
   if grep -qE -- '--file sub/rel-result\.md' "$brief"; then
     fail "$name" "brief embeds a relative --file path; the reviewer write-guard would reject it"
+    return
+  fi
+  # Publication moved the bound result to the --output path and removed the staging document.
+  if [[ ! -s "$repo/sub/rel-result.md" || -e "$repo/sub/rel-result.md.staging" ]]; then
+    fail "$name" "expected the published result at sub/rel-result.md and no staging document left"
     return
   fi
   pass "$name"
@@ -14058,6 +14156,9 @@ GUARD_STUB
   else
     (cd "$repo" && PATH="$runner/cli:$PATH" bash -c "$guard_cmd") > "$dir/guard.log" 2>&1 || guard_rc=$?
   fi
+  # The executor writes the staging document `<--output>.staging` (#750); the
+  # brief's guard and self-verify name that file.
+  result="${result}.staging"
   # /tmp may alias a Windows-native directory. Gate output paths are
   # canonical; compare the physical parent with the independently chosen name.
   local canonical_result

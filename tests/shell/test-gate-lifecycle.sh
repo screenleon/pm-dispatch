@@ -1843,7 +1843,8 @@ WRAPPER
      && "$result_out" == *"CONCLUSION-MARK"* && "$result_out" == *"MUSTFIX-MARK"* && "$result_out" != *"UNRELATED-MARK"* \
      && "$result_out" == *"  qa-tester: advise"* && "$result_out" == *"verify: "* ]] && result_ok=1
   # Without a publish event the reader falls back to the results directory: it takes the newest non-empty result,
-  # and with none it reports exit 3 and prints no verdict.
+  # and with none it reports exit 3 and prints no verdict. An unpublished staging document left by a killed run
+  # (newest, and saying GO) is never taken for a result; with no result it is named as what it is (#750).
   local fb_ok=0 fb_out fb_code=0 fb_none_out fb_none_code=0
   grep -v '"phase":"publish"' "$events" > "$events.nopub" && mv "$events.nopub" "$events"
   mkdir -p "$run_dir/.gate-results"
@@ -1851,11 +1852,17 @@ WRAPPER
   printf '%s\n' '---' 'final: NO-GO' '---' 'OLD-MARK' > "$run_dir/.gate-results/gate-old.md"
   printf '%s\n' '---' 'final: GO' '---' 'NEW-MARK' > "$run_dir/.gate-results/gate-new.md"
   touch -d '2020-01-01 00:00:00' "$run_dir/.gate-results/gate-old.md"
+  touch -d '2020-01-02 00:00:00' "$run_dir/.gate-results/gate-new.md"
+  printf '%s\n' '---' 'final: GO' '---' 'STAGING-MARK' 'Final: GO' > "$run_dir/.gate-results/gate-new.md.staging"
   fb_out="$("$result_wrapper" "$gate_id" --cd "$work" 2>&1)" || fb_code=$?
   rm -f "$run_dir/.gate-results/gate-old.md" "$run_dir/.gate-results/gate-new.md"
   fb_none_out="$("$result_wrapper" "$gate_id" --cd "$work" 2>&1)" || fb_none_code=$?
+  rm -f "$run_dir/.gate-results/gate-new.md.staging"
   [[ "$fb_code" -eq 0 && "$fb_out" == *"gate-new.md"* && "$fb_out" == *"final: GO"* && "$fb_out" != *"gate-old.md"* \
-     && "$fb_none_code" -eq 3 && "$fb_none_out" != *"final:"* && "$fb_none_out" == *"no published result"* ]] && fb_ok=1
+     && "$fb_out" != *"STAGING-MARK"* && "$fb_out" != *".staging"* \
+     && "$fb_none_code" -eq 3 && "$fb_none_out" != *"final:"* && "$fb_none_out" != *"STAGING-MARK"* \
+     && "$fb_none_out" == *"no published result"* \
+     && "$fb_none_out" == *"unpublished staging document (not a gate result, authorizes nothing): "*"gate-new.md.staging"* ]] && fb_ok=1
   # Every recovery hint quotes the paths it prints: a path with spaces stays one argument when pasted.
   # The --cd value is printed in the form the command canonicalized it to (c:/... on native Windows), so only its
   # tail is compared: the directory name with its space, escaped.
