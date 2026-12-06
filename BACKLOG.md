@@ -144,7 +144,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 | CC-700 | ✅ closed 2026-12-06 | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
-| CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/dispatch | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
+| CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 
 ---
 
