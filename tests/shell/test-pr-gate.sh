@@ -681,6 +681,31 @@ PARTIAL_EOF
       done
       printf 'tampered-by-cross-reviewer\n' >> "$victim_output"
     fi
+    # Issue #751: CODEX_GATE_STUB_EXIT_AFTER_WRITE=<code> makes a parallel
+    # reviewer (first attempt and retry; never synthesis or sequential) exit
+    # <code> after writing its report, like a session that wrote everything and
+    # then hit its timeout. Optional, for that reviewer only:
+    #   CODEX_GATE_STUB_EXIT_AFTER_WRITE_REVIEWER=<name>  limit it to one reviewer
+    #   CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE=truncated  cut the report in half
+    #   CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE=still-writing  leave a writer
+    #     that keeps appending to the report for a few seconds after the exit
+    if [[ -n "${CODEX_GATE_STUB_EXIT_AFTER_WRITE:-}" && -n "${output_path:-}" && -s "$output_path" \
+          && "$brief_file" != *-synthesis.md ]] \
+        && ! grep -q '^goal: Sequential ' "$brief_file" \
+        && [[ -z "${CODEX_GATE_STUB_EXIT_AFTER_WRITE_REVIEWER:-}" \
+              || "$reviewer_name" == "$CODEX_GATE_STUB_EXIT_AFTER_WRITE_REVIEWER" ]]; then
+      case "${CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE:-complete}" in
+        truncated)
+          head -c "$(( $(wc -c < "$output_path") / 2 ))" "$output_path" > "$output_path.half"
+          mv -f "$output_path.half" "$output_path"
+          ;;
+        still-writing)
+          ( for _n in $(seq 1 40); do printf 'still writing %s\n' "$_n" >> "$output_path"; sleep 0.1; done ) \
+            </dev/null >/dev/null 2>&1 &
+          ;;
+      esac
+      exit "$CODEX_GATE_STUB_EXIT_AFTER_WRITE"
+    fi
     exit 0
     ;;
 esac
@@ -14341,6 +14366,92 @@ test_parallel_reviewer_transport_failure_recovers_once() {
   pass "$name"
 }
 
+# Behavior: issue #751 -- when a parallel reviewer's process fails, the gate
+# looks at the report it left before paying for a retry. Accepted without a
+# retry: a complete report that stopped changing and passes the reviewer
+# protocol (first attempt, and a failed retry's report the same way). Not
+# accepted, and retried once as before, with the reason recorded: a report
+# still being written, a report cut short, a report bound to another subject.
+# A failed process with no report stays a plain transport failure
+# (reviewer-recovery/transport-failure-recovers-once).
+# Steps: per case, run a parallel gate whose stub reviewer writes its report and
+# then exits non-zero; assert the exit, the retry or its absence, and the
+# reviewer's recorded attempts. The fixture's pmctl shim reports any non-zero
+# adapter exit as 1, so the recorded exit status is matched, not pinned.
+test_parallel_reviewer_report_after_transport_failure() {
+  local case_name
+  for case_name in complete retry-complete still-writing truncated wrong-subject; do
+    _test_parallel_reviewer_report_after_transport_failure "$case_name"
+  done
+}
+
+_test_parallel_reviewer_report_after_transport_failure() {
+  local case_name="$1"
+  local name="reviewer-recovery/report-after-transport-failure/$case_name"
+  should_run "$name" || return 0
+  local dir="$TMP_ROOT/$name" home="$TMP_ROOT/$name/home"
+  local repo="$TMP_ROOT/$name/repo" runner="$TMP_ROOT/$name/runner"
+  local out="$TMP_ROOT/$name/out" err="$TMP_ROOT/$name/err" code=0 attempts
+  mkdir -p "$dir"
+  create_runner "$runner"
+  create_agents "$home" critic qa-tester
+  create_repo "$repo" docs
+  local -a knobs=(_PM_DISPATCH_GATE_REVIEWER_SETTLE_SECONDS=1 CODEX_GATE_STUB_EXIT_AFTER_WRITE=124
+    CODEX_GATE_STUB_EXIT_AFTER_WRITE_REVIEWER=critic CODEX_GATE_STUB_SYNTHESIS_MODE=success)
+  case "$case_name" in
+    retry-complete)
+      knobs+=(CODEX_GATE_STUB_MODE=fail CODEX_GATE_STUB_FAIL_REVIEWER=critic CODEX_GATE_STUB_FAIL_ONLY_FIRST=1) ;;
+    still-writing) knobs+=(CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE=still-writing) ;;
+    truncated) knobs+=(CODEX_GATE_STUB_EXIT_AFTER_WRITE_SHAPE=truncated) ;;
+    wrong-subject) knobs+=(CODEX_GATE_STUB_PROTOCOL_MUTATION_BY_REVIEWER=critic=wrong-subject) ;;
+  esac
+  set +e
+  ( export "${knobs[@]}"
+    run_gate "$home" "$runner" "$repo" "$out" "$err" \
+      --base main --reviewers critic,qa-tester --mode parallel )
+  code=$?
+  set -e
+  attempts="$(find "$repo/.gate-results" -maxdepth 1 \
+    -name 'gate-protocol-attempts-*.jsonl' -type f | head -n 1)"
+  [[ -n "$attempts" ]] || { fail "$name" "no protocol attempts recorded: code=$code $(tail -n 5 "$err")"; return; }
+  local critic_attempts want_reason="" exhausted=false
+  critic_attempts="$(jq -c 'select(.reviewer == "critic") | [.attempt, .outcome, .reason]' "$attempts" | tr '\n' ' ')"
+  case "$case_name" in
+    complete)
+      [[ "$code" -eq 0 ]] || { fail "$name" "complete report was not accepted: code=$code $(tail -n 5 "$err")"; return; }
+      assert_file_contains "$name" "$out" "critic: process exited" || return
+      assert_file_contains "$name" "$out" "but its report is complete and verified; accepted without a retry" || return
+      assert_not_contains "$name" "$out" "retrying once" || return
+      jq -s -e '[.[] | select(.reviewer == "critic")] | length == 1 and .[0].attempt == 1
+          and .[0].outcome == "accepted"
+          and (.[0].reason | test("^report complete after transport failure [(]exit [1-9][0-9]*[)]$"))' \
+        "$attempts" >/dev/null || { fail "$name" "unexpected critic attempts: $critic_attempts"; return; }
+      ;;
+    retry-complete)
+      [[ "$code" -eq 0 ]] || { fail "$name" "retry report was not accepted: code=$code $(tail -n 5 "$err")"; return; }
+      assert_file_contains "$name" "$out" "[retry] critic: process exited" || return
+      assert_file_contains "$name" "$out" "but its report is complete and verified" || return
+      [[ "$critic_attempts" == '[1,"retryable-failure","transport failure"] [2,"recovered","ok"] ' ]] || {
+        fail "$name" "unexpected critic attempts: $critic_attempts"; return; }
+      ;;
+    still-writing) want_reason='its report was still changing or unreadable'; exhausted=true ;;
+    truncated) want_reason='its report failed verification: truncated reviewer result'; exhausted=true ;;
+    wrong-subject) want_reason='its report failed verification: stale subject binding'; exhausted=true ;;
+  esac
+  if [[ "$exhausted" == true ]]; then
+    [[ "$code" -ne 0 ]] || { fail "$name" "a report that must not be accepted passed the gate"; return; }
+    assert_file_contains "$name" "$out" "retrying once" || return
+    assert_not_contains "$name" "$out" "but its report is complete and verified" || return
+    jq -s -e --arg want "$want_reason" '
+        any(.[]; .reviewer == "critic" and .attempt == 1 and .outcome == "retryable-failure"
+          and (.reason | test("^transport failure: exit [1-9][0-9]*; ")) and (.reason | endswith($want)))
+        and any(.[]; .reviewer == "critic" and .attempt == 2 and .outcome == "exhausted")
+        and all(.[]; (.reviewer != "critic") or (.outcome != "accepted" and .outcome != "recovered"))
+      ' "$attempts" >/dev/null || { fail "$name" "unexpected critic attempts: $critic_attempts"; return; }
+  fi
+  pass "$name"
+}
+
 # Behavior: synthesis transport failure is retried once using the same reviewer
 # artifacts and immutable subject.
 # Steps: fail the first synthesis dispatch only and assert attempt two succeeds.
@@ -15241,6 +15352,7 @@ run_test test_reviewer_protocol_names_unpaired_finding_ids
 run_test test_parallel_synthesis_test_gap_copy_is_restored_without_retry
 run_test test_parallel_synthesis_owned_defect_retry_exhausts
 run_test test_parallel_reviewer_transport_failure_recovers_once
+run_test test_parallel_reviewer_report_after_transport_failure
 run_test test_parallel_synthesis_transport_failure_recovers_once
 run_test test_reviewer_protocol_duplicate_heading_uses_json_verdict
 run_test test_reviewer_protocol_blocker_completes_remaining_surfaces

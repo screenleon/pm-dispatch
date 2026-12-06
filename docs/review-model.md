@@ -474,6 +474,33 @@ fingerprint. Subject mismatch is stale and never retried, while valid analysis
 uncertainty is preserved as evidence. Sequential combined sessions remain
 fail-closed because their reviewer work is not independently addressable.
 
+A reviewer whose process fails (a timeout, a kill, a crash) may still have
+written its whole report (#751). Before that reviewer is retried, the gate
+looks at the report it left, both in the first round and in the retry:
+
+| Process | Report it left | Outcome |
+|---|---|---|
+| exit 0 | passes verification | accepted |
+| exit 0 | missing, or fails verification | the reason decides: retried once, or `INCOMPLETE` (stale subject) |
+| non-zero, with a sandbox-unavailable or quota-exhausted line in its log | any | not retried (unchanged) |
+| non-zero | none | `transport failure`, retried once (unchanged) |
+| non-zero | changed during the settle pause, or unreadable | `transport failure: exit N; its report was still changing or unreadable`, retried once |
+| non-zero | stopped changing but fails verification (cut short, malformed, another subject) | `transport failure: exit N; its report failed verification: <reason>`, retried once |
+| non-zero | stopped changing and passes verification | accepted without a retry; recorded as `accepted`, `report complete after transport failure (exit N)` |
+
+"Passes verification" is the same check an exit-0 report gets: one complete
+`reviewer_result_v1` document for this reviewer, bound to this gate's scope
+digest and subject, in this attempt's own file (each attempt writes a new path
+named after the gate's timestamp, so another gate's or attempt's report is
+never read). "Stopped changing" means the content hash is the same before
+and after a settle pause (2 seconds, one pause for every failed reviewer
+together). That does not prove every descendant of the reviewer has exited:
+native Windows cannot list the children of an exited process. The later steps
+cover that. The verified copy replaces the reviewer file, and the
+cross-reviewer tamper check hashes it again before synthesis, so a write
+through that path after acceptance still fails the gate closed. A cancelled
+gate stops before this step and accepts nothing.
+
 Seeded multi-gap live-model runs are evaluated separately with
 `tools/eval/gate-test-gap-live-eval.sh`. The report exposes recall, range,
 variance, and optional regression observations with `correctness_gate:false`;
