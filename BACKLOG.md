@@ -135,13 +135,13 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-690 | 🔵 active | **[prompt-scan hook（`inject-context.sh`）在 Windows 每次提示 37 到 57 秒（issue #741）]** 先用 CC-689 的階段標記量出占比，再修最大的一段（遙測 `events_append`、逐 row 解析、hook 內刷新）；計畫見下方 CC-690 一節。 | ops/memory | 2026-10-27 | feedback:2026-10-27 pr:#744 pr:#745 pr:#746 pr:#747 pr:#748 pr:#757 pr:#771 pr:#772 pr:#773 pr:#774 pr:#775 pr:#776 | P1 | hygiene |
 | CC-691 | 🔵 active | **[pr-gate 在 reviewers 結束後的收尾階段太久：原生 Windows 回報約 6.5 分鐘，沒有階段標記看不出慢在哪一步（issue #754）]** 第 1 步：收尾各步驟加階段事件（`result_verify` 每次呼叫帶路由標籤與結束碼、`preflight_verify`、`assurance`、`qa_finalize`），下一次真實 gate 就能分段；之後依分段結果去掉重複驗證與重複指紋；計畫見下方 CC-691 一節。 | ops/gate | 2026-10-30 | feedback:2026-10-30 pr:#763 pr:#765 pr:#766 pr:#770 | P1 | hygiene |
 | CC-692 | 🔵 active | **[測試套件太慢：`test-pr-gate.sh` 約 330 個案例每個都跑完整 gate，本機 WSL 每分片 8 到 14 分鐘；判斷類案例應降到函式層，端到端只留接線]** 第 1 步（試點）：`gate_reviewer_protocol_verify` 的 9 個純診斷案例改在新 suite `test-gate-reviewer-protocol.sh` 直接呼叫函式（含正向對照與突變驗證），`test-pr-gate.sh` 保留 2 個接線案例；計畫見下方 CC-692 一節。 | ops/test | 2026-11-02 | feedback:2026-11-02 pr:#764 | P2 | hygiene |
-| CC-693 | 🔵 active | **[`gate run` 的 context 階段在新 worktree 每次耗滿 90 秒上限且不保留進度（issue #780）]** 根因：`pmctl_context_workflow_refresh_bounded` 只用 `timeout 90` 從外面殺掉，`workflow-refresh` 沒傳預算給索引，索引在最後才 COMMIT，被殺就全丟。修法：`workflow-refresh` 新增 `--budget-ms`，wrapper 傳上限的三分之二，索引自己停下並保留進度，下一次接續（重用 #760 的機制）。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#784 | P2 | hygiene |
-| CC-694 | 🔵 active | **[`PM_DISPATCH_STATE_ROOT` 用盘符写法时 `gate run` 先报告 detached 启动成功，监督进程不到 1 秒后才以 exit 2 失败（issue #779）]** `gate run` 在父程序、context 刷新與 operation record 之前檢查狀態根的寫法，拒絕時 exit 2、訊息指名變數（`PM_DISPATCH_STATE_ROOT` 或 `XDG_DATA_HOME`），不印 gate id；`docs/platform-support.md` 補一條。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#785 | P2 | hygiene |
-| CC-695 | 🔵 active | **[Windows 的 state root ACL 守衛：拒絕訊息沒有說是哪個主體（issue #778），測試的 `%TEMP%` 繼承 `CodexSandboxUsers` 讓 7 個 telemetry 案例失敗（issue #782）]** 守衛本身是對的，不放寬：訊息指名第一個違規主體與是否繼承，附上 `PM_DISPATCH_STATE_ROOT` 補救與不要隨手改父目錄 ACL 的提醒，`docs/platform-support.md` 補一條；`test-pmctl-context.sh` 用 `th_secure_state_root` 給 tmp_root 一個 owner-only ACL。 | ops/portability | 2026-11-05 | feedback:2026-11-05 pr:#786 | P2 | hygiene |
-| CC-696 | 🔵 active | **[原生 Windows 上 `memory-usage/sqlite-*` 三個案例穩定失敗：測試把含空白的 sqlite3 路徑不加引號、又不處理原生 sqlite3 的 CRLF（issue #783）]** 這三個案例的 `$real_sqlite "$db" ...` 沒有加引號，使用者目錄含空白（`/c/Users/Lien Chen/...`）時指令被拆開，查詢結果為空而讀成 `missing`；且原生 `sqlite3` 輸出 CRLF，bash 的命令替換只去掉結尾的換行字元，留下 CR。測試改為加引號並去掉 CR，產品程式沒有問題（資料庫內容正確）。並行兩個案例在 main 上現在通過，沒有重現。 | ops/test | 2026-11-05 | feedback:2026-11-05 pr:#787 | P2 | hygiene |
-| CC-697 | 🔵 active | **[`gate` 的 scope manifest 超預算時仍掃完所有來源（issue #781）]** 127 個變更路徑的 full-tier gate 在原生 Windows 建 manifest 花 495 秒才以 INCOMPLETE 結束。省略計數只增不減，只要來源、符號、搜尋匹配或契約消費者任一項已超預算，結果就是 INCOMPLETE，其後的掃描只是白花時間。修法：不接受截斷時，在來源之間一發現超預算就停止並註明省略數是下限；接受截斷時照舊掃完。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#788 | P2 | hygiene | |
-| CC-698 | 🔵 active | **[`pmctl artifacts list` 每筆 run 啟動多個外部程序，原生 Windows 約 0.18 秒/筆（issue #749）]** 60 筆約 11.8 秒、200 筆約 36 秒。改成批次 stat 取 mtime、用 bash 內建 `printf %()T` 轉時間，輸出逐字節不變；60 筆約 1.3 秒、200 筆約 2.1 秒。 | ops/portability | 2026-11-06 | feedback:2026-11-06 pr:#789 | P2 | hygiene | |
-| CC-699 | 🔵 active | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 | P2 | hygiene | |
+| CC-693 | ✅ closed 2026-11-05 | **[`gate run` 的 context 階段在新 worktree 每次耗滿 90 秒上限且不保留進度（issue #780）]** 根因：`pmctl_context_workflow_refresh_bounded` 只用 `timeout 90` 從外面殺掉，`workflow-refresh` 沒傳預算給索引，索引在最後才 COMMIT，被殺就全丟。修法：`workflow-refresh` 新增 `--budget-ms`，wrapper 傳上限的三分之二，索引自己停下並保留進度，下一次接續（重用 #760 的機制）。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#784 | P2 | hygiene |
+| CC-694 | ✅ closed 2026-11-05 | **[`PM_DISPATCH_STATE_ROOT` 用盘符写法时 `gate run` 先报告 detached 启动成功，监督进程不到 1 秒后才以 exit 2 失败（issue #779）]** `gate run` 在父程序、context 刷新與 operation record 之前檢查狀態根的寫法，拒絕時 exit 2、訊息指名變數（`PM_DISPATCH_STATE_ROOT` 或 `XDG_DATA_HOME`），不印 gate id；`docs/platform-support.md` 補一條。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#785 | P2 | hygiene |
+| CC-695 | ✅ closed 2026-11-05 | **[Windows 的 state root ACL 守衛：拒絕訊息沒有說是哪個主體（issue #778），測試的 `%TEMP%` 繼承 `CodexSandboxUsers` 讓 7 個 telemetry 案例失敗（issue #782）]** 守衛本身是對的，不放寬：訊息指名第一個違規主體與是否繼承，附上 `PM_DISPATCH_STATE_ROOT` 補救與不要隨手改父目錄 ACL 的提醒，`docs/platform-support.md` 補一條；`test-pmctl-context.sh` 用 `th_secure_state_root` 給 tmp_root 一個 owner-only ACL。 | ops/portability | 2026-11-05 | feedback:2026-11-05 pr:#786 | P2 | hygiene |
+| CC-696 | ✅ closed 2026-11-05 | **[原生 Windows 上 `memory-usage/sqlite-*` 三個案例穩定失敗：測試把含空白的 sqlite3 路徑不加引號、又不處理原生 sqlite3 的 CRLF（issue #783）]** 這三個案例的 `$real_sqlite "$db" ...` 沒有加引號，使用者目錄含空白（`/c/Users/Lien Chen/...`）時指令被拆開，查詢結果為空而讀成 `missing`；且原生 `sqlite3` 輸出 CRLF，bash 的命令替換只去掉結尾的換行字元，留下 CR。測試改為加引號並去掉 CR，產品程式沒有問題（資料庫內容正確）。並行兩個案例在 main 上現在通過，沒有重現。 | ops/test | 2026-11-05 | feedback:2026-11-05 pr:#787 | P2 | hygiene |
+| CC-697 | ✅ closed 2026-11-06 | **[`gate` 的 scope manifest 超預算時仍掃完所有來源（issue #781）]** 127 個變更路徑的 full-tier gate 在原生 Windows 建 manifest 花 495 秒才以 INCOMPLETE 結束。省略計數只增不減，只要來源、符號、搜尋匹配或契約消費者任一項已超預算，結果就是 INCOMPLETE，其後的掃描只是白花時間。修法：不接受截斷時，在來源之間一發現超預算就停止並註明省略數是下限；接受截斷時照舊掃完。 | ops/gate | 2026-11-05 | feedback:2026-11-05 pr:#788 | P2 | hygiene | |
+| CC-698 | ✅ closed 2026-11-06 | **[`pmctl artifacts list` 每筆 run 啟動多個外部程序，原生 Windows 約 0.18 秒/筆（issue #749）]** 60 筆約 11.8 秒、200 筆約 36 秒。改成批次 stat 取 mtime、用 bash 內建 `printf %()T` 轉時間，輸出逐字節不變；60 筆約 1.3 秒、200 筆約 2.1 秒。 | ops/portability | 2026-11-06 | feedback:2026-11-06 pr:#789 | P2 | hygiene | |
+| CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 
 ---
 
@@ -2569,7 +2569,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-693 — `gate run` 的 context 階段在新 worktree 每次耗滿上限且不保留進度 🔵 active
+## CC-693 — `gate run` 的 context 階段在新 worktree 每次耗滿上限且不保留進度 ✅ 2026-11-05
 
 **Problem**：issue #780。`gate run` 的 context 階段用 `timeout 90` 從外面殺掉整個 `workflow-refresh`；索引在最後才 COMMIT，被殺就全丟，大型新 worktree 每次都從零開始、每次都耗滿上限。
 
@@ -2585,7 +2585,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-694 — 狀態根寫成盤符時 `gate run` 太晚才失敗 🔵 active
+## CC-694 — 狀態根寫成盤符時 `gate run` 太晚才失敗 ✅ 2026-11-05
 
 **Problem**：issue #779。`PM_DISPATCH_STATE_ROOT=C:/Users/...` 時，run 目錄由狀態根推導出來，detached 監督進程在 `--run-dir` 檢查（gate-options.sh，CC-615）失敗；`gate run` 已先印出 gate id 與「detached; check the verdict」，使用者要 `wait` 或 `status` 才看到 exit 2，原因只在 `supervisor-stdout.log`，且訊息指的是使用者沒傳的 `--run-dir`。
 
@@ -2599,7 +2599,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-695 — state root ACL 守衛的訊息與測試隔離 🔵 active
+## CC-695 — state root ACL 守衛的訊息與測試隔離 ✅ 2026-11-05
 
 **Problem**：issue #778 與 #782。原生 Windows 上，`%TEMP%` 與使用者目錄可能繼承 `CodexSandboxUsers` 的 Modify。守衛（`runtime/lib/state-writer.sh`，issue #592）據此拒絕是對的，但 (a) 訊息只寫 `a non-owner principal`，使用者看不出是誰、是不是繼承來的，也沒有補救指引（#778）；(b) `test-pmctl-context.sh` 的 state root 建在 `%TEMP%` 底下，繼承那個授權，7 個 telemetry 案例被守衛擋下，真正的 telemetry 迴歸會被蓋住（#782）。
 
@@ -2613,7 +2613,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-696 — `memory-usage/sqlite-*` 三個案例在原生 Windows 失敗 🔵 active
+## CC-696 — `memory-usage/sqlite-*` 三個案例在原生 Windows 失敗 ✅ 2026-11-05
 
 **Problem**：issue #783。`bash tests/shell/test-guards.sh --filter memory-usage` 在原生 Windows 上 5 個案例失敗；不是迴歸（`61b75ae` 也一樣）。
 
@@ -2629,7 +2629,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-697 — scope manifest 超預算時提早停止 🔵 active
+## CC-697 — scope manifest 超預算時提早停止 ✅ 2026-11-06
 
 **Problem**：issue #781。127 個變更路徑的 full-tier gate 在原生 Windows 建 scope manifest 花 495 秒（512 個 expansion，每個來源約 1 秒）才以 INCOMPLETE 結束，使用者要等 8 分鐘才知道需要接受截斷。
 
@@ -2641,7 +2641,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ---
 
-## CC-698 — `pmctl artifacts list` 的逐筆程序啟動 🔵 active
+## CC-698 — `pmctl artifacts list` 的逐筆程序啟動 ✅ 2026-11-06
 
 **Problem**：issue #749。`pmctl_artifacts_list` 每筆 run 啟動 `basename`、`date`、多個 `stat` 與數個命令替換子殼層；原生 Windows 一個程序啟動約數十毫秒，總時間隨 run 數線性成長。
 
@@ -2653,7 +2653,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: issue #749、#742。
 
-## CC-699 — claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒 🔵 active
+## CC-699 — claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒 ✅ 2026-11-06
 
 **Problem**：2026-11-06 兩次 `--executor claude` 的 gate 都沒有判定。審查員必須先跑 `bash cli/pmctl guard check …` 才能寫結果，但無頭 claude（`--permission-prompts none`）只放行這一個窄前綴。實測重現三種偏離：加 `; echo rc=$?` 被拒；先 `cd` 讀 reviewer 定義，shell 目錄會保留，之後相對路徑的 `cli/pmctl` 回 exit 127；改用絕對路徑不符合放行規則而被拒。brief 已寫「不要加 cd 或後綴」，模型仍然違反，只靠提示不可靠。
 
