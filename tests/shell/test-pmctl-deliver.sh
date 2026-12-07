@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Regression tests for `pmctl ship prepare/run/--parallel/status/list/
-# worktree/operation` -- the dispatch-and-lifecycle half of the ship
+# Regression tests for `pmctl deliver prepare/run/--parallel/status/list/
+# worktree/operation` -- the dispatch-and-lifecycle half of the deliver
 # surface. `finish`/gate/publish-assessment/closure coverage lives in the
-# sibling suite `test-pmctl-ship-finish.sh` (split out in CC-584 gate
+# sibling suite `test-pmctl-deliver-finish.sh` (split out in CC-584 gate
 # round 7 purely so each half completes within the QA harness's per-suite
 # timeout; the two files share the same fixtures verbatim by design --
 # keep them in sync if a shared helper changes).
@@ -41,7 +41,7 @@ export XDG_RUNTIME_DIR="$_TEST_XDG_RUNTIME_DIR"
 # shared fixture root.
 trap 'if [[ "${BASHPID:-}" == "$$" ]]; then rm -rf "$tmp_root"; fi' EXIT
 
-# Fake codex AND claude on PATH so `pmctl ship --parallel` (detached
+# Fake codex AND claude on PATH so `pmctl deliver --parallel` (detached
 # dispatch; default adapter is `claude`, overridable with --adapter) never
 # shells out to a REAL executor CLI during this suite -- CC-441's lanes
 # launch a detached background supervisor that execs the adapter binary a
@@ -88,7 +88,7 @@ make_work_repo() {
   git -C "$path" config user.email test@example.com
   git -C "$path" config user.name test
   {
-    printf '## %s -- mock ticket for ship-parallel tests %s\n\n' "$ticket" "🔵 active"
+    printf '## %s -- mock ticket for deliver-parallel tests %s\n\n' "$ticket" "🔵 active"
     printf 'Problem: %s\n\nRequirement: %s\n\nDependencies: none.\n' "$problem" "$requirement"
   } > "$path/BACKLOG.md"
   printf '.pm-dispatch/\n' > "$path/.gitignore"
@@ -223,7 +223,7 @@ pmctl_gate_verify() {\
 ' "$path/cli/pmctl"
   # These CLI fixtures replace the external Gate path, so replace its closure
   # publisher too. The real publisher is covered by pr-gate integration tests.
-  cat >> "$path/runtime/lib/pmctl-ship.sh" <<'FIXTURE'
+  cat >> "$path/runtime/lib/pmctl-deliver.sh" <<'FIXTURE'
 gate_remediation_closure_publish() {
   printf '%s\n' '{}' > "$3"
   printf '%s\n' "$3"
@@ -232,7 +232,7 @@ gate_remediation_closure_publish() {
 gate_publish_assessment_build() {
   local output="$1" head tree
   head="$(git -C "$work_dir" rev-parse HEAD)"
-  tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$head")"
+  tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$head")"
   jq -n --arg head "$head" --arg tree "$tree" '
     {kind:"gate_publish_assessment_v1",schema_version:1,ticket:"CC-9001",
      subject:{repository_key:("a"*64),base_commit:("b"*40),head_commit:$head,tree_fingerprint:$tree},
@@ -304,7 +304,7 @@ run_finish_with_fake_gate() {
   gate_publish_assessment_build() {
       local output="$1" head tree _jq_prog
       head="$(git -C "$work_dir" rev-parse HEAD)"
-      tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$head")"
+      tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$head")"
       # A real temp file, not `-f /dev/stdin` off a heredoc (CC-588, CC-703):
       # native Windows jq cannot open /proc/self/fd/0, so the assessment came
       # out empty and finish refused the push with "HEAD moved (unknown -> ...)".
@@ -335,24 +335,24 @@ JQ
       esac
       return 0
     }
-    pmctl_ship_after_assessment_verify() {
+    pmctl_deliver_after_assessment_verify() {
       [[ "${PM_TEST_ASSESSMENT_REPLACE:-}" == 1 ]] || return 0
       printf "post-verification assessment replacement\n" > "$work_dir/post-assessment-replacement.txt"
       git -C "$work_dir" add post-assessment-replacement.txt
       git -C "$work_dir" -c user.email=test@example.com -c user.name=test commit -q -m post-assessment-replacement
       local forged_head forged_tree replacement
       forged_head="$(git -C "$work_dir" rev-parse HEAD)"
-      forged_tree="$(_pmctl_ship_tree_fingerprint "$work_dir" committed_head "$forged_head")"
+      forged_tree="$(_pmctl_deliver_tree_fingerprint "$work_dir" committed_head "$forged_head")"
       replacement="$1.replacement"
       jq --arg head "$forged_head" --arg tree "$forged_tree" \
         '"'"' .subject.head_commit=$head | .subject.tree_fingerprint=$tree '"'"' "$1" > "$replacement" &&
         mv -- "$replacement" "$1"
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
     if [[ "${PM_TEST_FAIL_RECOVERY_RECORD:-}" == 1 ]]; then
-      _pmctl_ship_partial_record_write() { return 1; }
+      _pmctl_deliver_partial_record_write() { return 1; }
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id" "$@"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id" "$@"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$verdict" "$@"
 }
 
@@ -420,11 +420,11 @@ run_finish_with_real_publish_assessment() {
       '\''
     }
 
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_verify_full_suite() {
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_verify_full_suite() {
       local full="$work_dir/.pm-dispatch/test-results/full-result.json"
       jq -n --arg subject "$subject" '\''{kind:"pm_test_result_v2",contract:"full",authoritative:true,status:"pass",aggregate:{status:"pass"},exit_code:0,tree_fingerprint:$subject}'\'' > "$full"
-      PMCTL_SHIP_FULL_RESULT_FILE="$full"
+      PMCTL_DELIVER_FULL_RESULT_FILE="$full"
     }
     # real-closure mode leaves the real gate_remediation_closure_verify (sourced
     # transitively via gate-publish.sh above) live, so this harness proves the
@@ -458,7 +458,7 @@ JQ
         printf "%s\n" "$output"
       }
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$mode" "$body_file"
 }
 
@@ -511,7 +511,7 @@ run_real_publish_assessment_verify() {
 
 independent_fixed_tree_fingerprint() {
   local repo_root="$1" head_commit="$2" manifest entry metadata path mode object digest
-  manifest="$(mktemp "${TMPDIR:-/tmp}/ship-independent-tree.XXXXXX")" || return 2
+  manifest="$(mktemp "${TMPDIR:-/tmp}/deliver-independent-tree.XXXXXX")" || return 2
   while IFS= read -r -d '' entry; do
     metadata="${entry%%$'\t'*}"
     path="${entry#*$'\t'}"
@@ -552,8 +552,8 @@ run_finish_with_no_result_line() {
   bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"
     pmctl_gate_run() { printf "some unrelated gate output, no result line\n"; return 1; }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id"
 }
 
@@ -567,36 +567,36 @@ run_finish_with_broken_shared_verifier() {
       printf "Final: GO\n" > "$result_file"
       printf "result: %s\n" "$result_file"
     }
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
     if [[ "$verifier_mode" == malformed ]]; then
       pmctl_gate_verify() { printf "{\"kind\":\"unexpected\"}\n"; }
     else
       unset -f pmctl_gate_verify 2>/dev/null || true
     fi
-    pmctl_ship_finish "$repo_root" "$work_dir" "$ticket_id"
+    pmctl_deliver_finish "$repo_root" "$work_dir" "$ticket_id"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$verifier_mode"
 }
 
-run_ship_parallel_capture_dispatch_argv() {
+run_deliver_parallel_capture_dispatch_argv() {
   local store="$1" work_dir="$2" ticket_id="$3"
   shift 3
   local argv_file="$tmp_root/captured-dispatch-argv.$$"
   rm -f "$argv_file"
   PM_DISPATCH_STATE_ROOT="$store" ARGV_CAPTURE_FILE="$argv_file" bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"; shift 3
-    for lib in portable state-writer state-paths pmctl-worktree pmctl-ship pmctl-ship-parallel; do
+    for lib in portable state-writer state-paths pmctl-worktree pmctl-deliver pmctl-deliver-parallel; do
       # shellcheck disable=SC1090
       . "$repo_root/runtime/lib/$lib.sh"
     done
     pmctl_dispatch_run() {
       shift
       printf "%s\n" "$@" > "$ARGV_CAPTURE_FILE"
-      # Preserve the public detached-run identifier contract: ship now records
+      # Preserve the public detached-run identifier contract: deliver now records
       # the returned id as an operation child, so a deliberately malformed
       # mock id would correctly be rejected before it reaches tracking.
       printf "run-20260724T000000Z-abcdef\n"
     }
-    pmctl_ship_parallel_run "$repo_root" "$work_dir" "$ticket_id" "$@"
+    pmctl_deliver_parallel_run "$repo_root" "$work_dir" "$ticket_id" "$@"
   ' _ "$REPO_ROOT" "$work_dir" "$ticket_id" "$@"
   cat "$argv_file" 2>/dev/null
 }
@@ -634,39 +634,39 @@ write_dispatched_lane_tracking_entry() {
       operation_id:"",operation_work_dir:"",adapter:$adapter,status:"running",
       created_ts:"2026-01-01T00:00:00Z",lane_id:"lane-test-fixture",
       declared_paths:$declared_paths}' \
-    >> "$reg_dir/ship-lanes.jsonl"
+    >> "$reg_dir/deliver-lanes.jsonl"
 }
 
 case_run_requires_ticket() {
-  local name="ship-parallel run: no ticket-id exits non-zero with usage"
+  local name="deliver-parallel run: no ticket-id exits non-zero with usage"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-noarg"
   work="$tmp_root/work-run-noarg"
   make_work_repo "$work"
   out="$tmp_root/out-run-noarg"; err="$tmp_root/err-run-noarg"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 2 && \
     assert_file_contains "$name" "$err" "at least one <ticket-id> is required" && \
     pass "$name"
 }
 
 case_run_rejects_unknown_ticket() {
-  local name="ship-parallel run: unknown ticket-id is rejected before any worktree is created"
+  local name="deliver-parallel run: unknown ticket-id is rejected before any worktree is created"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-unknown"
   work="$tmp_root/work-run-unknown"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-run-unknown"; err="$tmp_root/err-run-unknown"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9999 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9999 --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "not an active BACKLOG.md ticket" && \
     pass "$name"
 }
 
 case_run_rejects_regex_metachar_ticket_id() {
-  local name="ship-parallel run: a ticket-id with regex metacharacters is rejected as malformed shape, not treated as a live grep pattern"
+  local name="deliver-parallel run: a ticket-id with regex metacharacters is rejected as malformed shape, not treated as a live grep pattern"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-regexmeta"
@@ -676,7 +676,7 @@ case_run_rejects_regex_metachar_ticket_id() {
   # If the ticket-active check ever regressed to an unvalidated `grep`, this
   # id ("CC-." -- "." matches any char) would false-match the real
   # "## CC-9001" heading and the batch would proceed to create a worktree.
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack "CC-." --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack "CC-." --cd "$work" > "$out" 2> "$err" || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 1 ]] && grep -q "not an active BACKLOG.md ticket" "$err" && [[ ! -d "$reg_dir/checkouts/CC-." ]]; then
@@ -687,7 +687,7 @@ case_run_rejects_regex_metachar_ticket_id() {
 }
 
 case_run_rejects_prefix_collision_ticket_id() {
-  local name="ship-parallel run: a ticket-id that is a PREFIX of a real heading (CC-90 vs CC-9001) is rejected, not treated as a match"
+  local name="deliver-parallel run: a ticket-id that is a PREFIX of a real heading (CC-90 vs CC-9001) is rejected, not treated as a match"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-prefix"
@@ -697,7 +697,7 @@ case_run_rejects_prefix_collision_ticket_id() {
   # "## CC-9001 -- ..." starts with the literal substring "## CC-90", so an
   # unanchored-on-the-right heading check would wrongly treat CC-90 as
   # existing and dispatch a lane for a ticket that was never asked for.
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack "CC-90" --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack "CC-90" --cd "$work" > "$out" 2> "$err" || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 1 ]] && grep -q "not an active BACKLOG.md ticket" "$err" && [[ ! -d "$reg_dir/checkouts/CC-90" ]]; then
@@ -707,15 +707,15 @@ case_run_rejects_prefix_collision_ticket_id() {
   fi
 }
 
-# Issue #677: without --cd the ship subcommands used the pm-dispatch checkout that
+# Issue #677: without --cd the deliver subcommands used the pm-dispatch checkout that
 # holds cli/pmctl as the target repo. The target defaults to the current directory
 # (same as `--cd .`); repo_root only supplies the libraries.
 case_default_target_is_current_directory() {
   # behavior: prepare and status with no --cd act on the repo of the current directory, also from a subdirectory
   # Steps: a repo whose BACKLOG.md has CC-9001 and whose lane registry holds a legacy ship-parallel.jsonl;
-  #        from a subdirectory run `ship prepare CC-9001` and `ship status`, both without --cd; prepare must find
+  #        from a subdirectory run `deliver prepare CC-9001` and `deliver status`, both without --cd; prepare must find
   #        the ticket (pm-dispatch's own BACKLOG.md has none) and status must report that registry's legacy file
-  local name="ship prepare/status: no --cd targets the current directory's repo"
+  local name="deliver prepare/status: no --cd targets the current directory's repo"
   should_run "$name" || return 0
   local store work reg_dir prep_out prep_status=0 status_out
   store="$tmp_root/state-default-cwd"
@@ -725,8 +725,8 @@ case_default_target_is_current_directory() {
   reg_dir="$(reg_dir_for "$store" "$work")"
   mkdir -p "$reg_dir"
   : > "$reg_dir/ship-parallel.jsonl"
-  prep_out="$(cd "$work/sub/dir" && PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare CC-9001 2>&1)" || prep_status=$?
-  status_out="$(cd "$work/sub/dir" && PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status 2>&1)" || true
+  prep_out="$(cd "$work/sub/dir" && PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare CC-9001 2>&1)" || prep_status=$?
+  status_out="$(cd "$work/sub/dir" && PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status 2>&1)" || true
   if [[ "$prep_status" -eq 0 && "$prep_out" != *"no such ticket"* && "$status_out" == *"legacy ship-parallel.jsonl"* ]]; then
     pass "$name"
   else
@@ -735,28 +735,28 @@ case_default_target_is_current_directory() {
 }
 
 case_prepare_rejects_prefix_collision_ticket_id() {
-  local name="ship prepare: a ticket-id that is a PREFIX of a real heading (CC-90 vs CC-9001) is rejected as no-such-ticket"
+  local name="deliver prepare: a ticket-id that is a PREFIX of a real heading (CC-90 vs CC-9001) is rejected as no-such-ticket"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-prefix"
   work="$tmp_root/work-prep-prefix"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-prefix"; err="$tmp_root/err-prep-prefix"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare "CC-90" --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare "CC-90" --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "no such ticket" && \
     pass "$name"
 }
 
 case_run_rejects_duplicate_ticket_in_batch() {
-  local name="ship-parallel run: a ticket-id repeated in the same batch is rejected before any worktree is created"
+  local name="deliver-parallel run: a ticket-id repeated in the same batch is rejected before any worktree is created"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-dup"
   work="$tmp_root/work-run-dup"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-run-dup"; err="$tmp_root/err-run-dup"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 1 ]] && grep -q "appears more than once" "$err" && [[ ! -d "$reg_dir/checkouts/CC-9001" ]]; then
@@ -767,13 +767,13 @@ case_run_rejects_duplicate_ticket_in_batch() {
 }
 
 case_run_bad_ticket_leaves_no_worktree() {
-  local name="ship-parallel run: rejecting one ticket in a batch creates no worktree for either"
+  local name="deliver-parallel run: rejecting one ticket in a batch creates no worktree for either"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-batch-bad"
   work="$tmp_root/work-run-batch-bad"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 CC-9999 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 CC-9999 --cd "$work" \
     > "$tmp_root/out-batch-bad" 2> "$tmp_root/err-batch-bad" || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
@@ -785,7 +785,7 @@ case_run_bad_ticket_leaves_no_worktree() {
 }
 
 case_run_refuses_redispatch_while_in_flight() {
-  local name="ship-parallel run: refuses to re-dispatch a ticket whose prior lane is still running"
+  local name="deliver-parallel run: refuses to re-dispatch a ticket whose prior lane is still running"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-inflight"
@@ -796,9 +796,9 @@ case_run_refuses_redispatch_while_in_flight() {
   # released -- no sleep anywhere (qa-tester's red line is against
   # sleep-based synchronization, including bounded polling loops, not just
   # fixed-duration sleeps). No "process has started" signal is needed: the
-  # first `ship --parallel` call is DETACHED and returns as soon as the
+  # first `deliver --parallel` call is DETACHED and returns as soon as the
   # supervisor launches (before the fake claude process even runs), so the
-  # second `ship --parallel` call below -- issued immediately after, with
+  # second `deliver --parallel` call below -- issued immediately after, with
   # no gap -- reliably observes "no dispatch record written yet" (the fake
   # process is still blocked on the fifo read) regardless of exact process
   # scheduling. The fifo's only job is to keep the first lane alive long
@@ -817,12 +817,12 @@ exit 0
 FAKEOF
   chmod +x "$slow_bin/claude"
 
-  PATH="$slow_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PATH="$slow_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-inflight-1" 2> "$tmp_root/err-inflight-1"
 
   local out2 err2 status2=0
   out2="$tmp_root/out-inflight-2"; err2="$tmp_root/err-inflight-2"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$out2" 2> "$err2" || status2=$?
 
   # Opening a FIFO for write blocks until a reader connects -- the fake
@@ -840,14 +840,14 @@ FAKEOF
 }
 
 case_run_flag_adapter_reaches_dispatch() {
-  local name="ship-parallel run: --adapter reaches pmctl dispatch run's argv"
+  local name="deliver-parallel run: --adapter reaches pmctl dispatch run's argv"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-adapter"
   work="$tmp_root/work-flag-adapter"
   make_work_repo "$work" "CC-9001"
   local argv
-  argv="$(run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --adapter codex)"
+  argv="$(run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --adapter codex)"
   if grep -q -- '--adapter' <<<"$argv" && grep -Fxq 'codex' <<<"$argv"; then
     pass "$name"
   else
@@ -856,14 +856,14 @@ case_run_flag_adapter_reaches_dispatch() {
 }
 
 case_run_flag_isolation_reaches_dispatch() {
-  local name="ship-parallel run: --isolation reaches pmctl dispatch run's argv"
+  local name="deliver-parallel run: --isolation reaches pmctl dispatch run's argv"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-isolation"
   work="$tmp_root/work-flag-isolation"
   make_work_repo "$work" "CC-9001"
   local argv
-  argv="$(run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --isolation read-only)"
+  argv="$(run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --isolation read-only)"
   if grep -q -- '--isolation' <<<"$argv" && grep -Fxq 'read-only' <<<"$argv"; then
     pass "$name"
   else
@@ -872,14 +872,14 @@ case_run_flag_isolation_reaches_dispatch() {
 }
 
 case_run_flag_model_reaches_dispatch() {
-  local name="ship-parallel run: --model reaches pmctl dispatch run's argv"
+  local name="deliver-parallel run: --model reaches pmctl dispatch run's argv"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-model"
   work="$tmp_root/work-flag-model"
   make_work_repo "$work" "CC-9001"
   local argv
-  argv="$(run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --model light)"
+  argv="$(run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --model light)"
   if grep -q -- '--model' <<<"$argv" && grep -Fxq 'light' <<<"$argv"; then
     pass "$name"
   else
@@ -888,14 +888,14 @@ case_run_flag_model_reaches_dispatch() {
 }
 
 case_run_flag_no_auto_pack_reaches_dispatch() {
-  local name="ship-parallel run: --no-auto-pack reaches pmctl dispatch run's argv"
+  local name="deliver-parallel run: --no-auto-pack reaches pmctl dispatch run's argv"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-noautopack"
   work="$tmp_root/work-flag-noautopack"
   make_work_repo "$work" "CC-9001"
   local argv
-  argv="$(run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack)"
+  argv="$(run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack)"
   if grep -q -- '--no-auto-pack' <<<"$argv"; then
     pass "$name"
   else
@@ -904,14 +904,14 @@ case_run_flag_no_auto_pack_reaches_dispatch() {
 }
 
 case_run_flag_auto_pack_reaches_dispatch() {
-  local name="ship-parallel run: --auto-pack reaches pmctl dispatch run's argv"
+  local name="deliver-parallel run: --auto-pack reaches pmctl dispatch run's argv"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-autopack"
   work="$tmp_root/work-flag-autopack"
   make_work_repo "$work" "CC-9001"
   local argv
-  argv="$(run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --auto-pack)"
+  argv="$(run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --auto-pack)"
   if grep -q -- '--auto-pack' <<<"$argv"; then
     pass "$name"
   else
@@ -920,7 +920,7 @@ case_run_flag_auto_pack_reaches_dispatch() {
 }
 
 case_run_flag_from_sets_worktree_base() {
-  local name="ship-parallel run: --from creates the lane's branch off the named base, not the default HEAD"
+  local name="deliver-parallel run: --from creates the lane's branch off the named base, not the default HEAD"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-flag-from"
@@ -931,7 +931,7 @@ case_run_flag_from_sets_worktree_base() {
   git -C "$work" add side-marker.txt
   git -C "$work" commit -q -m "side base marker"
   git -C "$work" checkout -q master 2>/dev/null || git -C "$work" checkout -q main
-  run_ship_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --from side-base >/dev/null
+  run_deliver_parallel_capture_dispatch_argv "$store" "$work" "CC-9001" --no-auto-pack --from side-base >/dev/null
   local reg_dir lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
   lane_path="$reg_dir/checkouts/CC-9001"
@@ -943,18 +943,18 @@ case_run_flag_from_sets_worktree_base() {
 }
 
 case_run_dispatches_and_tracks() {
-  local name="ship-parallel run: valid ticket creates a lane worktree, dispatches, and records tracking"
+  local name="deliver-parallel run: valid ticket creates a lane worktree, dispatches, and records tracking"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-run-ok"
   work="$tmp_root/work-run-ok"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-run-ok"; err="$tmp_root/err-run-ok"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
 
   local reg_dir tracking
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
 
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "run exited $status; stderr: $(cat "$err")"
@@ -981,18 +981,18 @@ case_run_dispatches_and_tracks() {
   fi
 }
 
-case_run_brief_preserves_ship_contract() {
-  local name="ship-parallel run: lane brief re-states the ship contract, no branch switch, no worktree remove"
+case_run_brief_preserves_deliver_contract() {
+  local name="deliver-parallel run: lane brief re-states the deliver contract, no branch switch, no worktree remove"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-brief"
   work="$tmp_root/work-run-brief"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-brief" 2> "$tmp_root/err-brief" || status=$?
   local reg_dir tracking run_id brief
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking" 2>/dev/null || true)"
   brief="/tmp/brief-$run_id.md"
   # Backticks below are literal Markdown code spans in the assertion text, not command substitution.
@@ -1000,22 +1000,22 @@ case_run_brief_preserves_ship_contract() {
   if [[ "$status" -eq 0 && -f "$brief" ]] \
     && grep -q 'Do not run `git checkout -b`' "$brief" \
     && grep -q 'Do not run `pmctl worktree remove`' "$brief" \
-    && grep -q 'Do NOT run `git add`, `git commit`, `pmctl ship finish`, or `pmctl gate run`' "$brief"; then
+    && grep -q 'Do NOT run `git add`, `git commit`, `pmctl deliver finish`, or `pmctl gate run`' "$brief"; then
     pass "$name"
   else
-    fail "$name" "brief missing expected ship-contract constraints (status=$status, brief=$brief)"
+    fail "$name" "brief missing expected deliver-contract constraints (status=$status, brief=$brief)"
   fi
 }
 
 case_run_restores_gc_auto_previously_set() {
-  local name="ship-parallel run: restores a pre-existing gc.auto value on exit"
+  local name="deliver-parallel run: restores a pre-existing gc.auto value on exit"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-gcset"
   work="$tmp_root/work-run-gcset"
   make_work_repo "$work" "CC-9001"
   git -C "$work" config gc.auto 128
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-gcset" 2> "$tmp_root/err-gcset" || status=$?
   local restored
   restored="$(git -C "$work" config --get gc.auto 2>/dev/null || true)"
@@ -1027,14 +1027,14 @@ case_run_restores_gc_auto_previously_set() {
 }
 
 case_run_restores_gc_auto_previously_unset() {
-  local name="ship-parallel run: leaves gc.auto unset (not 256) when it started unset"
+  local name="deliver-parallel run: leaves gc.auto unset (not 256) when it started unset"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-gcunset"
   work="$tmp_root/work-run-gcunset"
   make_work_repo "$work" "CC-9001"
   git -C "$work" config --unset gc.auto 2>/dev/null || true
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-gcunset" 2> "$tmp_root/err-gcunset" || status=$?
   local restored=0
   if git -C "$work" config --get gc.auto 2>/dev/null; then
@@ -1048,28 +1048,28 @@ case_run_restores_gc_auto_previously_unset() {
 }
 
 case_status_never_reports_go_from_free_text_without_marker() {
-  local name="ship-parallel status: a dispatch record containing literal 'Final: GO' text WITHOUT a finish marker never surfaces as status=go"
+  local name="deliver-parallel status: a dispatch record containing literal 'Final: GO' text WITHOUT a finish marker never surfaces as status=go"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-go"
   work="$tmp_root/work-status-go"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-status-go" 2> "$tmp_root/err-status-go" || status=$?
   local reg_dir tracking run_id lane_path operation_id operation_state
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking")"
   operation_id="$(jq -r '.operation_id // ""' "$tracking")"
   lane_path="$(jq -r '.path' "$tracking")"
-  # No .pm-dispatch-ship-finish.json marker is written here -- only the
+  # No .pm-dispatch-deliver-finish.json marker is written here -- only the
   # dispatch record's free-text summary claims "Final: GO". Since the
   # marker is the ONLY source of truth for status=go (gate round 6 fix),
   # this must NOT surface as go even though the old text-grep heuristic
   # would have matched it.
   seed_dispatch_record "$lane_path" "$run_id" ok "Final: GO"
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == "no-go" ]]; then
     pass "$name"
   else
@@ -1078,17 +1078,17 @@ case_status_never_reports_go_from_free_text_without_marker() {
 }
 
 case_status_reports_go_from_finish_marker_even_without_final_go_text() {
-  local name="ship-parallel status: pmctl ship finish's own GO marker wins even when the executor's free-text summary never says literal 'Final: GO'"
+  local name="deliver-parallel status: pmctl deliver finish's own GO marker wins even when the executor's free-text summary never says literal 'Final: GO'"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-marker-go"
   work="$tmp_root/work-status-marker-go"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-status-marker-go" 2> "$tmp_root/err-status-marker-go" || status=$?
   local reg_dir tracking run_id lane_path operation_id operation_state
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking")"
   operation_id="$(jq -r '.operation_id // ""' "$tracking")"
   lane_path="$(jq -r '.path' "$tracking")"
@@ -1097,9 +1097,9 @@ case_status_reports_go_from_finish_marker_even_without_final_go_text() {
   # "Final: GO" string the old heuristic grepped for.
   seed_dispatch_record "$lane_path" "$run_id" ok "Gate 通過（GO）。PR 已開啟。"
   printf '{"ticket":"CC-9001","verdict":"GO","branch":"feat/CC-9001","pr_url":"https://example/pr/1"}' \
-    > "$lane_path/.pm-dispatch-ship-finish.json"
+    > "$lane_path/.pm-dispatch-deliver-finish.json"
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == "go" ]]; then
     pass "$name"
   else
@@ -1108,23 +1108,23 @@ case_status_reports_go_from_finish_marker_even_without_final_go_text() {
 }
 
 case_status_reports_no_go_from_final_line() {
-  local name="ship-parallel status: an ok record without Final: GO surfaces as status=no-go"
+  local name="deliver-parallel status: an ok record without Final: GO surfaces as status=no-go"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-nogo"
   work="$tmp_root/work-status-nogo"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-status-nogo" 2> "$tmp_root/err-status-nogo" || status=$?
   local reg_dir tracking run_id lane_path operation_id operation_state
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking")"
   operation_id="$(jq -r '.operation_id // ""' "$tracking")"
   lane_path="$(jq -r '.path' "$tracking")"
   seed_dispatch_record "$lane_path" "$run_id" ok "Final: NO-GO"
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   operation_state="$(jq -r .state "$(dirname "$reg_dir")/operations/$operation_id.json" 2>/dev/null || true)"
   # The detached test supervisor can race our seeded record and replace its
   # terminal evidence; either trusted completion or an explicit indeterminate
@@ -1138,16 +1138,16 @@ case_status_reports_no_go_from_final_line() {
 }
 
 case_status_no_record_yet_is_running() {
-  local name="ship-parallel status: a lane with no dispatch record yet is status=running"
+  local name="deliver-parallel status: a lane with no dispatch record yet is status=running"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-running"
   work="$tmp_root/work-status-running"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-status-run" 2> "$tmp_root/err-status-run" || status=$?
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   local lane_status
   lane_status="$(jq -r '.[0].status' <<<"$json")"
   if [[ "$lane_status" == "running" || "$lane_status" == "dispatched" || "$lane_status" == "failed" ]]; then
@@ -1161,26 +1161,26 @@ case_status_no_record_yet_is_running() {
 }
 
 case_list_filters_to_go_only() {
-  local name="ship-parallel list: only GO lanes appear, pending-merge tracking"
+  local name="deliver-parallel list: only GO lanes appear, pending-merge tracking"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-list-go"
   work="$tmp_root/work-list-go"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-list-go" 2> "$tmp_root/err-list-go" || status=$?
   local reg_dir tracking run_id lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking")"
   lane_path="$(jq -r '.path' "$tracking")"
   seed_dispatch_record "$lane_path" "$run_id" ok "Final: GO"
   # status=go requires the finish marker (gate round 6 fix) -- a dispatch
   # record's free text is no longer sufficient on its own.
   printf '{"ticket":"CC-9001","verdict":"GO","branch":"feat/CC-9001","pr_url":"https://example/pr/1"}' \
-    > "$lane_path/.pm-dispatch-ship-finish.json"
+    > "$lane_path/.pm-dispatch-deliver-finish.json"
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship list --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver list --cd "$work" --json)"
   if [[ "$(jq 'length' <<<"$json")" -eq 1 && "$(jq -r '.[0].ticket' <<<"$json")" == "CC-9001" ]]; then
     pass "$name"
   else
@@ -1189,16 +1189,16 @@ case_list_filters_to_go_only() {
 }
 
 case_list_empty_when_none_go() {
-  local name="ship-parallel list: empty when no lane has reached GO"
+  local name="deliver-parallel list: empty when no lane has reached GO"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-list-empty"
   work="$tmp_root/work-list-empty"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-list-empty" 2> "$tmp_root/err-list-empty" || status=$?
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship list --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver list --cd "$work" --json)"
   if [[ "$(jq 'length' <<<"$json")" -eq 0 ]]; then
     pass "$name"
   else
@@ -1207,63 +1207,63 @@ case_list_empty_when_none_go() {
 }
 
 case_status_no_tracked_lanes() {
-  local name="ship-parallel status: no tracked lanes prints a plain message, exits 0"
+  local name="deliver-parallel status: no tracked lanes prints a plain message, exits 0"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-status-none"
   work="$tmp_root/work-status-none"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-status-none"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" > "$out" 2>&1 || status=$?
   assert_exit "$name" "$status" 0 && \
-    assert_file_contains "$name" "$out" "No tracked ship lanes." && \
+    assert_file_contains "$name" "$out" "No tracked deliver lanes." && \
     pass "$name"
 }
 
 case_prepare_empty_argument() {
-  local name="ship prepare: empty ticket-id exits 1 with 'empty argument'"
+  local name="deliver prepare: empty ticket-id exits 1 with 'empty argument'"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-empty"
   work="$tmp_root/work-prep-empty"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-empty"; err="$tmp_root/err-prep-empty"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "empty argument" && \
     pass "$name"
 }
 
 case_prepare_malformed_shape() {
-  local name="ship prepare: malformed ticket-id shape exits 1"
+  local name="deliver prepare: malformed ticket-id shape exits 1"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-shape"
   work="$tmp_root/work-prep-shape"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-shape"; err="$tmp_root/err-prep-shape"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare not-a-ticket --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare not-a-ticket --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "malformed shape" && \
     pass "$name"
 }
 
 case_prepare_no_such_ticket() {
-  local name="ship prepare: unknown ticket-id exits 1 with 'no such ticket'"
+  local name="deliver prepare: unknown ticket-id exits 1 with 'no such ticket'"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-nosuch"
   work="$tmp_root/work-prep-nosuch"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-nosuch"; err="$tmp_root/err-prep-nosuch"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare CC-9999 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare CC-9999 --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "no such ticket" && \
     pass "$name"
 }
 
 case_prepare_archived_ticket() {
-  local name="ship prepare: an archived ticket-id exits 1 with 'already archived', not 'no such ticket'"
+  local name="deliver prepare: an archived ticket-id exits 1 with 'already archived', not 'no such ticket'"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-archived"
@@ -1271,14 +1271,14 @@ case_prepare_archived_ticket() {
   make_work_repo "$work" "CC-9001"
   printf '## CC-8000 -- archived mock ticket ✅ 2026-01-01\n' > "$work/BACKLOG-ARCHIVE.md"
   out="$tmp_root/out-prep-archived"; err="$tmp_root/err-prep-archived"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare CC-8000 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare CC-8000 --cd "$work" > "$out" 2> "$err" || status=$?
   assert_exit "$name" "$status" 1 && \
     assert_file_contains "$name" "$err" "already archived" && \
     pass "$name"
 }
 
 case_prepare_dirty_tree_refused() {
-  local name="ship prepare: a dirty tree is refused, never stashed/committed silently"
+  local name="deliver prepare: a dirty tree is refused, never stashed/committed silently"
   should_run "$name" || return 0
   local store work out err status=0
   store="$tmp_root/state-prep-dirty"
@@ -1286,7 +1286,7 @@ case_prepare_dirty_tree_refused() {
   make_work_repo "$work" "CC-9001"
   printf 'uncommitted\n' > "$work/dirty.txt"
   out="$tmp_root/out-prep-dirty"; err="$tmp_root/err-prep-dirty"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
   if [[ "$status" -eq 1 ]] && grep -q "tree is dirty" "$err" && [[ -f "$work/dirty.txt" ]]; then
     pass "$name"
   else
@@ -1294,12 +1294,12 @@ case_prepare_dirty_tree_refused() {
   fi
 }
 
-# Behavior: (CC-629 b) `ship prepare` refuses a dirty tree before it creates the feature branch; a
+# Behavior: (CC-629 b) `deliver prepare` refuses a dirty tree before it creates the feature branch; a
 # failed `git status` must refuse too, not read as clean.
-# Steps: run `pmctl ship prepare` in a clean repo with a wrapper failing every `git status`; assert exit
+# Steps: run `pmctl deliver prepare` in a clean repo with a wrapper failing every `git status`; assert exit
 # 1, the unable-to-read message carrying git's own message and that no feature branch was created.
 case_prepare_unreadable_worktree_status_refuses() {
-  local name="ship prepare: a failing git status is refused, never read as a clean tree"
+  local name="deliver prepare: a failing git status is refused, never read as a clean tree"
   should_run "$name" || return 0
   local store work out err status=0 stub real_git
   store="$tmp_root/state-prep-status"
@@ -1319,7 +1319,7 @@ STUBEOF
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-status"; err="$tmp_root/err-prep-status"
   PM_TEST_REAL_GIT="$real_git" PATH="$stub:$PATH" PM_DISPATCH_STATE_ROOT="$store" \
-    "$PMCTL" ship prepare CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
+    "$PMCTL" deliver prepare CC-9001 --cd "$work" > "$out" 2> "$err" || status=$?
   if [[ "$status" -eq 1 ]] && grep -q "unable to read the worktree status" "$err" \
       && grep -q "stub git status failure" "$err" \
       && ! git -C "$work" show-ref --quiet refs/heads/feat/CC-9001; then
@@ -1330,14 +1330,14 @@ STUBEOF
 }
 
 case_prepare_happy_path_creates_branch() {
-  local name="ship prepare: a clean, active ticket creates feat/<ticket-id> and prints it"
+  local name="deliver prepare: a clean, active ticket creates feat/<ticket-id> and prints it"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-prep-ok"
   work="$tmp_root/work-prep-ok"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-prep-ok"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship prepare CC-9001 --cd "$work" > "$out" 2> "$tmp_root/err-prep-ok" || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver prepare CC-9001 --cd "$work" > "$out" 2> "$tmp_root/err-prep-ok" || status=$?
   local branch current
   branch="$(tail -1 "$out")"
   current="$(git -C "$work" rev-parse --abbrev-ref HEAD)"
@@ -1349,7 +1349,7 @@ case_prepare_happy_path_creates_branch() {
 }
 
 case_status_ignores_stale_fallback_from_replaced_lane() {
-  local name="ship status: ignores stale same-ticket fallback from a replaced lane"
+  local name="deliver status: ignores stale same-ticket fallback from a replaced lane"
   should_run "$name" || return 0
   local store work old_lane new_lane reg_dir tracking old_head old_tree old_payload json
   store="$tmp_root/state-status-stale-fallback"
@@ -1366,13 +1366,13 @@ case_status_ignores_stale_fallback_from_replaced_lane() {
   old_payload="$(jq -nc --arg lane_id old-lane-id --arg head "$old_head" --arg tree "$old_tree" \
     '{schema_version:2,ticket:"CC-9001",verdict:"GO",lane_id:$lane_id,
       subject:{head_commit:$head,tree_fingerprint:$tree}}')"
-  printf '%s\n' "$old_payload" > "$reg_dir/ship-partial-CC-9001.json"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  printf '%s\n' "$old_payload" > "$reg_dir/deliver-partial-CC-9001.json"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   jq -cn --arg path "$new_lane" --arg lane_id new-lane-id \
     '{ticket:"CC-9001",branch:"feat/CC-9001",path:$path,run_id:"",operation_id:"",
       operation_work_dir:"",adapter:"",status:"prepared",created_ts:"2026-08-15T15:00:00Z",lane_id:$lane_id}' \
     > "$tracking"
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == prepared \
       && "$(jq -r '.[0].lane_id' <<<"$json")" == new-lane-id ]]; then
     pass "$name"
@@ -1382,22 +1382,22 @@ case_status_ignores_stale_fallback_from_replaced_lane() {
 }
 
 case_status_reports_partial_for_pushed_pr_failed() {
-  local name="ship-parallel status: a PUSHED_PR_FAILED marker surfaces as status=partial, distinct from no-go"
+  local name="deliver-parallel status: a PUSHED_PR_FAILED marker surfaces as status=partial, distinct from no-go"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-partial"
   work="$tmp_root/work-status-partial"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack CC-9001 --cd "$work" \
     > "$tmp_root/out-status-partial" 2> "$tmp_root/err-status-partial" || status=$?
   local reg_dir tracking lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   lane_path="$(jq -r '.path' "$tracking")"
   printf '{"ticket":"CC-9001","verdict":"PUSHED_PR_FAILED","branch":"feat/CC-9001","pr_url":null}' \
-    > "$lane_path/.pm-dispatch-ship-finish.json"
+    > "$lane_path/.pm-dispatch-deliver-finish.json"
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == "partial" ]]; then
     pass "$name"
   else
@@ -1405,37 +1405,37 @@ case_status_reports_partial_for_pushed_pr_failed() {
   fi
 }
 
-case_ship_bare_start_behaves_like_prepare() {
-  local name="ship <id>: bare call behaves like prepare -- branch only, no worktree, no tracking entry"
+case_deliver_bare_start_behaves_like_prepare() {
+  local name="deliver <id>: bare call behaves like prepare -- branch only, no worktree, no tracking entry"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-bare-start"
   work="$tmp_root/work-bare-start"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-bare-start"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --cd "$work" > "$out" 2>&1 || status=$?
   local branch reg_dir
   branch="$(git -C "$work" rev-parse --abbrev-ref HEAD 2>/dev/null)"
   reg_dir="$(reg_dir_for "$store" "$work")"
-  if [[ "$status" -eq 0 && "$branch" == "feat/CC-9001" && ! -d "$reg_dir/checkouts/CC-9001" && ! -f "$reg_dir/ship-lanes.jsonl" ]]; then
+  if [[ "$status" -eq 0 && "$branch" == "feat/CC-9001" && ! -d "$reg_dir/checkouts/CC-9001" && ! -f "$reg_dir/deliver-lanes.jsonl" ]]; then
     pass "$name"
   else
     fail "$name" "expected branch feat/CC-9001, no worktree, no tracking; got status=$status branch=$branch out=$(cat "$out")"
   fi
 }
 
-case_ship_worktree_flag_creates_isolated_lane_no_dispatch() {
-  local name="ship <id> --worktree: creates isolated worktree, no dispatch, tracked with run_id/adapter empty, status=prepared"
+case_deliver_worktree_flag_creates_isolated_lane_no_dispatch() {
+  local name="deliver <id> --worktree: creates isolated worktree, no dispatch, tracked with run_id/adapter empty, status=prepared"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-worktree-only"
   work="$tmp_root/work-worktree-only"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-worktree-only"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --worktree --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --worktree --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir tracking
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "run exited $status: $(cat "$out")"
     return
@@ -1460,18 +1460,18 @@ case_ship_worktree_flag_creates_isolated_lane_no_dispatch() {
   fi
 }
 
-case_ship_adapter_flag_implies_worktree_and_dispatches() {
-  local name="ship <id> --adapter: implies --worktree, dispatches, tracked with run_id+adapter, status=dispatched"
+case_deliver_adapter_flag_implies_worktree_and_dispatches() {
+  local name="deliver <id> --adapter: implies --worktree, dispatches, tracked with run_id+adapter, status=dispatched"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-adapter-only"
   work="$tmp_root/work-adapter-only"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-adapter-only"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir tracking
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "run exited $status: $(cat "$out")"
     return
@@ -1491,18 +1491,18 @@ case_ship_adapter_flag_implies_worktree_and_dispatches() {
   fi
 }
 
-case_ship_worktree_and_adapter_together_dispatches_same_as_adapter_alone() {
-  local name="ship <id> --worktree --adapter: legal, behaves identically to --adapter alone"
+case_deliver_worktree_and_adapter_together_dispatches_same_as_adapter_alone() {
+  local name="deliver <id> --worktree --adapter: legal, behaves identically to --adapter alone"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-both-flags"
   work="$tmp_root/work-both-flags"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-both-flags"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --worktree --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --worktree --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir tracking run_id adapter lane_status
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id' "$tracking" 2>/dev/null || true)"
   adapter="$(jq -r '.adapter' "$tracking" 2>/dev/null || true)"
   lane_status="$(jq -r '.status' "$tracking" 2>/dev/null || true)"
@@ -1513,8 +1513,8 @@ case_ship_worktree_and_adapter_together_dispatches_same_as_adapter_alone() {
   fi
 }
 
-case_ship_run_to_finish_declared_allowlist_flows_end_to_end() {
-  local name="ship run->finish: a ticket's declared edit paths agree, unchanged, across BACKLOG parsing, the generated brief, the tracking record, and finish's staging enforcement (CC-584)"
+case_deliver_run_to_finish_declared_allowlist_flows_end_to_end() {
+  local name="deliver run->finish: a ticket's declared edit paths agree, unchanged, across BACKLOG parsing, the generated brief, the tracking record, and finish's staging enforcement (CC-584)"
   should_run "$name" || return 0
   local store work status=0
   local ticket="CC-9042"
@@ -1522,7 +1522,7 @@ case_ship_run_to_finish_declared_allowlist_flows_end_to_end() {
   work="$tmp_root/work-e2e-allowlist"
   # A distinct ticket id (not CC-9001, used by many sibling cases) so this
   # case's brief file -- mktemp'd under /tmp keyed by ticket id, never
-  # cleaned up by pmctl_ship_run itself -- can be found unambiguously by
+  # cleaned up by pmctl_deliver_run itself -- can be found unambiguously by
   # glob below without racing another case's leftover CC-9001 brief.
   # Backtick below is a literal Markdown code span in the ticket text, not
   # command substitution.
@@ -1531,26 +1531,26 @@ case_ship_run_to_finish_declared_allowlist_flows_end_to_end() {
   local out="$tmp_root/out-e2e-allowlist" brief_marker
   brief_marker="$tmp_root/e2e-allowlist-brief.marker"
   touch "$brief_marker"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "dispatch failed: status=$status $(cat "$out")"
     return
   fi
   local reg_dir tracking lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   lane_path="$reg_dir/checkouts/$ticket"
   # 1) BACKLOG parsing -> brief propagation: the generated brief's `edit:`
   # bullet must contain the exact ticket-declared path.
   local brief_file=""
-  brief_file="$(find /tmp -maxdepth 1 -type f -name "brief-ship-${ticket}-*.md" \
+  brief_file="$(find /tmp -maxdepth 1 -type f -name "brief-deliver-${ticket}-*.md" \
     -newer "$brief_marker" -print -quit 2>/dev/null)"
   if [[ -z "$brief_file" ]] || ! grep -qF '  - edit: notes/output.md' "$brief_file"; then
     fail "$name" "brief missing declared-path edit bullet: brief=${brief_file:-<none>} $(cat "${brief_file:-/dev/null}" 2>/dev/null)"
     return
   fi
   # 2) BACKLOG parsing -> durable tracking persistence: the SAME path, as
-  # actually written to ship-lanes.jsonl by _pmctl_ship_lanes_tracking_write.
+  # actually written to deliver-lanes.jsonl by _pmctl_deliver_lanes_tracking_write.
   local tracked_declared
   tracked_declared="$(jq -r --arg t "$ticket" 'select(.ticket == $t) | .declared_paths[]?' "$tracking" 2>/dev/null)"
   if [[ "$tracked_declared" != "notes/output.md" ]]; then
@@ -1578,8 +1578,8 @@ case_ship_run_to_finish_declared_allowlist_flows_end_to_end() {
   fi
 }
 
-case_ship_run_to_finish_declared_root_level_file_commits_pre_gate() {
-  local name="ship run->finish: a ticket declaring a repository-ROOT deliverable (no directory component) flows through parsing, brief, tracking, and finish to a real pre-gate commit (CC-584)"
+case_deliver_run_to_finish_declared_root_level_file_commits_pre_gate() {
+  local name="deliver run->finish: a ticket declaring a repository-ROOT deliverable (no directory component) flows through parsing, brief, tracking, and finish to a real pre-gate commit (CC-584)"
   should_run "$name" || return 0
   local store work status=0
   local ticket="CC-9043"
@@ -1591,14 +1591,14 @@ case_ship_run_to_finish_declared_root_level_file_commits_pre_gate() {
   # shellcheck disable=SC2016
   make_work_repo "$work" "$ticket" 'produce `SECOND.md` at the repository root.'
   local out="$tmp_root/out-e2e-root-file"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "dispatch failed: status=$status $(cat "$out")"
     return
   fi
   local reg_dir tracking lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   lane_path="$reg_dir/checkouts/$ticket"
   local tracked_declared
   tracked_declared="$(jq -r --arg t "$ticket" 'select(.ticket == $t) | .declared_paths[]?' "$tracking" 2>/dev/null)"
@@ -1628,8 +1628,8 @@ case_ship_run_to_finish_declared_root_level_file_commits_pre_gate() {
   fi
 }
 
-case_ship_run_to_finish_ignores_paths_cited_outside_requirement() {
-  local name="ship run->finish: a path merely CITED in Problem/Why prose (not the Requirement section) never enters the declared allowlist, brief, or tracking (CC-584 gate round 6)"
+case_deliver_run_to_finish_ignores_paths_cited_outside_requirement() {
+  local name="deliver run->finish: a path merely CITED in Problem/Why prose (not the Requirement section) never enters the declared allowlist, brief, or tracking (CC-584 gate round 6)"
   should_run "$name" || return 0
   local store work status=0
   local ticket="CC-9044"
@@ -1645,14 +1645,14 @@ case_ship_run_to_finish_ignores_paths_cited_outside_requirement() {
   local out="$tmp_root/out-e2e-prose-citation" brief_marker
   brief_marker="$tmp_root/e2e-prose-citation-brief.marker"
   touch "$brief_marker"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver "$ticket" --adapter claude --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   if [[ "$status" -ne 0 ]]; then
     fail "$name" "dispatch failed: status=$status $(cat "$out")"
     return
   fi
   local reg_dir tracking lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   lane_path="$reg_dir/checkouts/$ticket"
   # 1) The cited-but-not-declared path never enters the brief's `edit:`
   # list -- NOT "never appears anywhere in the brief": the brief's own
@@ -1660,7 +1660,7 @@ case_ship_run_to_finish_ignores_paths_cited_outside_requirement() {
   # `docs/sandbox-limitations.md` by name (Pattern 4's explanation), so
   # that generic mention must not be confused with an edit declaration.
   local brief_file=""
-  brief_file="$(find /tmp -maxdepth 1 -type f -name "brief-ship-${ticket}-*.md" \
+  brief_file="$(find /tmp -maxdepth 1 -type f -name "brief-deliver-${ticket}-*.md" \
     -newer "$brief_marker" -print -quit 2>/dev/null)"
   if [[ -z "$brief_file" ]] || grep -qF '  - edit: docs/sandbox-limitations.md' "$brief_file"; then
     fail "$name" "brief must not declare the Problem-cited path as an edit target: brief=${brief_file:-<none>} $(cat "${brief_file:-/dev/null}" 2>/dev/null)"
@@ -1690,17 +1690,17 @@ case_ship_run_to_finish_ignores_paths_cited_outside_requirement() {
   fi
 }
 
-case_ship_status_reports_prepared_for_manual_worktree_lane() {
-  local name="ship status: a manual --worktree lane (no dispatch, no finish marker) surfaces as status=prepared, not running"
+case_deliver_status_reports_prepared_for_manual_worktree_lane() {
+  local name="deliver status: a manual --worktree lane (no dispatch, no finish marker) surfaces as status=prepared, not running"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-status-prepared"
   work="$tmp_root/work-status-prepared"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --worktree --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --worktree --cd "$work" \
     > "$tmp_root/out-status-prepared" 2> "$tmp_root/err-status-prepared" || status=$?
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == "prepared" ]]; then
     pass "$name"
   else
@@ -1708,8 +1708,8 @@ case_ship_status_reports_prepared_for_manual_worktree_lane() {
   fi
 }
 
-case_ship_run_refuses_redispatch_while_in_flight_standalone() {
-  local name="ship <id> --adapter (standalone, no --parallel): refuses to re-dispatch a ticket whose prior lane is still running"
+case_deliver_run_refuses_redispatch_while_in_flight_standalone() {
+  local name="deliver <id> --adapter (standalone, no --parallel): refuses to re-dispatch a ticket whose prior lane is still running"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-standalone-inflight"
@@ -1732,12 +1732,12 @@ exit 0
 FAKEOF
   chmod +x "$slow_bin/claude"
 
-  PATH="$slow_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter claude --no-auto-pack --cd "$work" \
+  PATH="$slow_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter claude --no-auto-pack --cd "$work" \
     > "$tmp_root/out-standalone-inflight-1" 2> "$tmp_root/err-standalone-inflight-1"
 
   local err2 status2=0
   err2="$tmp_root/err-standalone-inflight-2"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter claude --no-auto-pack --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter claude --no-auto-pack --cd "$work" \
     > "$tmp_root/out-standalone-inflight-2" 2> "$err2" || status2=$?
 
   # shellcheck disable=SC2016
@@ -1750,8 +1750,8 @@ FAKEOF
   fi
 }
 
-case_ship_dispatch_failure_after_worktree_records_dispatch_failed_lane() {
-  local name="ship <id> --adapter: a dispatch-run failure AFTER worktree creation still writes a ship-lanes.jsonl entry (status=dispatch-failed), not an untracked orphan"
+case_deliver_dispatch_failure_after_worktree_records_dispatch_failed_lane() {
+  local name="deliver <id> --adapter: a dispatch-run failure AFTER worktree creation still writes a deliver-lanes.jsonl entry (status=dispatch-failed), not an untracked orphan"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-dispatchfail"
@@ -1760,13 +1760,13 @@ case_ship_dispatch_failure_after_worktree_records_dispatch_failed_lane() {
   out="$tmp_root/out-dispatchfail"
   # An adapter name with no adapters/<name>/dispatch.sh fails fast inside
   # `pmctl dispatch run` itself (unknown adapter), well AFTER
-  # `pmctl_worktree_create` has already run inside `pmctl_ship_run` --
+  # `pmctl_worktree_create` has already run inside `pmctl_deliver_run` --
   # exactly the failure-after-worktree-creation path the gate review flagged
-  # as producing an untracked, invisible-to-`ship status` orphan lane.
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter totally-bogus-adapter --cd "$work" > "$out" 2>&1 || status=$?
+  # as producing an untracked, invisible-to-`deliver status` orphan lane.
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter totally-bogus-adapter --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir tracking
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   if [[ "$status" -eq 0 ]]; then
     fail "$name" "expected nonzero exit for a bogus adapter; got 0"
     return
@@ -1791,17 +1791,17 @@ case_ship_dispatch_failure_after_worktree_records_dispatch_failed_lane() {
   fi
 }
 
-case_ship_status_preserves_dispatch_failed_across_refresh() {
-  local name="ship status: a dispatch-failed lane stays dispatch-failed on refresh, not downgraded back to prepared"
+case_deliver_status_preserves_dispatch_failed_across_refresh() {
+  local name="deliver status: a dispatch-failed lane stays dispatch-failed on refresh, not downgraded back to prepared"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-dispatchfail-refresh"
   work="$tmp_root/work-dispatchfail-refresh"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter totally-bogus-adapter --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter totally-bogus-adapter --cd "$work" \
     > "$tmp_root/out-dispatchfail-refresh" 2>&1 || status=$?
   local json
-  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" --json)"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" --json)"
   if [[ "$(jq -r '.[0].status' <<<"$json")" == "dispatch-failed" ]]; then
     pass "$name"
   else
@@ -1809,14 +1809,14 @@ case_ship_status_preserves_dispatch_failed_across_refresh() {
   fi
 }
 
-case_ship_tracking_append_failure_is_hard_failure() {
-  local name="ship <id> --worktree: tracking-append failure is a hard failure (nonzero exit), not a swallowed warning"
+case_deliver_tracking_append_failure_is_hard_failure() {
+  local name="deliver <id> --worktree: tracking-append failure is a hard failure (nonzero exit), not a swallowed warning"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-trackfail"
   work="$tmp_root/work-trackfail"
   make_work_repo "$work" "CC-9001"
-  # Stub `pmctl_ship_lanes_tracking_append` to always fail -- simulates a
+  # Stub `pmctl_deliver_lanes_tracking_append` to always fail -- simulates a
   # disk-full / lock-timeout / permission failure in the state store
   # independent of worktree creation (which must still have succeeded by
   # the time this stub is reached).
@@ -1824,12 +1824,12 @@ case_ship_tracking_append_failure_is_hard_failure() {
   out="$tmp_root/out-trackfail"; err="$tmp_root/err-trackfail"
   PM_DISPATCH_STATE_ROOT="$store" bash -c '
     repo_root="$1"; work_dir="$2"; ticket_id="$3"
-    for lib in portable state-writer state-paths pmctl-worktree pmctl-ship pmctl-ship-parallel; do
+    for lib in portable state-writer state-paths pmctl-worktree pmctl-deliver pmctl-deliver-parallel; do
       # shellcheck disable=SC1090
       . "$repo_root/runtime/lib/$lib.sh"
     done
-    pmctl_ship_lanes_tracking_append() { return 1; }
-    pmctl_ship_run "$repo_root" "$work_dir" "$ticket_id" --worktree
+    pmctl_deliver_lanes_tracking_append() { return 1; }
+    pmctl_deliver_run "$repo_root" "$work_dir" "$ticket_id" --worktree
   ' _ "$REPO_ROOT" "$work" "CC-9001" > "$out" 2> "$err" || status=$?
   if [[ "$status" -ne 0 ]] && grep -q "CRITICAL" "$err" && grep -q "tracking-append failed" "$err"; then
     pass "$name"
@@ -1838,8 +1838,8 @@ case_ship_tracking_append_failure_is_hard_failure() {
   fi
 }
 
-case_ship_adapter_missing_value_fails_before_any_side_effect() {
-  local name="ship <id> --adapter: an option-shaped (or missing) operand is rejected before any worktree/tracking side effect"
+case_deliver_adapter_missing_value_fails_before_any_side_effect() {
+  local name="deliver <id> --adapter: an option-shaped (or missing) operand is rejected before any worktree/tracking side effect"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-adapter-badvalue"
@@ -1850,26 +1850,26 @@ case_ship_adapter_missing_value_fails_before_any_side_effect() {
   # it as --adapter's VALUE (not as its own flag), silently creating a
   # worktree with adapter="--no-auto-pack" before dispatch ever validates
   # the (bogus) adapter name. This must fail fast, before touching anything.
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter --no-auto-pack --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 2 ]] && grep -q -- "--adapter requires a value" "$out" \
-     && [[ ! -d "$reg_dir/checkouts/CC-9001" ]] && [[ ! -f "$reg_dir/ship-lanes.jsonl" ]]; then
+     && [[ ! -d "$reg_dir/checkouts/CC-9001" ]] && [[ ! -f "$reg_dir/deliver-lanes.jsonl" ]]; then
     pass "$name"
   else
     fail "$name" "expected exit 2 + 'requires a value' + no worktree/tracking; got status=$status out=$(cat "$out") reg_dir=$reg_dir"
   fi
 }
 
-case_ship_adapter_trailing_flag_missing_value_fails() {
-  local name="ship <id> --adapter: a trailing --adapter with no operand at all is rejected"
+case_deliver_adapter_trailing_flag_missing_value_fails() {
+  local name="deliver <id> --adapter: a trailing --adapter with no operand at all is rejected"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-adapter-trailing"
   work="$tmp_root/work-adapter-trailing"
   make_work_repo "$work" "CC-9001"
   out="$tmp_root/out-adapter-trailing"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --cd "$work" --adapter > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --cd "$work" --adapter > "$out" 2>&1 || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 2 ]] && grep -q -- "--adapter requires a value" "$out" \
@@ -1880,8 +1880,8 @@ case_ship_adapter_trailing_flag_missing_value_fails() {
   fi
 }
 
-case_ship_status_warns_on_legacy_tracking_file() {
-  local name="ship status: a leftover legacy ship-parallel.jsonl (pre-rename) triggers an explicit notice instead of a silent 'no tracked lanes'"
+case_deliver_status_warns_on_legacy_tracking_file() {
+  local name="deliver status: a leftover legacy ship-parallel.jsonl (pre-rename) triggers an explicit notice instead of a silent 'no tracked lanes'"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-legacy-tracking"
@@ -1893,7 +1893,7 @@ case_ship_status_warns_on_legacy_tracking_file() {
   printf '{"ticket":"CC-9001","branch":"feat/CC-9001","path":"/tmp/nonexistent","run_id":"old-run","status":"dispatched","created_ts":"2026-01-01T00:00:00Z"}\n' \
     > "$reg_dir/ship-parallel.jsonl"
   local err
-  err="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship status --cd "$work" 2>&1 >/dev/null)"
+  err="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver status --cd "$work" 2>&1 >/dev/null)"
   if grep -q "legacy ship-parallel.jsonl" <<<"$err"; then
     pass "$name"
   else
@@ -1901,8 +1901,95 @@ case_ship_status_warns_on_legacy_tracking_file() {
   fi
 }
 
-case_ship_rejects_duplicate_positional_ticket() {
-  local name="ship <id>: a second positional ticket-id is rejected, not silently overwritten"
+# Behavior: lane state an older version wrote under the `ship` names (CC-702) survives the upgrade:
+# ship-lanes.jsonl is renamed to deliver-lanes.jsonl and its lanes stay tracked, and a lane whose
+# finish marker is still .pm-dispatch-ship-finish.json is reported GO with that marker's PR URL.
+# Steps: start a lane, move its files to the old names, then run `deliver list` (JSON and table).
+case_deliver_list_reads_pre_rename_lane_state() {
+  local name="deliver list: a pre-CC-702 ship-lanes.jsonl and ship finish marker are still read after upgrade"
+  should_run "$name" || return 0
+  local store work status=0 reg_dir lane_path json table
+  store="$tmp_root/state-pre-rename"
+  work="$tmp_root/work-pre-rename"
+  make_work_repo "$work" "CC-9001"
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --worktree --cd "$work" \
+    > "$tmp_root/out-pre-rename" 2>&1 || status=$?
+  reg_dir="$(reg_dir_for "$store" "$work")"
+  lane_path="$(jq -r '.path' "$reg_dir/deliver-lanes.jsonl" 2>/dev/null || true)"
+  if [[ "$status" -ne 0 || -z "$lane_path" || ! -d "$lane_path" ]]; then
+    fail "$name" "lane setup failed: status=$status out=$(cat "$tmp_root/out-pre-rename")"
+    return 0
+  fi
+  mv -- "$reg_dir/deliver-lanes.jsonl" "$reg_dir/ship-lanes.jsonl"
+  printf '{"ticket":"CC-9001","verdict":"GO","branch":"feat/CC-9001","pr_url":"https://example/pr/702"}' \
+    > "$lane_path/.pm-dispatch-ship-finish.json"
+  json="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver list --cd "$work" --json 2>/dev/null)" || status=$?
+  table="$(PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver list --cd "$work" 2>/dev/null)" || status=$?
+  if [[ "$status" -eq 0 && "$(jq -r 'length' <<<"$json")" == 1 && "$(jq -r '.[0].ticket' <<<"$json")" == CC-9001 \
+      && "$table" == *"https://example/pr/702"* \
+      && -f "$reg_dir/deliver-lanes.jsonl" && ! -e "$reg_dir/ship-lanes.jsonl" ]]; then
+    pass "$name"
+  else
+    fail "$name" "status=$status json=$json table=$table files=$(find "$reg_dir" -maxdepth 1 -printf '%f ')"
+  fi
+}
+
+# Behavior: the ship-lanes.jsonl rename never replaces a deliver-lanes.jsonl that already exists, and
+# a pre-CC-702 ship-partial-<ticket>.json is read only while the current record is absent.
+# Steps: call the path helpers on a scratch registry directory in each state.
+case_deliver_pre_rename_registry_files_never_shadow_current_ones() {
+  local name="deliver registry: pre-CC-702 ship-lanes/ship-partial files never replace or shadow current ones"
+  should_run "$name" || return 0
+  local work="$tmp_root/work-pre-rename-registry" reg="$tmp_root/reg-pre-rename" out
+  make_work_repo "$work" "CC-9001"
+  mkdir -p "$reg"
+  printf 'old\n' > "$reg/ship-lanes.jsonl"
+  printf 'new\n' > "$reg/deliver-lanes.jsonl"
+  printf '{"verdict":"GO"}\n' > "$reg/ship-partial-CC-9001.json"
+  # The partial-record helper resolves its directory through the state root;
+  # point that lookup at the scratch directory.
+  out="$(bash -c '
+    . "$1/runtime/lib/pmctl-deliver.sh"
+    reg="$2"
+    _pmctl_deliver_lanes_reg_dir() { printf "%s\n" "$reg"; }
+    printf "lanes=%s\n" "$(_pmctl_deliver_lanes_tracking_file "$2")"
+    printf "partial-legacy=%s\n" "$(_pmctl_deliver_partial_record_read_path "$1" "$3" CC-9001)"
+    printf "{\"verdict\":\"NO-GO\"}\n" > "$2/deliver-partial-CC-9001.json"
+    printf "partial-current=%s\n" "$(_pmctl_deliver_partial_record_read_path "$1" "$3" CC-9001)"
+  ' _ "$REPO_ROOT" "$reg" "$work" 2>&1)"
+  if [[ "$out" == *"lanes=$reg/deliver-lanes.jsonl"* \
+      && "$out" == *"partial-legacy=$reg/ship-partial-CC-9001.json"* \
+      && "$out" == *"partial-current=$reg/deliver-partial-CC-9001.json"* \
+      && "$(cat "$reg/ship-lanes.jsonl")" == old && "$(cat "$reg/deliver-lanes.jsonl")" == new ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: a finish marker under its pre-CC-702 name is runtime state like the current one: it is
+# neither part of the Gate subject nor a dirty path to the publication guard.
+# Steps: put an untracked .pm-dispatch-ship-finish.json in a clean repo, ask the subject predicate
+# and the deliver dirty-tree status.
+case_deliver_pre_rename_finish_marker_is_not_subject_or_dirt() {
+  local name="deliver finish: a pre-CC-702 .pm-dispatch-ship-finish.json is not subject content or a dirty path"
+  should_run "$name" || return 0
+  local work="$tmp_root/work-pre-rename-marker" status_out
+  make_work_repo "$work" "CC-9001"
+  printf '{"verdict":"GO"}\n' > "$work/.pm-dispatch-ship-finish.json"
+  status_out="$(bash -c '. "$1/runtime/lib/pmctl-deliver.sh"; _pmctl_deliver_worktree_status "$2"' _ "$REPO_ROOT" "$work")"
+  if gate_subject_is_finish_marker .pm-dispatch-ship-finish.json \
+      && gate_subject_is_finish_marker .pm-dispatch-deliver-finish.json \
+      && ! gate_subject_is_finish_marker .pm-dispatch-ship-finish.json.bak \
+      && [[ -z "$status_out" ]]; then
+    pass "$name"
+  else
+    fail "$name" "status_out=[$status_out]"
+  fi
+}
+
+case_deliver_rejects_duplicate_positional_ticket() {
+  local name="deliver <id>: a second positional ticket-id is rejected, not silently overwritten"
   should_run "$name" || return 0
   local store work out status=0
   store="$tmp_root/state-dup-positional"
@@ -1912,7 +1999,7 @@ case_ship_rejects_duplicate_positional_ticket() {
   out="$tmp_root/out-dup-positional"
   # A mistyped second ticket id must never silently pick one over the other
   # -- it must fail before touching either ticket's worktree.
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 CC-9002 --worktree --cd "$work" > "$out" 2>&1 || status=$?
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 CC-9002 --worktree --cd "$work" > "$out" 2>&1 || status=$?
   local reg_dir
   reg_dir="$(reg_dir_for "$store" "$work")"
   if [[ "$status" -eq 2 ]] && grep -q "unexpected extra positional argument" "$out" \
@@ -1923,16 +2010,16 @@ case_ship_rejects_duplicate_positional_ticket() {
   fi
 }
 
-case_ship_single_ticket_isolation_and_model_reach_real_dispatch() {
-  local name="ship <id> --adapter (single-ticket route, not --parallel): --isolation and --model, forwarded by cli/pmctl's OWN parser, reach the real adapter invocation"
+case_deliver_single_ticket_isolation_and_model_reach_real_dispatch() {
+  local name="deliver <id> --adapter (single-ticket route, not --parallel): --isolation and --model, forwarded by cli/pmctl's OWN parser, reach the real adapter invocation"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-single-isolation-model"
   work="$tmp_root/work-single-isolation-model"
   make_work_repo "$work" "CC-9001"
   # A dedicated fake `claude` that captures its OWN argv -- proves --isolation
-  # and --model survive cli/pmctl's ship/* parsing + pmctl_ship_run's own
-  # forwarding all the way to the real adapter exec, not just pmctl_ship_run's
+  # and --model survive cli/pmctl's deliver/* parsing + pmctl_deliver_run's own
+  # forwarding all the way to the real adapter exec, not just pmctl_deliver_run's
   # internals (which the --parallel-focused flag tests exercise via a stubbed
   # pmctl_dispatch_run call that bypasses cli/pmctl's own parser entirely).
   local argv_capture="$tmp_root/single-isolation-model-argv"
@@ -1949,18 +2036,18 @@ FAKEOF
   chmod +x "$capture_bin/claude"
 
   local status=0
-  PATH="$capture_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter claude --isolation read-only --model sonnet --no-auto-pack --cd "$work" \
+  PATH="$capture_bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter claude --isolation read-only --model sonnet --no-auto-pack --cd "$work" \
     > "$tmp_root/out-single-im" 2> "$tmp_root/err-single-im" || status=$?
 
-  # Dispatch is --lifecycle detached: the ship command above returns as soon
+  # Dispatch is --lifecycle detached: the deliver command above returns as soon
   # as the supervisor is launched, before the (fake) adapter necessarily runs
   # -- reading argv_capture immediately would race it. run_id/lane path are
-  # already durable (tracking-append is synchronous, before ship returns);
+  # already durable (tracking-append is synchronous, before deliver returns);
   # `pmctl dispatch wait` is the real blocking primitive for "has the
   # detached process actually finished", not a sleep/poll loop.
   local reg_dir tracking run_id lane_path
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   run_id="$(jq -r '.run_id // ""' "$tracking" 2>/dev/null || true)"
   lane_path="$(jq -r '.path // ""' "$tracking" 2>/dev/null || true)"
   if [[ -n "$run_id" && -n "$lane_path" ]]; then
@@ -1977,8 +2064,8 @@ FAKEOF
   fi
 }
 
-case_ship_single_ticket_from_and_auto_pack_flags_reach_dispatch() {
-  local name="ship <id> --adapter (single-ticket route, not --parallel): --from sets the lane's branch base, and --auto-pack/--no-auto-pack are accepted by cli/pmctl's own parser without error"
+case_deliver_single_ticket_from_and_auto_pack_flags_reach_dispatch() {
+  local name="deliver <id> --adapter (single-ticket route, not --parallel): --from sets the lane's branch base, and --auto-pack/--no-auto-pack are accepted by cli/pmctl's own parser without error"
   should_run "$name" || return 0
   local store work
   store="$tmp_root/state-single-from-autopack"
@@ -1991,7 +2078,7 @@ case_ship_single_ticket_from_and_auto_pack_flags_reach_dispatch() {
   git -C "$work" checkout -q master 2>/dev/null || git -C "$work" checkout -q main
 
   local status=0
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship CC-9001 --adapter claude --from side-base --no-auto-pack --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver CC-9001 --adapter claude --from side-base --no-auto-pack --cd "$work" \
     > "$tmp_root/out-single-from" 2> "$tmp_root/err-single-from" || status=$?
 
   local reg_dir lane_path
@@ -2004,15 +2091,15 @@ case_ship_single_ticket_from_and_auto_pack_flags_reach_dispatch() {
   fi
 }
 
-case_ship_brief_quotes_metacharacter_lane_path() {
-  local name="ship brief writer: a lane path with shell metacharacters is safely quoted in every generated command (self_verify), and never instructs the executor to commit/finish (CC-584)"
+case_deliver_brief_quotes_metacharacter_lane_path() {
+  local name="deliver brief writer: a lane path with shell metacharacters is safely quoted in every generated command (self_verify), and never instructs the executor to commit/finish (CC-584)"
   should_run "$name" || return 0
   local evil_path="$tmp_root/evil dir; touch pwned-marker"
   local brief_path="$tmp_root/brief-metachar-test.md"
   bash -c '
     repo_root="$1"; ticket_id="$2"; lane_work_dir="$3"; branch="$4"; out_path="$5"
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    _pmctl_ship_brief_write "$repo_root" "$ticket_id" "$lane_work_dir" "$branch" "$out_path"
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    _pmctl_deliver_brief_write "$repo_root" "$ticket_id" "$lane_work_dir" "$branch" "$out_path"
   ' _ "$REPO_ROOT" "CC-9001" "$evil_path" "feat/CC-9001" "$brief_path"
   local quoted self_verify_line
   quoted="$(printf '%q' "$evil_path")"
@@ -2035,17 +2122,17 @@ case_ship_brief_quotes_metacharacter_lane_path() {
 }
 
 case_run_tracks_adapter_field() {
-  local name="ship-parallel run: tracking entry includes adapter field matching the dispatched adapter"
+  local name="deliver-parallel run: tracking entry includes adapter field matching the dispatched adapter"
   should_run "$name" || return 0
   local store work status=0
   store="$tmp_root/state-run-adapterfield"
   work="$tmp_root/work-run-adapterfield"
   make_work_repo "$work" "CC-9001"
-  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" ship --parallel --no-auto-pack --adapter claude CC-9001 --cd "$work" \
+  PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" deliver --parallel --no-auto-pack --adapter claude CC-9001 --cd "$work" \
     > "$tmp_root/out-adapterfield" 2> "$tmp_root/err-adapterfield" || status=$?
   local reg_dir tracking adapter
   reg_dir="$(reg_dir_for "$store" "$work")"
-  tracking="$reg_dir/ship-lanes.jsonl"
+  tracking="$reg_dir/deliver-lanes.jsonl"
   adapter="$(jq -r '.adapter' "$tracking" 2>/dev/null || true)"
   if [[ "$status" -eq 0 && "$adapter" == "claude" ]]; then
     pass "$name"
@@ -2054,46 +2141,46 @@ case_run_tracks_adapter_field() {
   fi
 }
 
-case_ship_operation_routes_via_cli() {
-  local name="ship operation CLI: cancel and reconcile route with positional operation id and --cd"
+case_deliver_operation_routes_via_cli() {
+  local name="deliver operation CLI: cancel and reconcile route with positional operation id and --cd"
   should_run "$name" || return 0
-  local work="$tmp_root/ship-operation-cli-work" state="$tmp_root/ship-operation-cli-state" cancel_op reconcile_op run_id out
+  local work="$tmp_root/deliver-operation-cli-work" state="$tmp_root/deliver-operation-cli-state" cancel_op reconcile_op run_id out
   mkdir -p "$work"; git -C "$work" init -q
-  cancel_op="$(PM_DISPATCH_STATE_ROOT="$state" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
-  out="$(PM_DISPATCH_STATE_ROOT="$state" "$PMCTL" ship cancel "$cancel_op" --cd "$work")"
-  reconcile_op="$(PM_DISPATCH_STATE_ROOT="$state" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
+  cancel_op="$(PM_DISPATCH_STATE_ROOT="$state" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
+  out="$(PM_DISPATCH_STATE_ROOT="$state" "$PMCTL" deliver cancel "$cancel_op" --cd "$work")"
+  reconcile_op="$(PM_DISPATCH_STATE_ROOT="$state" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
   run_id="run-20260724T000070Z-aaaaaa"
   PM_DISPATCH_STATE_ROOT="$state" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$reconcile_op" "$run_id" "$work"
   PM_DISPATCH_STATE_ROOT="$state" _pmctl_dispatch_try_terminal_claim "$work" "$run_id" ok supervisor
-  out+=" $(PM_DISPATCH_STATE_ROOT="$state" "$PMCTL" ship reconcile "$reconcile_op" --cd "$work")"
+  out+=" $(PM_DISPATCH_STATE_ROOT="$state" "$PMCTL" deliver reconcile "$reconcile_op" --cd "$work")"
   if [[ "$out" == *"state: cancelled"* && "$out" == *"state: completed"* ]]; then pass "$name"; else fail "$name" "out=$out"; fi
 }
 
-case_ship_operation_cli_unavailable_fallbacks() {
-  local name="ship operation CLI: cancel and reconcile report unavailable without operation library"
+case_deliver_operation_cli_unavailable_fallbacks() {
+  local name="deliver operation CLI: cancel and reconcile report unavailable without operation library"
   should_run "$name" || return 0
-  local fixture="$tmp_root/ship-operation-cli-missing" cancel_out reconcile_out cancel_rc=0 reconcile_rc=0
+  local fixture="$tmp_root/deliver-operation-cli-missing" cancel_out reconcile_out cancel_rc=0 reconcile_rc=0
   mkdir -p "$fixture/cli" "$fixture/runtime/lib"
   cp "$REPO_ROOT/cli/pmctl" "$fixture/cli/pmctl"; chmod +x "$fixture/cli/pmctl"
   cp "$REPO_ROOT/runtime/lib/pmctl-command-catalog.sh" "$fixture/runtime/lib/pmctl-command-catalog.sh"
-  cancel_out="$("$fixture/cli/pmctl" ship cancel op-20260724T000071Z-aaaaaa --cd /tmp 2>&1)" || cancel_rc=$?
-  reconcile_out="$("$fixture/cli/pmctl" ship reconcile op-20260724T000071Z-aaaaaa --cd /tmp 2>&1)" || reconcile_rc=$?
-  if [[ "$cancel_rc" -eq 2 && "$reconcile_rc" -eq 2 && "$cancel_out" == *"ship cancel unavailable"* && "$reconcile_out" == *"ship reconcile unavailable"* ]]; then pass "$name"; else fail "$name" "cancel=$cancel_rc:$cancel_out reconcile=$reconcile_rc:$reconcile_out"; fi
+  cancel_out="$("$fixture/cli/pmctl" deliver cancel op-20260724T000071Z-aaaaaa --cd /tmp 2>&1)" || cancel_rc=$?
+  reconcile_out="$("$fixture/cli/pmctl" deliver reconcile op-20260724T000071Z-aaaaaa --cd /tmp 2>&1)" || reconcile_rc=$?
+  if [[ "$cancel_rc" -eq 2 && "$reconcile_rc" -eq 2 && "$cancel_out" == *"deliver cancel unavailable"* && "$reconcile_out" == *"deliver reconcile unavailable"* ]]; then pass "$name"; else fail "$name" "cancel=$cancel_rc:$cancel_out reconcile=$reconcile_rc:$reconcile_out"; fi
 }
 
-case_ship_standalone_source_loads_identifier_policy_for_terminal_reconciliation() {
-  local name="ship tracking refresh: standalone pmctl-ship import reconciles a valid terminal operation"
+case_deliver_standalone_source_loads_identifier_policy_for_terminal_reconciliation() {
+  local name="deliver tracking refresh: standalone pmctl-deliver import reconciles a valid terminal operation"
   should_run "$name" || return 0
-  local fixture="$tmp_root/ship-standalone-policy" tracking="$tmp_root/ship-standalone-policy/ship-lanes.jsonl"
-  local marker="$tmp_root/ship-standalone-policy/reconciled" status=0
+  local fixture="$tmp_root/deliver-standalone-policy" tracking="$tmp_root/deliver-standalone-policy/deliver-lanes.jsonl"
+  local marker="$tmp_root/deliver-standalone-policy/reconciled" status=0
   mkdir -p "$fixture"
-  printf '%s\n' '{"ticket":"CC-9001","branch":"feat/CC-9001","path":"/tmp/ship-standalone-lane","run_id":"run-20260811T000000Z-abcdef","operation_id":"op-20260811T000000Z-a1b2c3","operation_work_dir":"/tmp","status":"dispatched"}' > "$tracking"
+  printf '%s\n' '{"ticket":"CC-9001","branch":"feat/CC-9001","path":"/tmp/deliver-standalone-lane","run_id":"run-20260811T000000Z-abcdef","operation_id":"op-20260811T000000Z-a1b2c3","operation_work_dir":"/tmp","status":"dispatched"}' > "$tracking"
   bash -c '
     repo_root="$1"; tracking="$2"; marker="$3"
-    . "$repo_root/runtime/lib/pmctl-ship.sh"
-    _pmctl_ship_lane_status() { printf "failed\\n"; }
+    . "$repo_root/runtime/lib/pmctl-deliver.sh"
+    _pmctl_deliver_lane_status() { printf "failed\\n"; }
     pmctl_operation_reconcile() { printf "%s\\n" "$3" > "$marker"; }
-    _pmctl_ship_lanes_tracking_refresh_inner "$repo_root" "$tracking" 1 >/dev/null
+    _pmctl_deliver_lanes_tracking_refresh_inner "$repo_root" "$tracking" 1 >/dev/null
     test "$(cat "$marker")" = "op-20260811T000000Z-a1b2c3"
   ' _ "$REPO_ROOT" "$tracking" "$marker" || status=$?
   if [[ "$status" -eq 0 ]]; then pass "$name"; else fail "$name" "standalone refresh did not reconcile the terminal operation"; fi
@@ -2125,7 +2212,7 @@ case_run_flag_no_auto_pack_reaches_dispatch
 case_run_flag_auto_pack_reaches_dispatch
 case_run_flag_from_sets_worktree_base
 case_run_dispatches_and_tracks
-case_run_brief_preserves_ship_contract
+case_run_brief_preserves_deliver_contract
 case_run_restores_gc_auto_previously_set
 case_run_restores_gc_auto_previously_unset
 case_status_never_reports_go_from_free_text_without_marker
@@ -2135,33 +2222,36 @@ case_status_no_record_yet_is_running
 case_list_filters_to_go_only
 case_list_empty_when_none_go
 case_status_no_tracked_lanes
-case_ship_bare_start_behaves_like_prepare
-case_ship_worktree_flag_creates_isolated_lane_no_dispatch
-case_ship_adapter_flag_implies_worktree_and_dispatches
-case_ship_worktree_and_adapter_together_dispatches_same_as_adapter_alone
-case_ship_run_to_finish_declared_allowlist_flows_end_to_end
-case_ship_run_to_finish_declared_root_level_file_commits_pre_gate
-case_ship_run_to_finish_ignores_paths_cited_outside_requirement
-case_ship_status_reports_prepared_for_manual_worktree_lane
-case_ship_run_refuses_redispatch_while_in_flight_standalone
-case_ship_dispatch_failure_after_worktree_records_dispatch_failed_lane
-case_ship_status_preserves_dispatch_failed_across_refresh
-case_ship_tracking_append_failure_is_hard_failure
-case_ship_status_warns_on_legacy_tracking_file
-case_ship_rejects_duplicate_positional_ticket
-case_ship_single_ticket_isolation_and_model_reach_real_dispatch
-case_ship_single_ticket_from_and_auto_pack_flags_reach_dispatch
-case_ship_brief_quotes_metacharacter_lane_path
-case_ship_adapter_missing_value_fails_before_any_side_effect
-case_ship_adapter_trailing_flag_missing_value_fails
+case_deliver_bare_start_behaves_like_prepare
+case_deliver_worktree_flag_creates_isolated_lane_no_dispatch
+case_deliver_adapter_flag_implies_worktree_and_dispatches
+case_deliver_worktree_and_adapter_together_dispatches_same_as_adapter_alone
+case_deliver_run_to_finish_declared_allowlist_flows_end_to_end
+case_deliver_run_to_finish_declared_root_level_file_commits_pre_gate
+case_deliver_run_to_finish_ignores_paths_cited_outside_requirement
+case_deliver_status_reports_prepared_for_manual_worktree_lane
+case_deliver_run_refuses_redispatch_while_in_flight_standalone
+case_deliver_dispatch_failure_after_worktree_records_dispatch_failed_lane
+case_deliver_status_preserves_dispatch_failed_across_refresh
+case_deliver_tracking_append_failure_is_hard_failure
+case_deliver_status_warns_on_legacy_tracking_file
+case_deliver_list_reads_pre_rename_lane_state
+case_deliver_pre_rename_registry_files_never_shadow_current_ones
+case_deliver_pre_rename_finish_marker_is_not_subject_or_dirt
+case_deliver_rejects_duplicate_positional_ticket
+case_deliver_single_ticket_isolation_and_model_reach_real_dispatch
+case_deliver_single_ticket_from_and_auto_pack_flags_reach_dispatch
+case_deliver_brief_quotes_metacharacter_lane_path
+case_deliver_adapter_missing_value_fails_before_any_side_effect
+case_deliver_adapter_trailing_flag_missing_value_fails
 case_run_tracks_adapter_field
-case_ship_operation_routes_via_cli
-case_ship_operation_cli_unavailable_fallbacks
-case_ship_standalone_source_loads_identifier_policy_for_terminal_reconciliation
+case_deliver_operation_routes_via_cli
+case_deliver_operation_cli_unavailable_fallbacks
+case_deliver_standalone_source_loads_identifier_policy_for_terminal_reconciliation
 
 # Detached dispatch supervisors from the fake-codex/claude runs above can
 # still be mid-write (dispatch record, trace files) a moment after their
-# `pmctl ship --parallel` call returned. These are daemonized (setsid) --
+# `pmctl deliver --parallel` call returned. These are daemonized (setsid) --
 # no longer child processes of this shell -- so plain `wait` cannot block
 # on them; `tail --pid=<pid> -f /dev/null` is the sleep-free blocking
 # primitive used instead: it blocks on that PID's actual exit (real
@@ -2176,14 +2266,14 @@ for _lingering_pid in $(pgrep -f -- "$tmp_root" 2>/dev/null); do
     # the harness EXIT cleanup and recreate files beneath tmp_root. Reap its
     # descendants first, then the supervisor; all processes here are suite
     # fixtures discovered by the tmp_root path filter above.
-    _ship_reap_tree() {
+    _deliver_reap_tree() {
       local pid="$1" child
       for child in $(pgrep -P "$pid" 2>/dev/null || true); do
-        _ship_reap_tree "$child"
+        _deliver_reap_tree "$child"
       done
       kill -TERM "$pid" 2>/dev/null || true
     }
-    _ship_reap_tree "$_lingering_pid"
+    _deliver_reap_tree "$_lingering_pid"
     timeout 2 tail --pid="$_lingering_pid" -f /dev/null < /dev/null > /dev/null 2>&1 || \
       kill -KILL "$_lingering_pid" 2>/dev/null || true
   fi

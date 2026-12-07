@@ -19,7 +19,7 @@ retired.
 | **Stable CLI** | `pmctl` subcommands whose `cli/commands.tsv` row is `stability = stable` | SemVer-protected from v1.0; breaking change only in a MAJOR release, after a deprecation cycle |
 | **Experimental CLI** | every other `pmctl` subcommand (`stability = experimental`) | none; signature, flags, output, and exit codes may change in any MINOR release |
 | **Stable schema** | `core/schema/brief.schema.json`, `adapters/<name>/adapter.yaml` base fields, `hosts/<name>/host.yaml`, the gate-result verdict shape (the `Final: GO`/`Final: NO-GO` line and the `gate_reviewer_result_v1` `verdict` enum) | additive/back-compatible changes only without a `schema_version` bump; a breaking change bumps the integer and ships a migration or compatibility window |
-| **Internal schema** | `ship-lanes.jsonl`, run-spec internal fields, sentinel/key-file layout, `.dispatch-results/` internal format, the `scripts/*.sh` compatibility shims | **explicitly not for external consumption**; may change in any release with no migration and no changelog "breaking" note |
+| **Internal schema** | `deliver-lanes.jsonl`, run-spec internal fields, sentinel/key-file layout, `.dispatch-results/` internal format, the `scripts/*.sh` compatibility shims | **explicitly not for external consumption**; may change in any release with no migration and no changelog "breaking" note |
 
 `deprecated` is a transitional state a **Stable CLI** entry passes through on its
 way out (see *Deprecation process*), not a fifth layer. The `cli/commands.tsv`

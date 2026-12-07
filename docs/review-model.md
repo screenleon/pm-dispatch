@@ -99,7 +99,7 @@ and reuse before cross-context review. Run it once before the first PR gate.
 
 After gate remediation, structural or scope-unclear fixes repeat the audit;
 localized fixes that preserve the architecture may skip it with a recorded
-reason. [`/ship` Step 3](../commands/ship.md#step-3--gate-loop) is the
+reason. [`/deliver` Step 3](../commands/deliver.md#step-3--gate-loop) is the
 authoritative operational threshold. This keeps the cheap maintenance pass
 ahead of expensive review without duplicating the full rule across documents.
 
@@ -149,7 +149,7 @@ The result is a *review*, not a gate GO, and it is never a way around either.
    disallowed), so the main thread starts each reviewer as its own `Agent` call.
 2. **Run no fewer roles than the gate's policy would require for this diff.** Without the gate, read the
    policy tables yourself: `core/policy/gate-policy-consumers.tsv` (the generic consumer needs `critic`
-   and `qa-tester`; the maintainer `/ship` initial pass fixes all five roles) and
+   and `qa-tester`; the maintainer `/deliver` initial pass fixes all five roles) and
    `core/policy/gate-policy-signals.tsv` (changed paths and the classification add `security-reviewer`,
    `risk-reviewer` or `architecture-reviewer`, for example paths about hooks, guards, workflows, locks,
    cancel/reconcile, migrations, or `cli/`, `commands/`, `skills/`, `core/schema/`, `core/policy/`).
@@ -181,7 +181,7 @@ The result is a *review*, not a gate GO, and it is never a way around either.
 **What it is not**
 
 - It leaves no gate artifact: there is no `Final: GO`, `pmctl gate verify --consumer publish` has
-  nothing to verify, and `/ship` stops at its gate step.
+  nothing to verify, and `/deliver` stops at its gate step.
 - It is weaker evidence than the gate. The reviewers share the author's model family unless the host
   lets you select another one for the reviewer calls (record it); they do not get the gate's scope
   manifest, assurance coordinates or independent-subprocess isolation, and nothing binds their
@@ -277,7 +277,7 @@ initial one.
 The generic consumer preserves an explicit coverage choice only when it keeps
 all risk-derived required reviewers (or a scope-bound override authorizes an
 omission). The maintainer
-`/ship` initial pass fixes coverage at all five reviewer dimensions while
+`/deliver` initial pass fixes coverage at all five reviewer dimensions while
 preserving the independently resolved tier and mode. Targeted passes under
 either consumer remain scoped to the requested remediation reviewers and do
 not satisfy a comprehensive-review consumer.
@@ -520,7 +520,7 @@ makes the subject stale without reclassifying the artifact as forged. Linked
 worktree paths remain current when their stable Git subject is unchanged.
 Default inspection preserves the historical artifact-validity exit contract;
 passing `--consumer` is authorizing and requires all three axes to pass.
-`gate wait` and `ship finish` consume this shared assessment rather than
+`gate wait` and `deliver finish` consume this shared assessment rather than
 grepping `Final: GO`.
 
 The publication boundary adds one further shared artifact,
@@ -528,9 +528,9 @@ The publication boundary adds one further shared artifact,
 the immutable remediation closure, and the authoritative full-suite result
 have all been verified against the same tree subject. Its policy object is
 copied from the shared policy resolver, including producer policy and
-`baseline|preferred` satisfaction. `ship finish` consumes this one assessment
+`baseline|preferred` satisfaction. `deliver finish` consumes this one assessment
 for publication authorization; its stdout, PR body, and
-`.pm-dispatch-ship-finish.json` marker must not independently recompute those
+`.pm-dispatch-deliver-finish.json` marker must not independently recompute those
 fields.
 
 For the direct current-tree publication path, `publish` accepts a current
@@ -551,13 +551,13 @@ and acceptable for the current repository, but callers operating on large
 monorepos should expect verification latency to scale with repository size.
 
 Do not mutate the reviewed tree between gate finalization and `gate wait` or
-`ship finish`. A formatter, test artifact, commit, or other included file write
+`deliver finish`. A formatter, test artifact, commit, or other included file write
 correctly changes `subject_current` to `fail`; the consumer refuses the result
 and reports the drift reason instead of silently authorizing a different tree.
 Legacy result v1/v2 artifacts remain readable under their historical
 contracts. Result v3 proves selected-reviewer protocol evidence; current result
 v4 additionally proves synthesis union and coverage parity.
-No gate result version is publication authorization by itself; `ship finish`
+No gate result version is publication authorization by itself; `deliver finish`
 requires a current, applicable gate-assurance v3 assessment plus a verified
 `gate_publish_assessment_v1` containing the authoritative current-tree
 full-suite evidence and publication guards.

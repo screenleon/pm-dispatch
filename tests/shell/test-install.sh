@@ -1199,6 +1199,8 @@ test_legacy_stale_symlinks_removed() {
   local command_err="$tmp_root/$name-command.stderr"
   mkdir -p "$command_home/.claude/commands"
   ln -s "$REPO_ROOT/commands/codex-pr-gate.md" "$command_home/.claude/commands/codex-pr-gate.md"
+  # CC-702: /ship was renamed to /deliver; its old per-file link must go too.
+  ln -s "$REPO_ROOT/commands/ship.md" "$command_home/.claude/commands/ship.md"
 
   set +e
   HOME="$command_home" \
@@ -1214,6 +1216,10 @@ test_legacy_stale_symlinks_removed() {
   fi
   if [ -e "$command_home/.claude/commands/codex-pr-gate.md" ] || [ -L "$command_home/.claude/commands/codex-pr-gate.md" ]; then
     fail "$name" "$command_home/.claude/commands/codex-pr-gate.md should not exist"
+    return
+  fi
+  if [ -e "$command_home/.claude/commands/ship.md" ] || [ -L "$command_home/.claude/commands/ship.md" ]; then
+    fail "$name" "$command_home/.claude/commands/ship.md should not exist"
     return
   fi
 

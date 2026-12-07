@@ -1930,13 +1930,13 @@ test_artifact_leaves_stay_the_gc_set() {
   pass "$name"
 }
 
-# Behavior: `pmctl ship finish` writes exactly PM_OWN_OUTPUT_LEAVES to .gitignore, so a directory
-# added to that list is ignored by ship without a second edit (CC-667, CC-673).
-# Steps: source the real pmctl-ship.sh, run _pmctl_ship_ensure_gitignore on an empty directory
+# Behavior: `pmctl deliver finish` writes exactly PM_OWN_OUTPUT_LEAVES to .gitignore, so a directory
+# added to that list is ignored by deliver without a second edit (CC-667, CC-673).
+# Steps: source the real pmctl-deliver.sh, run _pmctl_deliver_ensure_gitignore on an empty directory
 # and compare the file with the list; then run it on a file holding only the legacy
 # `.pm-dispatch` line and assert it appends nothing for the leaves under it.
-test_own_output_leaves_covered_by_ship_patterns() {
-  local name="own-output-leaves-covered-by-ship-patterns"
+test_own_output_leaves_covered_by_deliver_patterns() {
+  local name="own-output-leaves-covered-by-deliver-patterns"
   should_run "$name" || return 0
 
   # Arrange
@@ -1945,20 +1945,20 @@ test_own_output_leaves_covered_by_ship_patterns() {
   want="$(bash -c '. "$1/runtime/lib/artifact-paths.sh"; printf "%s\n" "${PM_OWN_OUTPUT_LEAVES[@]}" | LC_ALL=C sort' _ "$REPO_ROOT")"
 
   # Act
-  got="$(bash -c '. "$1/runtime/lib/pmctl-ship.sh"; _pmctl_ship_ensure_gitignore "$2" 2>/dev/null; LC_ALL=C sort "$2/.gitignore"' _ "$REPO_ROOT" "$dir")"
+  got="$(bash -c '. "$1/runtime/lib/pmctl-deliver.sh"; _pmctl_deliver_ensure_gitignore "$2" 2>/dev/null; LC_ALL=C sort "$2/.gitignore"' _ "$REPO_ROOT" "$dir")"
   mkdir "$dir/legacy"
   printf '.pm-dispatch\n' > "$dir/legacy/.gitignore"
-  bash -c '. "$1/runtime/lib/pmctl-ship.sh"; _pmctl_ship_ensure_gitignore "$2" 2>/dev/null' _ "$REPO_ROOT" "$dir/legacy"
+  bash -c '. "$1/runtime/lib/pmctl-deliver.sh"; _pmctl_deliver_ensure_gitignore "$2" 2>/dev/null' _ "$REPO_ROOT" "$dir/legacy"
   legacy="$(grep -c '^\.pm-dispatch/' "$dir/legacy/.gitignore" || true)"
   rm -rf "$dir"
 
   # Assert
   if [[ -z "$want" || "$got" != "$want" ]]; then
-    fail "$name" "ship wrote [${got//$'\n'/ }], PM_OWN_OUTPUT_LEAVES is [${want//$'\n'/ }]"
+    fail "$name" "deliver wrote [${got//$'\n'/ }], PM_OWN_OUTPUT_LEAVES is [${want//$'\n'/ }]"
     return
   fi
   if [[ "$legacy" != 0 ]]; then
-    fail "$name" "ship appended $legacy .pm-dispatch/ entries to a .gitignore that already ignores .pm-dispatch"
+    fail "$name" "deliver appended $legacy .pm-dispatch/ entries to a .gitignore that already ignores .pm-dispatch"
     return
   fi
   pass "$name"
@@ -7770,7 +7770,7 @@ run_test test_integrity_fingerprint_ignores_ctx_but_sees_user_hook
 run_test test_integrity_fingerprint_sees_hook_in_ignored_pm_dispatch
 run_test test_integrity_snapshot_fails_when_git_status_fails
 run_test test_artifact_leaves_stay_the_gc_set
-run_test test_own_output_leaves_covered_by_ship_patterns
+run_test test_own_output_leaves_covered_by_deliver_patterns
 run_test test_copy_mode_artifact_filter_no_false_abort
 run_test test_copy_mode_sources_canonical_lib
 run_test test_copy_mode_missing_lib_fails_closed

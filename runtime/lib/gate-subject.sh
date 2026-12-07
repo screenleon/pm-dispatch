@@ -10,6 +10,15 @@ if ! declare -F gate_digest_stream >/dev/null 2>&1; then
   unset _gate_subject_dir
 fi
 
+# gate_subject_is_finish_marker <repo-relative-path>
+#
+# Succeeds for the lane-local marker `pmctl deliver finish` writes into the work tree. It is runtime
+# state, never part of the reviewed tree. Before CC-702 renamed `ship` to `deliver` it was called
+# .pm-dispatch-ship-finish.json; a lane an older version finished may still hold that name.
+gate_subject_is_finish_marker() {
+  [[ "$1" == .pm-dispatch-deliver-finish.json || "$1" == .pm-dispatch-ship-finish.json ]]
+}
+
 # The gate's own artifact directories are kept out of the fingerprint
 # (runtime/lib/artifact-paths.sh owns the list).
 if ! declare -F artifact_path_is_artifact >/dev/null 2>&1; then
@@ -96,7 +105,7 @@ _gate_subject_prefetch_fill() {
   _gate_subject_git_listing "$dir/list" "$repo_root" ls-files --cached --others --exclude-standard -z \
     2>/dev/null || return 0
   while IFS= read -r -d '' path; do
-    if artifact_path_is_artifact "$path" || [[ "$path" == .pm-dispatch-ship-finish.json ]]; then continue; fi
+    if artifact_path_is_artifact "$path" || gate_subject_is_finish_marker "$path"; then continue; fi
     # names the output or an associative-array key could not carry faithfully stay on the per-file path
     # Exactly "-" is one of them for a worse reason: sha256sum reads it as standard input even after
     # `--`, which here is empty, so the cache would hold the digest of nothing and an edit to that file
@@ -145,9 +154,9 @@ _gate_subject_prefetch_digests() {
 _gate_subject_working_tree_line() {
   local repo_root="$1" path="$2" executable_hint="$3" manifest="$4"
   local quoted kind executable digest
-  # The gate's own output (artifact-paths.sh owns the list) and the ship-finish
+  # The gate's own output (artifact-paths.sh owns the list) and the deliver-finish
   # marker are not part of the reviewed tree.
-  if artifact_path_is_artifact "$path" || [[ "$path" == .pm-dispatch-ship-finish.json ]]; then
+  if artifact_path_is_artifact "$path" || gate_subject_is_finish_marker "$path"; then
     return 0
   fi
   printf -v quoted '%q' "$path"
@@ -179,7 +188,7 @@ _gate_subject_working_tree_line() {
 
 # _gate_subject_tree_fingerprint <repo> <subject-kind> <head-commit>
 # Builds the same immutable subject manifest used by Gate assurance. Keep this
-# in the small source-safe subject module so ship can reuse it without loading
+# in the small source-safe subject module so deliver can reuse it without loading
 # the larger result verifier or overriding isolated test seams.
 # Contract: on success the SHA-256 hex digest is the only thing on stdout and the status is 0
 # (an empty listing is valid and has the digest of an empty manifest); on ANY git, file or

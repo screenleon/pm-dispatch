@@ -24,7 +24,7 @@ PM_ARTIFACT_LEAVES=(.agent-trace .gate-briefs .gate-results)
 # accused of prompt injection, over pm-dispatch's own files (CC-667, CC-668).
 #
 # Only the generated parts of `.pm-dispatch/` are listed (`ctx/`, the context index, and
-# `test-results/`, the full-suite records `pmctl ship finish` writes). The rest
+# `test-results/`, the full-suite records `pmctl deliver finish` writes). The rest
 # of that directory is the user's: `config`, `pre-gate.sh` and `post-gate.sh`. Excluding it
 # whole would hide a reviewer-written `post-gate.sh` from the integrity check, and
 # `--allow-hooks` runs that file.
@@ -42,7 +42,7 @@ PM_OWN_OUTPUT_LEAVES=("${PM_ARTIFACT_LEAVES[@]}" .dispatch-results "$PM_CTX_LEAF
 #
 # Succeeds when the file has a line that ignores <pattern> or one of its parent directories,
 # bare or with a trailing slash. The one place that decides "already ignored" for the context
-# indexer, `pmctl ship finish` and (through them) every .gitignore pm-dispatch patches.
+# indexer, `pmctl deliver finish` and (through them) every .gitignore pm-dispatch patches.
 artifact_gitignore_covers() {
   local file="$1" p="$2" line
   [[ -f "$file" ]] || return 1

@@ -9,7 +9,7 @@ open PR. This is the main-thread's own default operating discipline made
 runnable as one command, not a new background/unattended supervisor — the
 session stays open and you stay reachable the whole time.
 
-`/ship` is this repository's maintainer-recommended path, not its sole legal workflow; `pmctl gate`, the test runner, and `ship finish` are composable primitives. See [the delivery assurance map](../docs/delivery-assurance-map.md) for the full dimension map and alternative recipes.
+`/deliver` is this repository's maintainer-recommended path, not its sole legal workflow; `pmctl gate`, the test runner, and `deliver finish` are composable primitives. See [the delivery assurance map](../docs/delivery-assurance-map.md) for the full dimension map and alternative recipes.
 
 **Scope**: one ticket per invocation, named in `$ARGUMENTS`. Do not scan
 `BACKLOG.md` for other candidates or batch multiple tickets in one run.
@@ -35,7 +35,7 @@ ambiguous* and needs the user's judgment.
 
 ## Step 0 — Validate the ticket id, then check consistency
 
-**Ticket-id validation** (fail fast, not a discussion point): `/ship` only
+**Ticket-id validation** (fail fast, not a discussion point): `/deliver` only
 ever acts on an active `BACKLOG.md` ticket — `BACKLOG-ARCHIVE.md` is
 consulted solely to produce a precise error message, never as a source to
 implement from.
@@ -81,10 +81,10 @@ If clear: continue to Step 1.
 **Dirty-tree precondition** (fail fast, not a discussion point — same bucket
 as Step 0's ticket-id validation): run `git status` first. If the tree is
 dirty with changes unrelated to this ticket, stop immediately and report that
-the tree must be clean before `/ship` will branch — do not stash, commit, or
+the tree must be clean before `/deliver` will branch — do not stash, commit, or
 otherwise mutate the caller's uncommitted work on their behalf. This has one
 predetermined resolution (the caller commits or stashes it themselves and
-re-invokes `/ship`), so it is not the negotiated stop this command reserves
+re-invokes `/deliver`), so it is not the negotiated stop this command reserves
 for genuine ambiguity, and it is not an automatic mutation either — never
 branch over uncommitted work silently, and never take a repo-mutating action
 the caller did not ask for.
@@ -97,7 +97,7 @@ git checkout -b feat/<ticket-id>
 
 Implement directly with Read/Edit/Write/Bash in this session — do not dispatch
 implementation to codex/claude/opencode. `pmctl dispatch run` is not part of
-this flow; the only executor dispatch in `/ship` is the gate's own reviewer
+this flow; the only executor dispatch in `/deliver` is the gate's own reviewer
 dispatch in Step 3.
 
 Use `bash tests/bin/run-tests.sh --base <base-ref>` for implementation feedback.
@@ -130,7 +130,7 @@ cross-model review loop.
 
 ## Step 3 — Gate loop
 
-> If the gate cannot be run to a verdict in this environment (native Windows today), `/ship`
+> If the gate cannot be run to a verdict in this environment (native Windows today), `/deliver`
 > stops here: a manual reviewer pass is a review, not a gate GO, and leaves no artifact for
 > `pmctl gate verify --consumer publish`. See
 > [When the gate cannot run](../docs/review-model.md#when-the-gate-cannot-run-manual-reviewer-pass).
@@ -161,7 +161,7 @@ do not rerun it only to change the policy label.
 `--lifecycle foreground` is required here: the default `--lifecycle detached`
 returns only a `gate_id` immediately and the gate keeps running in the
 background — reading `Final:` right after that call would read a stale or
-missing result. `/ship` is already a long-running autonomous loop with
+missing result. `/deliver` is already a long-running autonomous loop with
 nothing else for the main thread to do while it waits, so there is no reason
 to pay the detached/`pmctl gate wait` two-call complexity that `/pr-gate`
 uses to keep the main thread free for other work; run `foreground`, parse its
@@ -294,9 +294,9 @@ Any other NO-GO, at any round count, gets fixed and re-gated without asking.
 
 ## Step 3.5 — Authoritative full suite
 
-Only after PR-gate returns GO, `pmctl ship finish` runs (or canonically
+Only after PR-gate returns GO, `pmctl deliver finish` runs (or canonically
 verifies a supplied) current-tree authoritative full-suite artifact before it
-can push or create a PR. When following this manual `/ship` workflow rather
+can push or create a PR. When following this manual `/deliver` workflow rather
 than using that primitive, run `bash tests/bin/run-all-tests.sh` once and
 verify its authoritative result artifact. This is the final repo-wide
 regression check, not an iteration tool.
@@ -305,7 +305,7 @@ When the initial Gate result still covers the exact current tree, reuse it
 explicitly:
 
 ```bash
-pmctl ship finish <ticket-id> --cd "<work_dir>" \
+pmctl deliver finish <ticket-id> --cd "<work_dir>" \
   --gate-result "<initial_gate_result_path>"
 ```
 
@@ -374,7 +374,7 @@ explicitly says so.
 
 Report one of four outcomes: (1) invalid ticket id — the exact problem
 (empty argument / malformed shape / no such ticket / already archived); (2)
-dirty tree — that `/ship` aborted without touching the caller's uncommitted
+dirty tree — that `/deliver` aborted without touching the caller's uncommitted
 work, and that a clean tree is required to re-invoke; (3) consistency-check
 stop — the ticket id, the conflicting `DECISIONS.md` entry or unmet
 dependency, and what decision is needed from the user; or (4) PR opened —

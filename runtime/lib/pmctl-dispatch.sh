@@ -356,7 +356,7 @@ pmctl_dispatch_reuse_yaml_to_auto_context() {
 pmctl_dispatch_emit_auto_packed_event() {
   local repo_root="${1:-}" run_id="${2:-}" hits="${3:-0}" pack="${4:-}" source_brief="${5:-}"
   # CC-505 Req 9: dispatch auto-pack is one of the three named workflow
-  # telemetry paths (the other two -- gate memory context and ship's
+  # telemetry paths (the other two -- gate memory context and deliver's
   # internal gate -- both route through pmctl_context_pack's own
   # context.packed event). These trailing args are optional so every
   # existing early-return call site (which only ever had 5 args, for the

@@ -103,7 +103,7 @@ The source tables are inputs to a resolution, not promises that every listed rev
 
 ## Three composable recipes
 
-`/ship` is this repository's maintainer-recommended path. `pmctl gate`, the test runner, and `ship finish` are composable primitives that can be used independently; the recommended path is not the only legal way to ship.
+`/deliver` is this repository's maintainer-recommended path. `pmctl gate`, the test runner, and `deliver finish` are composable primitives that can be used independently; the recommended path is not the only legal way to ship.
 
 ### Docs-only change
 
@@ -122,7 +122,7 @@ The source tables are inputs to a resolution, not promises that every listed rev
 - Reviewer coverage: the initial comprehensive maintainer gate records all policy-required reviewers; this is separate from tier and mode.
 - Publish authorization: verify the current result for the `publish` consumer and make the maintainer publication decision separately.
 
-For pm-dispatch maintainers, use this exact order: **focused tests -> refactor/reuse audit -> one primary comprehensive gate -> targeted remediation rounds -> deterministic closure -> post-fix affected tests/audit -> full suite -> publish**. This is not a fixed one-round abbreviation: per `commands/ship.md`'s operational rule, an ordinary finding at any round count is fixed and re-gated with a scoped `--pass targeted --reviewers <reviewer,...>` confirmation, not re-run as a second comprehensive gate; round count alone is never a stop signal (a real gate has needed 7 rounds to converge). The loop stops only when the ticket's own premise turns out wrong, or Rule A's 3-strike audit shows no further progress on confirmed diff-caused blockers. Generic `pmctl gate` users may choose a different re-gate policy — this order is the pm-dispatch maintainer recipe only, not a universal mandate.
+For pm-dispatch maintainers, use this exact order: **focused tests -> refactor/reuse audit -> one primary comprehensive gate -> targeted remediation rounds -> deterministic closure -> post-fix affected tests/audit -> full suite -> publish**. This is not a fixed one-round abbreviation: per `commands/deliver.md`'s operational rule, an ordinary finding at any round count is fixed and re-gated with a scoped `--pass targeted --reviewers <reviewer,...>` confirmation, not re-run as a second comprehensive gate; round count alone is never a stop signal (a real gate has needed 7 rounds to converge). The loop stops only when the ticket's own premise turns out wrong, or Rule A's 3-strike audit shows no further progress on confirmed diff-caused blockers. Generic `pmctl gate` users may choose a different re-gate policy — this order is the pm-dispatch maintainer recipe only, not a universal mandate.
 
 ### High-risk or manual-verification change
 

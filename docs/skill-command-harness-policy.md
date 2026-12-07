@@ -113,7 +113,7 @@ tiers above and calls out the handful that are worth watching.
 
 | File | Note |
 |---|---|
-| `pm.md`, `pr-gate.md`, `ship.md` | Tier 4-adjacent — thin launchers over `pmctl`/guard-enforced workflows. Correctly placed: they need `/foo` invocation *and* hand off to harness-level enforcement immediately. |
+| `pm.md`, `pr-gate.md`, `deliver.md` | Tier 4-adjacent — thin launchers over `pmctl`/guard-enforced workflows. Correctly placed: they need `/foo` invocation *and* hand off to harness-level enforcement immediately. |
 | `pre-impl.md`, `research.md`, `using-git-worktrees.md` | Pure methodology, no state transition — but each needs explicit `/foo` invocation or argument parsing (a topic, a feature description, a branch name), which is exactly the Tier 3 trigger. Correctly placed. |
 | `discover.md`, `pre-release.md` | Same shape as above — read-only analysis commands, user-triggered. Correctly placed. |
 | `mem-recall.md`, `mem-log.md`, `mem-search.md`, `mem-distill.md`, `memory-compress.md`, `skill-refine.md` | User-triggered memory operations. Correctly placed. |

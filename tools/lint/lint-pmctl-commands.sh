@@ -61,7 +61,7 @@ awk '
     sub(/^  /, "", route)
     sub(/\).*/, "", route)
     if (route == "pm/*") next
-    if (route == "ship/*") { print "ship"; next }
+    if (route == "deliver/*") { print "deliver"; next }
     if (route == "commands/--json") { print "commands"; next }
     if (route == "run-stats/") { print "run-stats"; next }
     if (route == "run-stats/-*") { print "run-stats"; next }

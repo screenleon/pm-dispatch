@@ -512,7 +512,7 @@ case_command_mapping_uses_registered_frontmatter_suite() {
   local name=command-mapping-uses-registered-frontmatter-suite repo out status=0 args
   args="$TMP_ROOT/$name.args"
   repo="$(make_fixture "$name")"
-  out=$(RUN_TESTS_ARGS_LOG="$args" "$repo/tests/bin/run-tests.sh" --path commands/ship.md --list 2>&1) || status=$?
+  out=$(RUN_TESTS_ARGS_LOG="$args" "$repo/tests/bin/run-tests.sh" --path commands/deliver.md --list 2>&1) || status=$?
   if [[ "$status" -eq 0 && "$out" == *"test-lint-frontmatter"* && "$out" == *"test-commands"* && ! -e "$args" ]]; then
     pass "$name"
   else

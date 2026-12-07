@@ -53,8 +53,8 @@ scripts/lib/pmctl-pm.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-pm.sh	move-
 scripts/lib/pmctl-policy.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-policy.sh	move-then-remove	internal
 scripts/lib/pmctl-pre-release.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-pre-release.sh	move-then-remove	internal
 scripts/lib/pmctl-safe.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-safe.sh	move-then-remove	internal
-scripts/lib/pmctl-ship-parallel.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-ship-parallel.sh	move-then-remove	internal
-scripts/lib/pmctl-ship.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-ship.sh	move-then-remove	internal
+scripts/lib/pmctl-ship-parallel.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-deliver-parallel.sh	move-then-remove	internal
+scripts/lib/pmctl-ship.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-deliver.sh	move-then-remove	internal
 scripts/lib/pmctl-task.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-task.sh	move-then-remove	internal
 scripts/lib/pmctl-trace.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-trace.sh	move-then-remove	internal
 scripts/lib/pmctl-validate.sh	sourced-lib	shared-runtime	runtime/lib/pmctl-validate.sh	move-then-remove	internal
@@ -135,7 +135,7 @@ scripts/test-pmctl-guard.sh	executable	test-harness	tests/shell/test-pmctl-guard
 scripts/test-pmctl-memory.sh	executable	test-harness	tests/shell/test-pmctl-memory.sh	move-then-remove	internal
 scripts/test-pmctl-pm.sh	executable	test-harness	tests/shell/test-pmctl-pm.sh	move-then-remove	internal
 scripts/test-pmctl-safe.sh	executable	test-harness	tests/shell/test-pmctl-safe.sh	move-then-remove	internal
-scripts/test-pmctl-ship.sh	executable	test-harness	tests/shell/test-pmctl-ship.sh	move-then-remove	internal
+scripts/test-pmctl-ship.sh	executable	test-harness	tests/shell/test-pmctl-deliver.sh	move-then-remove	internal
 scripts/test-pmctl-task.sh	executable	test-harness	tests/shell/test-pmctl-task.sh	move-then-remove	internal
 scripts/test-pmctl-trace.sh	executable	test-harness	tests/shell/test-pmctl-trace.sh	move-then-remove	internal
 scripts/test-pmctl-validate.sh	executable	test-harness	tests/shell/test-pmctl-validate.sh	move-then-remove	internal

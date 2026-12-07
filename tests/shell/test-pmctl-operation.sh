@@ -160,15 +160,40 @@ case_reconcile_uses_trusted_terminal_claims() {
   should_run "$name" || return 0
   local work="$tmp_root/work" store="$tmp_root/state" op run_id out state
   make_repo "$work"; run_id="run-20260724T000000Z-abcdef"
-  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
+  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$run_id" "$work"
   PM_DISPATCH_STATE_ROOT="$store" _pmctl_dispatch_try_terminal_claim "$work" "$run_id" ok supervisor
-  out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_reconcile "$REPO_ROOT" ship "$op" --cd "$work")"
+  out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_reconcile "$REPO_ROOT" deliver "$op" --cd "$work")"
   state="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '. "$1/runtime/lib/state-writer.sh"; cd "$2"; _sw_project_dir' _ "$REPO_ROOT" "$work")"
   if [[ "$out" == *"state: completed"* ]] && [[ "$(jq -r .state "${state%/}/operations/$op.json")" == completed ]]; then
     pass "$name"
   else
     fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: a record written before CC-702 renamed `ship` to `deliver` keeps kind "ship"; `deliver`
+# still owns it, and no other kind does.
+# Steps: create a deliver operation, rewrite its kind to "ship", reconcile it as gate (refused),
+# then as deliver (completed).
+case_reconcile_accepts_pre_rename_ship_kind_as_deliver() {
+  local name="operation reconcile: a pre-CC-702 ship record is reconciled as deliver, not as gate"
+  should_run "$name" || return 0
+  local work="$tmp_root/legacy-kind" store="$tmp_root/legacy-kind-state" op run_id out state record gate_rc=0
+  make_repo "$work"; run_id="run-20260724T000002Z-abc123"
+  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
+  state="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '. "$1/runtime/lib/state-writer.sh"; cd "$2"; _sw_project_dir' _ "$REPO_ROOT" "$work")"
+  record="${state%/}/operations/$op.json"
+  jq -c '.kind = "ship"' "$record" > "$record.tmp" && mv -f -- "$record.tmp" "$record"
+  PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$run_id" "$work"
+  PM_DISPATCH_STATE_ROOT="$store" _pmctl_dispatch_try_terminal_claim "$work" "$run_id" ok supervisor
+  PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_reconcile "$REPO_ROOT" gate "$op" --cd "$work" >/dev/null 2>&1 || gate_rc=$?
+  out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_reconcile "$REPO_ROOT" deliver "$op" --cd "$work")"
+  if [[ "$(jq -r .kind "$record")" == ship && "$gate_rc" -eq 2 && "$out" == *"state: completed"* \
+      && "$(jq -r .state "$record")" == completed ]]; then
+    pass "$name"
+  else
+    fail "$name" "gate_rc=$gate_rc out=$out record=$(cat "$record")"
   fi
 }
 
@@ -271,7 +296,7 @@ case_create_collision_never_overwrites_record() {
   _pmctl_operation_stamp() { printf "20260724T000030Z"; }
   _pmctl_operation_hex6() { printf "abcdef"; }
   first="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" gate codex)"
-  second_out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" ship claude 2>&1)" || rc=$?
+  second_out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver claude 2>&1)" || rc=$?
   eval "$stamp_def"
   eval "$hex_def"
   state="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '. "$1/runtime/lib/state-writer.sh"; cd "$2"; _sw_project_dir' _ "$REPO_ROOT" "$work")"
@@ -312,7 +337,7 @@ case_cancel_targets_only_recorded_children() {
   should_run "$name" || return 0
   local work="$tmp_root/cancel-work" store="$tmp_root/cancel-state" op first second calls out
   make_repo "$work"; first="run-20260724T000010Z-aaaaaa"; second="run-20260724T000011Z-bbbbbb"
-  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
+  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$first" "$work"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$second" "$work"
   calls="$tmp_root/cancel-calls"
@@ -321,7 +346,7 @@ case_cancel_targets_only_recorded_children() {
     . "$1/runtime/lib/pmctl-operation.sh"
     calls="$3"
     pmctl_dispatch_cancel() { printf "%s\n" "$2" >> "$calls"; return 1; }
-    pmctl_operation_cancel "$1" ship "$2" --cd "$4"
+    pmctl_operation_cancel "$1" deliver "$2" --cd "$4"
   ' _ "$REPO_ROOT" "$op" "$calls" "$work")"
   if [[ "$(sort "$calls" | tr "\n" " ")" == "$first $second " ]] && [[ "$out" == *"state: cancelled"* ]]; then
     pass "$name"
@@ -345,7 +370,7 @@ case_cancel_intent_blocks_reconcile_and_late_attachment() {
   should_run "$name" || return 0
   local work="$tmp_root/cancel-intent-work" store="$tmp_root/cancel-intent-state" op first late state out rc=0
   make_repo "$work"; first="run-20260724T000020Z-aaaaaa"; late="run-20260724T000021Z-bbbbbb"
-  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
+  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$first" "$work"
   # The child-cancel stub deliberately calls reconcile while cancel is in
   # progress.  Reconcile must defer instead of terminalizing the parent.
@@ -353,10 +378,10 @@ case_cancel_intent_blocks_reconcile_and_late_attachment() {
     . "$1/runtime/lib/portable.sh"
     . "$1/runtime/lib/pmctl-operation.sh"
     pmctl_dispatch_cancel() {
-      pmctl_operation_reconcile "$1" ship "$2" --cd "$3" >/dev/null 2>&1 || true
+      pmctl_operation_reconcile "$1" deliver "$2" --cd "$3" >/dev/null 2>&1 || true
       return 0
     }
-    pmctl_operation_cancel "$1" ship "$2" --cd "$3"
+    pmctl_operation_cancel "$1" deliver "$2" --cd "$3"
   ' _ "$REPO_ROOT" "$op" "$work" 2>&1)" || rc=$?
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$late" "$work" >/dev/null 2>&1 || true
   state="$(PM_DISPATCH_STATE_ROOT="$store" bash -c '. "$1/runtime/lib/state-writer.sh"; cd "$2"; _sw_project_dir' _ "$REPO_ROOT" "$work")"
@@ -406,7 +431,7 @@ case_cancel_deduplicates_repeated_child_records() {
   should_run "$name" || return 0
   local work="$tmp_root/dedupe-work" store="$tmp_root/dedupe-state" op run_id calls out
   make_repo "$work"; run_id="run-20260724T000050Z-aaaaaa"
-  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" ship codex)"
+  op="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_create "$REPO_ROOT" "$work" deliver codex)"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$run_id" "$work"
   PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_attach_child "$REPO_ROOT" "$work" "$op" "$run_id" "$work"
   calls="$tmp_root/dedupe-calls"
@@ -415,7 +440,7 @@ case_cancel_deduplicates_repeated_child_records() {
     . "$1/runtime/lib/pmctl-operation.sh"
     calls="$3"
     pmctl_dispatch_cancel() { printf "%s\\n" "$2" >> "$calls"; return 0; }
-    pmctl_operation_cancel "$1" ship "$2" --cd "$4"
+    pmctl_operation_cancel "$1" deliver "$2" --cd "$4"
   ' _ "$REPO_ROOT" "$op" "$calls" "$work")"
   if [[ "$(wc -l < "$calls")" -eq 1 && "$(cat "$calls")" == "$run_id" && "$out" == *"state: cancelled"* ]]; then
     pass "$name"
@@ -771,7 +796,7 @@ case_reconcile_usage_on_malformed_invocation() {
   local work="$tmp_root/usage-work" store="$tmp_root/usage-state" out rc=0
   make_repo "$work"
   out="$(PM_DISPATCH_STATE_ROOT="$store" pmctl_operation_reconcile "$REPO_ROOT" gate --bogus --cd "$work" 2>&1)" || rc=$?
-  if [[ "$rc" -eq 2 && "$out" == *"usage: pmctl <gate|ship|task> reconcile"* ]]; then
+  if [[ "$rc" -eq 2 && "$out" == *"usage: pmctl <gate|deliver|task> reconcile"* ]]; then
     pass "$name"
   else
     fail "$name" "rc=$rc out=$out"
@@ -797,6 +822,7 @@ case_relative_cd_resolves_to_the_same_operation() {
 case_writer_loader_repairs_partial_inherited_functions
 case_reconcile_windows_child_terminal_claim
 case_reconcile_uses_trusted_terminal_claims
+case_reconcile_accepts_pre_rename_ship_kind_as_deliver
 case_reconcile_defers_while_producer_is_running
 case_reconcile_recovers_dead_registered_producer
 case_reconcile_rejects_malformed_producer_identity

@@ -18,14 +18,14 @@ worktree create	Create a managed ticket worktree.	pmctl worktree create <branch>
 worktree list	List managed worktrees.	pmctl worktree list [--cd <dir>] [--json]	experimental	true	false	--cd, --json	pmctl worktree list --json
 worktree remove	Remove a managed worktree.	pmctl worktree remove <name-or-branch> [options]	experimental	false	true	--cd, --force	pmctl worktree remove example
 worktree gc	Remove stale managed worktree records.	pmctl worktree gc [options]	experimental	false	true	--cd, --dry-run, --merged, --force, --max-age-days	pmctl worktree gc --dry-run
-ship	Run the ticket delivery workflow.	pmctl ship <ticket-id> [options]	experimental	false	true	--worktree, --adapter, --from, --isolation, --model, --auto-pack, --cd	pmctl ship CC-NNN --adapter codex
-ship prepare	Prepare a ticket delivery run.	pmctl ship prepare <ticket-id> [--cd <dir>]	experimental	false	true	--cd	pmctl ship prepare CC-NNN
-ship finish	Finish a prepared ticket delivery run.	pmctl ship finish <ticket-id> [options]	experimental	false	true	--cd, --reviewers, --gate-result, --full-result	pmctl ship finish CC-NNN
-ship --parallel	Run multiple ticket delivery workflows.	pmctl ship --parallel <ticket-id>... [options]	experimental	false	true	--from, --adapter, --isolation, --model, --auto-pack, --cd	pmctl ship --parallel CC-NNN CC-MMM
-ship status	Show and refresh a parallel ship run.	pmctl ship status [--cd <dir>] [--json]	experimental	true	true	--cd, --json	pmctl ship status --json
-ship list	List and refresh completed parallel ship runs.	pmctl ship list [--cd <dir>] [--json]	experimental	true	true	--cd, --json	pmctl ship list --json
-ship cancel	Cancel a ship parent operation and only its recorded child runs.	pmctl ship cancel <operation-id> --cd <dir> [--grace <seconds>]	experimental	false	true	--cd, --grace	pmctl ship cancel op-20260724T000000Z-abcdef --cd .
-ship reconcile	Reconcile a ship operation from trusted child terminal claims.	pmctl ship reconcile <operation-id> --cd <dir>	experimental	false	true	--cd	pmctl ship reconcile op-20260724T000000Z-abcdef --cd .
+deliver	Run the ticket delivery workflow.	pmctl deliver <ticket-id> [options]	experimental	false	true	--worktree, --adapter, --from, --isolation, --model, --auto-pack, --cd	pmctl deliver CC-NNN --adapter codex
+deliver prepare	Prepare a ticket delivery run.	pmctl deliver prepare <ticket-id> [--cd <dir>]	experimental	false	true	--cd	pmctl deliver prepare CC-NNN
+deliver finish	Finish a prepared ticket delivery run.	pmctl deliver finish <ticket-id> [options]	experimental	false	true	--cd, --reviewers, --gate-result, --full-result	pmctl deliver finish CC-NNN
+deliver --parallel	Run multiple ticket delivery workflows.	pmctl deliver --parallel <ticket-id>... [options]	experimental	false	true	--from, --adapter, --isolation, --model, --auto-pack, --cd	pmctl deliver --parallel CC-NNN CC-MMM
+deliver status	Show and refresh a parallel deliver run.	pmctl deliver status [--cd <dir>] [--json]	experimental	true	true	--cd, --json	pmctl deliver status --json
+deliver list	List and refresh completed parallel deliver runs.	pmctl deliver list [--cd <dir>] [--json]	experimental	true	true	--cd, --json	pmctl deliver list --json
+deliver cancel	Cancel a deliver parent operation and only its recorded child runs.	pmctl deliver cancel <operation-id> --cd <dir> [--grace <seconds>]	experimental	false	true	--cd, --grace	pmctl deliver cancel op-20260724T000000Z-abcdef --cd .
+deliver reconcile	Reconcile a deliver operation from trusted child terminal claims.	pmctl deliver reconcile <operation-id> --cd <dir>	experimental	false	true	--cd	pmctl deliver reconcile op-20260724T000000Z-abcdef --cd .
 trace tail	Read normalized project events.	pmctl trace tail [filters]	experimental	true	false	--kind, --task, --subject, --since, --until, --limit, --all, --json	pmctl trace tail --task CC-NNN --json
 run-stats	Per-adapter run outcome distribution from events.jsonl.	pmctl run-stats [--since <date>] [--by-adapter] [--json]	experimental	true	false	--since, --by-adapter, --json	pmctl run-stats --since 2026-08-01 --json
 time	Measure how long a command takes and where the time goes (cold/warm, p50/p95, phases).	pmctl time [--runs <n>] [--json] [--show-output] [--baseline] -- <command> [args...]	experimental	true	false	--runs, --json, --show-output, --baseline	pmctl time --runs 5 -- pmctl context status

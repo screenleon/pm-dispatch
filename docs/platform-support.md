@@ -487,7 +487,7 @@ skipped with a stated reason, not silently.
 - **Slow, not wrong.** Process starts cost tens of milliseconds, so these exceed 240 s and some 600 s here:
   `test-dispatch-cancel`, `test-dispatch-lifecycle`, `test-doctor`, `test-gate-lifecycle` and `test-guards` as whole
   files, `test-host-write-codex`, `test-install`, `test-pmctl-context`, `test-pmctl-dispatch`, `test-pmctl-gate`,
-  `test-pmctl-ship`, `test-pmctl-task`, `test-state-store`, the `test-pr-gate*` files and
+  `test-pmctl-deliver`, `test-pmctl-task`, `test-state-store`, the `test-pr-gate*` files and
   `test-script-domain-inventory`. Run them with `ops/diagnostics/run-tests-in-wsl.sh`, or by `--filter` natively.
 - **Fixed in this tree.** `grep -Fi` aborts with a core dump in the GNU grep 3.0 of some Git for Windows installs
   (two tests used it); a hook that read its payload from `/dev/stdin` failed on every prompt when a Windows host
@@ -500,7 +500,7 @@ skipped with a stated reason, not silently.
   `sqlite3` ends every row with CR LF, which left a CR on the last-access day and ranked every card as the oldest.
   The rest was tests: fixtures and expectations used `/c/Users/...` where the product records `C:/Users/...` (a
   project key hashes the lower-case-drive form), and a `bash -c` shell in the ship-finish suite skipped the jq LF
-  shim the product entry loads. `test-pmctl-memory`, `test-pmctl-pm` and `test-pmctl-ship-finish` now pass natively
+  shim the product entry loads. `test-pmctl-memory`, `test-pmctl-pm` and `test-pmctl-deliver-finish` now pass natively
   as well as in WSL2.
 - **Evidence in CI.** The `windows-native-suites` job in `.github/workflows/lint.yml` runs the suites that complete
   in native Git Bash on a `windows-latest` runner, one job per suite, beside the bounded `windows-native-smoke`. A

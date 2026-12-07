@@ -73,8 +73,8 @@ brief_file=""
 smoke_dir=""
 synthetic_base=""
 synthetic_remote=""
-ship_smoke_dir=""
-ship_smoke_state=""
+deliver_smoke_dir=""
+deliver_smoke_state=""
 gate_result=""
 e2e_log=""
 # shellcheck disable=SC2317  # all commands run indirectly via trap (EXIT/INT/TERM)
@@ -83,8 +83,8 @@ cleanup() {
   if [[ -n "$smoke_dir"        ]]; then rm -rf "$smoke_dir"        2>/dev/null || true; fi
   if [[ -n "$synthetic_base"   ]]; then rm -rf "$synthetic_base"   2>/dev/null || true; fi
   if [[ -n "$synthetic_remote" ]]; then rm -rf "$synthetic_remote" 2>/dev/null || true; fi
-  if [[ -n "$ship_smoke_dir"  ]]; then rm -rf "$ship_smoke_dir" 2>/dev/null || true; fi
-  if [[ -n "$ship_smoke_state" ]]; then rm -rf "$ship_smoke_state" 2>/dev/null || true; fi
+  if [[ -n "$deliver_smoke_dir"  ]]; then rm -rf "$deliver_smoke_dir" 2>/dev/null || true; fi
+  if [[ -n "$deliver_smoke_state" ]]; then rm -rf "$deliver_smoke_state" 2>/dev/null || true; fi
   if [[ -n "$gate_result"      ]]; then rm -f  "$gate_result"      2>/dev/null || true; fi
 }
 trap cleanup EXIT INT TERM
@@ -182,63 +182,63 @@ else
   fi
 fi
 
-# ── Phase B2 — Local worktree + ship smoke ───────────────────────────────────
+# ── Phase B2 — Local worktree + deliver smoke ───────────────────────────────────
 # This is intentionally adapter-free: it verifies the real lifecycle paths that
 # unit fixtures cover individually, without spending a model invocation.
-# `ship finish` is deliberately excluded: finishing requires a real GO gate
+# `deliver finish` is deliberately excluded: finishing requires a real GO gate
 # artifact plus GitHub authentication and can push/create a PR. That external,
-# irreversible handoff belongs to the protected ship/release workflow; this
+# irreversible handoff belongs to the protected deliver/release workflow; this
 # phase stays a local, reversible lifecycle smoke and removes every fixture.
-section "Phase B2 — Local worktree and ship smoke"
+section "Phase B2 — Local worktree and deliver smoke"
 
 if [[ "$PMCTL" != "$REPO_ROOT/cli/pmctl" ]]; then
   # The script-contract suite supplies a tiny pmctl stub for Phase B/C parsing
   # tests. That stub is not a lifecycle implementation, so do not mistake its
   # empty output for a product regression.
-  record "worktree + ship smoke" SKIP "custom pmctl override is not eligible for local lifecycle smoke"
+  record "worktree + deliver smoke" SKIP "custom pmctl override is not eligible for local lifecycle smoke"
   REQUIRED_SKIPPED=$((REQUIRED_SKIPPED + 1))
 else
-  ship_smoke_dir="$(mktemp -d)"
-  ship_smoke_state="$(mktemp -d)"
-  git init -q "$ship_smoke_dir"
-  git -C "$ship_smoke_dir" config user.email e2e@test.local
-  git -C "$ship_smoke_dir" config user.name "E2E Test"
+  deliver_smoke_dir="$(mktemp -d)"
+  deliver_smoke_state="$(mktemp -d)"
+  git init -q "$deliver_smoke_dir"
+  git -C "$deliver_smoke_dir" config user.email e2e@test.local
+  git -C "$deliver_smoke_dir" config user.name "E2E Test"
   {
     printf '%s\n\n' '## E2E-9001 -- local lifecycle smoke'
     printf '%s\n' 'Problem: isolated smoke fixture.'
-  } > "$ship_smoke_dir/BACKLOG.md"
-  git -C "$ship_smoke_dir" add BACKLOG.md
-  git -C "$ship_smoke_dir" commit -qm "seed lifecycle smoke"
+  } > "$deliver_smoke_dir/BACKLOG.md"
+  git -C "$deliver_smoke_dir" add BACKLOG.md
+  git -C "$deliver_smoke_dir" commit -qm "seed lifecycle smoke"
 
   lifecycle_rc=0
   manual_lane=""
-  ship_lane=""
+  deliver_lane=""
   lifecycle_detail=""
-  manual_lane="$(PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" worktree create feat/e2e-manual --cd "$ship_smoke_dir" 2>&1)" || lifecycle_rc=$?
+  manual_lane="$(PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" worktree create feat/e2e-manual --cd "$deliver_smoke_dir" 2>&1)" || lifecycle_rc=$?
   if [[ "$lifecycle_rc" -ne 0 ]]; then
     lifecycle_detail="$manual_lane"
   fi
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" worktree remove feat/e2e-manual --cd "$ship_smoke_dir" >/dev/null 2>&1 || lifecycle_rc=$?
+    PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" worktree remove feat/e2e-manual --cd "$deliver_smoke_dir" >/dev/null 2>&1 || lifecycle_rc=$?
   fi
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    ship_lane="$(PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" ship E2E-9001 --worktree --cd "$ship_smoke_dir" 2>&1)" || lifecycle_rc=$?
+    deliver_lane="$(PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" deliver E2E-9001 --worktree --cd "$deliver_smoke_dir" 2>&1)" || lifecycle_rc=$?
     if [[ "$lifecycle_rc" -ne 0 ]]; then
-      lifecycle_detail="$ship_lane"
+      lifecycle_detail="$deliver_lane"
     fi
   fi
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    ship_status="$(PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" ship status --json --cd "$ship_smoke_dir" 2>&1)" || lifecycle_rc=$?
-    if [[ "$lifecycle_rc" -eq 0 ]] && ! jq -e 'length == 1 and .[0].ticket == "E2E-9001" and .[0].status == "prepared"' <<< "$ship_status" >/dev/null; then
+    deliver_status="$(PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" deliver status --json --cd "$deliver_smoke_dir" 2>&1)" || lifecycle_rc=$?
+    if [[ "$lifecycle_rc" -eq 0 ]] && ! jq -e 'length == 1 and .[0].ticket == "E2E-9001" and .[0].status == "prepared"' <<< "$deliver_status" >/dev/null; then
       lifecycle_rc=1
-      lifecycle_detail="unexpected ship status: $ship_status"
+      lifecycle_detail="unexpected deliver status: $deliver_status"
     fi
   fi
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" worktree remove E2E-9001 --cd "$ship_smoke_dir" >/dev/null 2>&1 || lifecycle_rc=$?
+    PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" worktree remove E2E-9001 --cd "$deliver_smoke_dir" >/dev/null 2>&1 || lifecycle_rc=$?
   fi
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    remaining="$(PM_DISPATCH_STATE_ROOT="$ship_smoke_state" "$PMCTL" worktree list --json --cd "$ship_smoke_dir" 2>&1)" || lifecycle_rc=$?
+    remaining="$(PM_DISPATCH_STATE_ROOT="$deliver_smoke_state" "$PMCTL" worktree list --json --cd "$deliver_smoke_dir" 2>&1)" || lifecycle_rc=$?
     if [[ "$lifecycle_rc" -eq 0 ]] && ! jq -e 'length == 0' <<< "$remaining" >/dev/null; then
       lifecycle_rc=1
       lifecycle_detail="worktree registry was not empty after removal: $remaining"
@@ -246,9 +246,9 @@ else
   fi
 
   if [[ "$lifecycle_rc" -eq 0 ]]; then
-    record "worktree + ship smoke" PASS "manual lane and prepared ship lane created, observed, and removed"
+    record "worktree + deliver smoke" PASS "manual lane and prepared deliver lane created, observed, and removed"
   else
-    record "worktree + ship smoke" FAIL "lifecycle smoke exited $lifecycle_rc${lifecycle_detail:+ — $lifecycle_detail}"
+    record "worktree + deliver smoke" FAIL "lifecycle smoke exited $lifecycle_rc${lifecycle_detail:+ — $lifecycle_detail}"
   fi
 fi
 

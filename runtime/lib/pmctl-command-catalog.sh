@@ -146,6 +146,11 @@ pmctl_command_catalog_unknown() {
     }
     END { print best }
   ' "$PMCTL_COMMAND_REGISTRY")"
+  # `ship` was renamed to `deliver` (CC-702) and removed without an alias;
+  # name the new command rather than the nearest spelling.
+  case "$input" in
+    ship|"ship "*) suggestion="deliver${input#ship}" ;;
+  esac
   printf 'pmctl: unknown command: %s\n' "$input" >&2
   [[ -n "$suggestion" ]] && printf 'Did you mean "%s"?\n' "$suggestion" >&2
   printf 'Run "pmctl --help" for available commands.\n' >&2

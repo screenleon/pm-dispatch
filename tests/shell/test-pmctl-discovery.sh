@@ -113,6 +113,24 @@ case_unknown_command_suggests_nearest() {
   fi
 }
 
+# Behavior: `pmctl ship` was removed by CC-702 with no alias; the error names `pmctl deliver` with
+# the same arguments instead of the nearest spelling (which was "state status").
+# Steps: run the old command with and without a subcommand; it must fail and name the new one.
+case_removed_ship_command_names_deliver() {
+  local name="pmctl discovery: removed ship command fails and names deliver"
+  should_run "$name" || return 0
+  local out="$tmp_root/ship.out" err="$tmp_root/ship.err" bare_err="$tmp_root/ship-bare.err" status=0 bare_status=0
+  run_capture "$out" "$err" "$PMCTL" ship status && status=$? || status=$?
+  run_capture "$out" "$bare_err" "$PMCTL" ship && bare_status=$? || bare_status=$?
+  if [[ "$status" -eq 2 && "$bare_status" -eq 2 ]] \
+    && grep -Fq 'Did you mean "deliver status"?' "$err" \
+    && grep -Fq 'Did you mean "deliver"?' "$bare_err"; then
+    pass "$name"
+  else
+    fail "$name" "status=$status bare_status=$bare_status stderr=$(<"$err") bare=$(<"$bare_err")"
+  fi
+}
+
 case_parity_lint_accepts_canonical_tree() {
   local name="pmctl discovery: parity lint accepts canonical tree"
   should_run "$name" || return 0
@@ -198,6 +216,7 @@ case_area_and_leaf_help
 case_help_has_no_home_side_effects
 case_commands_json_contract
 case_unknown_command_suggests_nearest
+case_removed_ship_command_names_deliver
 case_parity_lint_accepts_canonical_tree
 case_parity_lint_rejects_router_only_command
 case_parity_lint_rejects_registry_only_command
