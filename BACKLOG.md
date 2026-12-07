@@ -2790,6 +2790,6 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **與 CC-702 的關係**：
 - 本單以 main 為基礎，所以測試檔仍叫 `test-pmctl-ship.sh`。
-- #800 合併後，若本單還沒合併，要 rebase 到 `test-pmctl-deliver.sh`。
+- 本單（#801）先合併；#800 rebase 時把 fixture 的修改帶進改名後的 `test-pmctl-deliver.sh`（函式名同步改為 `_pmctl_deliver_tree_fingerprint`），CHANGELOG 的 CC-703 條目也改用 deliver 的名稱。
 
 **See**: [[CC-702]]、[[CC-588]]、[[CC-584]]；issue #606（Windows Job Object 啟動）；PR #794。
