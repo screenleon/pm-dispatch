@@ -446,7 +446,39 @@ SCRIPT
   fi
 }
 
+# Behavior: a POSIX path in a PM_*/PMCTL_* variable or in XDG_DATA_HOME
+# reaches the Windows launcher's child unchanged (CC-703: MSYS rewrote PM_DISPATCH_STATE_ROOT to
+# C:/... on the way through powershell.exe, and every detached dispatch with an
+# explicit state root then failed before the adapter ran). Other variables keep
+# MSYS's usual conversion, and a caller's own MSYS2_ENV_CONV_EXCL is kept.
+case_windows_launch_keeps_pm_env_paths() {
+  local name="detached-launch/windows child sees PM_*, PMCTL_* and XDG_DATA_HOME paths unchanged"
+  should_run "$name" || return 0
+  th_native_windows || { skip_platform "$name" "requires Windows Job Object launcher"; return 0; }
+  local script="$tmp_root/env.sh" log="$tmp_root/env.log" out="$tmp_root/env.out" pid="$tmp_root/env.pid" rc=0
+  cat > "$script" <<'SCRIPT'
+#!/usr/bin/env bash
+printf 'root=%s\nwt=%s\nxdg=%s\nother=%s\nexcl=%s\n' "$PM_DISPATCH_STATE_ROOT" "$PMCTL_WORKTREE_ROOT" "$XDG_DATA_HOME" "$CC703_OTHER" "$MSYS2_ENV_CONV_EXCL" > "$1.tmp"
+mv "$1.tmp" "$1"
+SCRIPT
+  PM_DISPATCH_STATE_ROOT=/tmp/cc703/store PMCTL_WORKTREE_ROOT=/c/cc703/wt XDG_DATA_HOME=/c/cc703/xdg CC703_OTHER=/c/cc703/other \
+    MSYS2_ENV_CONV_EXCL=CALLER_ \
+    detached_launch_windows_launch "$script" "$log" "$pid" -- "$out" || rc=$?
+  for _ in $(seq 1 300); do [[ -f "$out" ]] && break; sleep 0.1; done
+  if [[ "$rc" == 0 ]] \
+    && grep -qx 'root=/tmp/cc703/store' "$out" \
+    && grep -qx 'wt=/c/cc703/wt' "$out" \
+    && grep -qx 'xdg=/c/cc703/xdg' "$out" \
+    && grep -qx 'other=C:/cc703/other' "$out" \
+    && grep -qx 'excl=CALLER_;PM_;PMCTL_;XDG_DATA_HOME' "$out"; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc out=$(cat "$out" 2>/dev/null) log=$(cat "$log" 2>/dev/null)"
+  fi
+}
+
 case_windows_launch_stdin_eof
+case_windows_launch_keeps_pm_env_paths
 case_resolve_root_blocks_identical
 case_generate_nonce_nonempty
 case_generate_nonce_full_entropy_under_pipefail

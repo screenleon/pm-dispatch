@@ -139,6 +139,7 @@ HOME	HOME	ops/usage/token-usage.sh	production
 HOME	HOME	ops/usage/usage-weekly.sh	production
 HOME	HOME	runtime/bin/doctor.sh	production
 HOME	HOME	runtime/lib/allowlist.sh	production
+HOME	HOME	runtime/lib/detached-launch.sh	production
 HOME	HOME	runtime/lib/gate-workspace.sh	production
 HOME	HOME	runtime/lib/guard-log.sh	production
 HOME	HOME	runtime/lib/host-resolver.sh	production
@@ -252,6 +253,7 @@ PATH	PATH	runtime/bin/doctor.sh	production
 PATH	PATH	runtime/bin/pr-gate.sh	production
 PATH	PATH	runtime/lib/allowlist.sh	production
 PATH	PATH	runtime/lib/artifact-paths.sh	production
+PATH	PATH	runtime/lib/detached-launch.sh	production
 PATH	PATH	runtime/lib/executor-router.sh	production
 PATH	PATH	runtime/lib/gate-digest.sh	production
 PATH	PATH	runtime/lib/gate-subject.sh	production
@@ -384,6 +386,7 @@ PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	ops/release/clean-install-smoke.sh
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	ops/release/release-verify.sh	production
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	ops/release/upgrade-smoke-v0.10-v0.11.sh	production
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	ops/release/upgrade-smoke-v0.8-v0.9.sh	production
+PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	runtime/lib/detached-launch.sh	production
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	runtime/lib/guard-log.sh	production
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	runtime/lib/pmctl-context.sh	production
 PM_DISPATCH_STATE_ROOT	PM_DISPATCH_STATE_ROOT	runtime/lib/pmctl-gate.sh	production
@@ -555,6 +558,7 @@ XDG_CONFIG_HOME	XDG_CONFIG_HOME	ops/release/clean-install-smoke.sh	production
 XDG_CONFIG_HOME	XDG_CONFIG_HOME	ops/release/upgrade-smoke-v0.10-v0.11.sh	production
 XDG_CONFIG_HOME	XDG_CONFIG_HOME	ops/release/upgrade-smoke-v0.8-v0.9.sh	production
 XDG_DATA_HOME	XDG_DATA_HOME	hosts/claude/lib/doctor.sh	production
+XDG_DATA_HOME	XDG_DATA_HOME	runtime/lib/detached-launch.sh	production
 XDG_DATA_HOME	XDG_DATA_HOME	runtime/lib/guard-log.sh	production
 XDG_DATA_HOME	XDG_DATA_HOME	runtime/lib/pmctl-gate.sh	production
 XDG_DATA_HOME	XDG_DATA_HOME	runtime/lib/state-paths.sh	production
