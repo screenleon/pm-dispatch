@@ -3590,15 +3590,18 @@ RBRIEF_EOF
             _failed_reason="transport failure: exit ${_failed_exit}; its report failed verification: ${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-<other>}"
           fi
         fi
+        # Issue #752: say what the attempt left (report size, how the dispatch ended, context refresh, trace).
+        _facts="$(gate_reviewer_reason_facts "$_failed_reason" "$rf" "$_dispatch_log")"
         PROTOCOL_INVALID_OUTPUTS+=("$r")
-        PROTOCOL_INVALID_REASONS+=("$_failed_reason")
+        PROTOCOL_INVALID_REASONS+=("$(gate_reviewer_reason_with_diagnosis "$_failed_reason" "$_facts")")
         gate_protocol_attempt_record reviewer "$r" 1 retryable-failure \
-          "$_failed_reason" "$rf" || exit 2
+          "$_failed_reason" "$rf" "$_facts" || exit 2
       elif [[ ! -s "$rf" ]]; then
+        _facts="$(gate_reviewer_reason_facts "missing reviewer result" "$rf" "$_dispatch_log")"
         PROTOCOL_INVALID_OUTPUTS+=("$r")
-        PROTOCOL_INVALID_REASONS+=("missing reviewer result")
+        PROTOCOL_INVALID_REASONS+=("$(gate_reviewer_reason_with_diagnosis "missing reviewer result" "$_facts")")
         gate_protocol_attempt_record reviewer "$r" 1 retryable-failure \
-          "missing reviewer result" "$rf" || exit 2
+          "missing reviewer result" "$rf" "$_facts" || exit 2
       elif gate_reviewer_protocol_verify_snapshot \
           "$_HASH_CMD" "${REVIEWER_POST_WAIT_HASHES[$i]}" \
           "$rf" "$r" "$SCOPE_MANIFEST_DIGEST" "$SCOPE_MANIFEST_PATH" true \
@@ -3609,10 +3612,12 @@ RBRIEF_EOF
         REVIEWER_VERDICTS+=("$reviewer_verdict")
         gate_protocol_attempt_record reviewer "$r" 1 accepted ok "$rf" || exit 2
       else
+        _invalid_reason="${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-<other>}"
+        _facts="$(gate_reviewer_reason_facts "$_invalid_reason" "$rf" "$_dispatch_log")"
         PROTOCOL_INVALID_OUTPUTS+=("$r")
-        PROTOCOL_INVALID_REASONS+=("${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-<other>}")
+        PROTOCOL_INVALID_REASONS+=("$(gate_reviewer_reason_with_diagnosis "$_invalid_reason" "$_facts")")
         gate_protocol_attempt_record reviewer "$r" 1 retryable-failure \
-          "${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-<other>}" "$rf" || exit 2
+          "$_invalid_reason" "$rf" "$_facts" || exit 2
       fi
     done
 
@@ -3623,6 +3628,10 @@ RBRIEF_EOF
     # only ever sees reviewer names, never the reason, and has to open
     # .agent-trace by hand (issue #619).
     declare -A _PROTOCOL_REASON_BY_REVIEWER=()
+    # Issue #752: the retry's own reason and the retry round's duration, so a reviewer that fails twice is reported
+    # with both attempts instead of the first attempt's reason alone.
+    declare -A _RETRY_REASON_BY_REVIEWER=()
+    _RETRY_ELAPSED=""
     for _pi in "${!PROTOCOL_INVALID_OUTPUTS[@]}"; do
       _PROTOCOL_REASON_BY_REVIEWER["${PROTOCOL_INVALID_OUTPUTS[$_pi]}"]="${PROTOCOL_INVALID_REASONS[$_pi]}"
     done
@@ -3647,9 +3656,11 @@ RBRIEF_EOF
             "$SCOPE_MANIFEST_PATH" "$SCOPE_MANIFEST_DIGEST" 2>/dev/null
         )" || _RETRY_REF_INDEX_JSON=null
 
+        _RETRY_STARTED="$SECONDS"
         _RETRY_PIDS=()
         _RETRY_NAMES=()
         _RETRY_OUTPUT_FILES=()
+        _RETRY_LOGS=()
         _RETRY_POST_WAIT_HASHES=()
         for _retry_i in "${!PROTOCOL_INVALID_OUTPUTS[@]}"; do
           r="${PROTOCOL_INVALID_OUTPUTS[$_retry_i]}"
@@ -3781,6 +3792,7 @@ RETRY_RBRIEF_EOF
           _RETRY_PIDS+=($!)
           _RETRY_NAMES+=("$r")
           _RETRY_OUTPUT_FILES+=("$_RETRY_OUTPUT")
+          _RETRY_LOGS+=("$_RETRY_LOG")
           say '  [retry] launched %s (pid %d)\n' "$r" "$!"
           gate_phase_emit reviewers info "retry launched $r"
         done
@@ -3809,6 +3821,7 @@ RETRY_RBRIEF_EOF
         done
         kill "$_RETRY_WATCHDOG_PID" 2>/dev/null || true
         wait "$_RETRY_WATCHDOG_PID" 2>/dev/null || true
+        _RETRY_ELAPSED="$((SECONDS - _RETRY_STARTED))"
 
         # Issue #751: as in the first round, a failed retry's report is
         # verified only once it has stopped changing.
@@ -3864,9 +3877,20 @@ RETRY_RBRIEF_EOF
                "$_HASH_CMD" "$_retry_baseline" \
                "$rf" "$r" "$SCOPE_MANIFEST_DIGEST" "$SCOPE_MANIFEST_PATH" true \
              || ! reviewer_verdict="$(_gate_reviewer_protocol_verdict_extract "$rf" "$r")"; then
+            _exhausted_reason="${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-}"
+            if [[ -z "$_exhausted_reason" && ! -s "$rf" ]]; then
+              # An exit-0 retry that wrote nothing used to be recorded as the vague
+              # "transport or protocol failure" while the report showed attempt 1's reason (issue #752).
+              _exhausted_reason="missing reviewer result"
+            elif [[ -z "$_exhausted_reason" && " ${_RETRY_TAMPERED[*]:-} " == *" $r "* ]]; then
+              _exhausted_reason="report changed after its attempt ended"
+            fi
+            _exhausted_reason="${_exhausted_reason:-transport or protocol failure}"
+            _facts="$(gate_reviewer_reason_facts "$_exhausted_reason" "$rf" "${_RETRY_LOGS[$i]:-}")"
+            _RETRY_REASON_BY_REVIEWER["$r"]="$(gate_reviewer_reason_with_diagnosis "$_exhausted_reason" "$_facts")"
             PROTOCOL_INVALID_OUTPUTS+=("$r")
             gate_protocol_attempt_record reviewer "$r" 2 exhausted \
-              "${GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR:-transport or protocol failure}" "$rf" || exit 2
+              "$_exhausted_reason" "$rf" "$_facts" || exit 2
             printf 'Error: retry still failed for %s\n' "$r" >&2
             continue
           fi
@@ -3888,7 +3912,7 @@ RETRY_RBRIEF_EOF
               break
             fi
           done
-          say '  [retry] %s recovered on retry.\n' "$r"
+          say '  [retry] %s recovered on retry (retry round %ss).\n' "$r" "$_RETRY_ELAPSED"
           gate_protocol_attempt_record reviewer "$r" 2 recovered ok "$rf" || exit 2
         done
       fi
@@ -3898,7 +3922,13 @@ RETRY_RBRIEF_EOF
       printf 'Error: reviewer protocol INCOMPLETE for: %s\n' \
         "${PROTOCOL_INVALID_OUTPUTS[*]}" >&2
       for _pr in "${PROTOCOL_INVALID_OUTPUTS[@]}"; do
-        printf '  %s: %s\n' "$_pr" "${_PROTOCOL_REASON_BY_REVIEWER[$_pr]:-<reason unavailable>}" >&2
+        if [[ -n "${_RETRY_REASON_BY_REVIEWER[$_pr]:-}" ]]; then
+          printf '  %s: attempt 1: %s\n' "$_pr" "${_PROTOCOL_REASON_BY_REVIEWER[$_pr]:-<reason unavailable>}" >&2
+          printf '  %s: attempt 2 (the one retry; retry round %ss): %s\n' \
+            "$_pr" "${_RETRY_ELAPSED:-?}" "${_RETRY_REASON_BY_REVIEWER[$_pr]}" >&2
+        else
+          printf '  %s: %s\n' "$_pr" "${_PROTOCOL_REASON_BY_REVIEWER[$_pr]:-<reason unavailable>}" >&2
+        fi
       done
       printf 'Every selected reviewer must complete the declared-surface checklist and actionable finding contract.\n' >&2
       exit 1

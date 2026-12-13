@@ -512,6 +512,16 @@ if [[ "$brief_file" == *-synthesis.md ]]; then
 else
   effective_mode="${CODEX_GATE_STUB_MODE:-success}"
 fi
+# Issue #752: CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER=<name> applies CODEX_GATE_STUB_ATTEMPT_SHAPE (first attempt) and
+# CODEX_GATE_STUB_RETRY_SHAPE (its retry, default: the same shape) to that reviewer only.
+if [[ -n "${CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER:-}" && "$brief_file" != *-synthesis.md \
+    && "$reviewer_name" == "$CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER" ]]; then
+  if [[ "$brief_file" == *-retry1-*.md ]]; then
+    effective_mode="${CODEX_GATE_STUB_RETRY_SHAPE:-${CODEX_GATE_STUB_ATTEMPT_SHAPE:-success}}"
+  else
+    effective_mode="${CODEX_GATE_STUB_ATTEMPT_SHAPE:-success}"
+  fi
+fi
 if [[ "$effective_mode" == fail \
     && -n "${CODEX_GATE_STUB_FAIL_REVIEWER:-}" \
     && "$reviewer_name" != "$CODEX_GATE_STUB_FAIL_REVIEWER" ]]; then
@@ -563,6 +573,22 @@ case "$effective_mode" in
     printf "ERROR: You've hit your usage limit. Upgrade to Pro or try again at 9:15 PM.\n" > "${stub_trace%.jsonl}.stderr"
     : > "$stub_trace"
     exit 1
+    ;;
+  context-only)
+    # Issue #752 (#726's critic retry): the dispatch log holds only pm-dispatch's context lines, the context refresh
+    # used up its bound, and no report is written; exits 0 like a session that never got to its task.
+    printf 'context: refreshing repo index for %s (bound 90s)\n' "$PWD" >&2
+    printf 'context: index refresh exceeded 90s bound for %s — continuing without a fresh index\n' "$PWD" >&2
+    exit 0
+    ;;
+  truncated-report)
+    # Issue #752: a report cut off inside its result block (the fence is never closed); exits 0.
+    output_path=$(grep -o '\- new:.*' "$brief_file" | head -1 | sed 's/^- new:[[:space:]]*//')
+    if [[ -n "$output_path" ]]; then
+      mkdir -p "$(dirname "$output_path")"
+      printf '## %s -- advise\n```reviewer_result_v1\n{"reviewer":"%s",\n' "$reviewer_name" "$reviewer_name" > "$output_path"
+    fi
+    exit 0
     ;;
   no-verdict)
     # Writes a non-empty output file but omits the Verdict line — simulates
@@ -13151,6 +13177,96 @@ test_parallel_reviewer_protocol_evidence_contract_retry_still_fails() {
   pass "$name"
 }
 
+# Behavior: (issue #752) a reviewer whose report is cut off on both attempts ends INCOMPLETE after exactly one retry,
+# and the report names BOTH attempts, each with what it left (the partial report's size), plus the retry round's
+# duration -- not only the first attempt's bare "truncated reviewer result". The other reviewer is unaffected.
+test_parallel_reviewer_truncated_twice_reports_both_attempts() {
+  local name="reviewer-protocol/truncated-twice-reports-both-attempts"
+  should_run "$name" || return 0
+  local dir="$TMP_ROOT/$name" home="$TMP_ROOT/$name/home"
+  local repo="$TMP_ROOT/$name/repo" runner="$TMP_ROOT/$name/runner"
+  local out="$TMP_ROOT/$name/out" err="$TMP_ROOT/$name/err" code=0 attempts
+  mkdir -p "$dir"
+  create_runner "$runner"
+  create_agents "$home" critic qa-tester
+  create_repo "$repo" docs
+  set +e
+  CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER=critic CODEX_GATE_STUB_ATTEMPT_SHAPE=truncated-report \
+    run_gate "$home" "$runner" "$repo" "$out" "$err" \
+      --base main --reviewers critic,qa-tester --mode parallel
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]] || { fail "$name" "code=$code err=$(cat "$err" 2>/dev/null)"; return; }
+  assert_file_contains "$name" "$err" "reviewer protocol INCOMPLETE for: critic" || return
+  assert_file_contains "$name" "$err" "critic: attempt 1: truncated reviewer result: output file " || return
+  assert_file_contains "$name" "$err" "critic: attempt 2 (the one retry; retry round " || return
+  grep -qE 'critic: attempt 2 \(the one retry; retry round [0-9]+s\): truncated reviewer result: output file [0-9]+ bytes' "$err" \
+    || { fail "$name" "attempt 2 line lacks the round duration or the report size: $(grep 'attempt 2' "$err")"; return; }
+  assert_not_contains "$name" "$err" "qa-tester: attempt" || return
+  assert_not_contains "$name" "$out" "[synthesis attempt" || return
+  attempts="$(find "$repo/.gate-results" -name 'gate-protocol-attempts-*.jsonl' -print 2>/dev/null | head -1)"
+  [[ -n "$attempts" ]] && [[ "$(jq -rs '[.[] | select(.reviewer == "critic") | .outcome] | join(",")' "$attempts")" == "retryable-failure,exhausted" ]] \
+    || { fail "$name" "critic attempt outcomes: $(jq -c . "$attempts" 2>/dev/null)"; return; }
+  pass "$name"
+}
+
+# Behavior: (issue #752, #726's critic retry) an attempt whose dispatch log holds only the context-refresh lines and
+# that writes no report is reported as a missing report with that fact -- the refresh used up its bound -- on both
+# attempts, so a context/hook failure is not hidden behind a parser reason. Before, the retry was recorded as the vague
+# "transport or protocol failure".
+test_parallel_reviewer_context_only_attempt_names_the_refresh() {
+  local name="reviewer-protocol/context-only-attempt-names-the-refresh"
+  should_run "$name" || return 0
+  local dir="$TMP_ROOT/$name" home="$TMP_ROOT/$name/home"
+  local repo="$TMP_ROOT/$name/repo" runner="$TMP_ROOT/$name/runner"
+  local out="$TMP_ROOT/$name/out" err="$TMP_ROOT/$name/err" code=0 attempts reason2
+  mkdir -p "$dir"
+  create_runner "$runner"
+  create_agents "$home" critic qa-tester
+  create_repo "$repo" docs
+  set +e
+  CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER=critic CODEX_GATE_STUB_ATTEMPT_SHAPE=context-only \
+    run_gate "$home" "$runner" "$repo" "$out" "$err" \
+      --base main --reviewers critic,qa-tester --mode parallel
+  code=$?
+  set -e
+  [[ "$code" -eq 1 ]] || { fail "$name" "code=$code err=$(cat "$err" 2>/dev/null)"; return; }
+  assert_file_contains "$name" "$err" "critic: attempt 1: missing reviewer result: output file not written" || return
+  assert_file_contains "$name" "$err" "the context index refresh hit its bound before the executor started" || return
+  attempts="$(find "$repo/.gate-results" -name 'gate-protocol-attempts-*.jsonl' -print 2>/dev/null | head -1)"
+  # The record keeps the bare reason (gate stats groups on it) and carries the facts as their own field.
+  reason2="$(jq -rs '[.[] | select(.reviewer == "critic" and .attempt == 2)][0] | "\(.reason)|\(.diagnosis // "")"' "$attempts" 2>/dev/null)"
+  [[ "$reason2" == "missing reviewer result|output file not written; "*"the context index refresh hit its bound"* ]] \
+    || { fail "$name" "attempt 2 reason|diagnosis=$reason2"; return; }
+  pass "$name"
+}
+
+# Behavior: (issue #752) a cut-off first report followed by a complete retry recovers, and only the complete retry
+# report reaches synthesis; the retry's duration is shown.
+test_parallel_reviewer_truncated_then_complete_recovers() {
+  local name="reviewer-protocol/truncated-then-complete-recovers"
+  should_run "$name" || return 0
+  local dir="$TMP_ROOT/$name" home="$TMP_ROOT/$name/home"
+  local repo="$TMP_ROOT/$name/repo" runner="$TMP_ROOT/$name/runner"
+  local out="$TMP_ROOT/$name/out" err="$TMP_ROOT/$name/err" code=0
+  mkdir -p "$dir"
+  create_runner "$runner"
+  create_agents "$home" critic qa-tester
+  create_repo "$repo" docs
+  set +e
+  CODEX_GATE_STUB_ATTEMPT_SHAPE_REVIEWER=critic CODEX_GATE_STUB_ATTEMPT_SHAPE=truncated-report \
+    CODEX_GATE_STUB_RETRY_SHAPE=success CODEX_GATE_STUB_SYNTHESIS_FINAL=GO \
+    run_gate "$home" "$runner" "$repo" "$out" "$err" \
+      --base main --reviewers critic,qa-tester --mode parallel
+  code=$?
+  set -e
+  [[ "$code" -eq 0 ]] || { fail "$name" "code=$code err=$(cat "$err" 2>/dev/null)"; return; }
+  grep -qE 'critic recovered on retry \(retry round [0-9]+s\)' "$out" \
+    || { fail "$name" "no recovery line with the round duration"; return; }
+  assert_file_contains "$name" "$out" "[synthesis attempt 1]" || return
+  pass "$name"
+}
+
 # Behavior: a detailed reviewer-contract reason stays retryable, so appending a
 # specific diagnostic never silently declassifies a correctable failure.
 # Steps: make architecture-reviewer emit a blocking finding with medium severity
@@ -15333,6 +15449,9 @@ run_test test_reviewer_protocol_evidence_less_blocker_is_incomplete
 run_test test_sequential_reviewer_protocol_out_of_range_line_is_incomplete
 run_test test_parallel_reviewer_protocol_evidence_contract_recovers_on_retry
 run_test test_parallel_reviewer_protocol_evidence_contract_retry_still_fails
+run_test test_parallel_reviewer_truncated_twice_reports_both_attempts
+run_test test_parallel_reviewer_context_only_attempt_names_the_refresh
+run_test test_parallel_reviewer_truncated_then_complete_recovers
 run_test test_parallel_reviewer_missing_test_gap_recovers_on_retry
 run_test test_parallel_reviewer_test_gap_diagnostic_names_offending_value
 run_test test_parallel_reviewer_detailed_reason_is_retryable

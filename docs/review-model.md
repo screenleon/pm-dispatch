@@ -501,6 +501,37 @@ cross-reviewer tamper check hashes it again before synthesis, so a write
 through that path after acceptance still fails the gate closed. A cancelled
 gate stops before this step and accepts nothing.
 
+When an attempt leaves no usable report, its reason says what it did leave
+(#752). A `transport failure`, `truncated reviewer result` or
+`missing reviewer result` reason is followed by these facts, in this order,
+separated by `; `:
+
+- the output file: `output file not written`, `output file empty`, or
+  `output file N bytes` (a report cut off inside its result block);
+- how the dispatch ended, from its own `run: ... state: ... exit: ...` line,
+  or `dispatch log has no end line` when there is none (a watchdog kill
+  leaves no such line);
+- `the context index refresh hit its bound before the executor started`,
+  when the log says so, so a context or hook failure is not read as a parser
+  truncation;
+- the size and path of the executor trace the log names, or
+  `no executor trace found`.
+
+The reason keeps its stem first, so these facts never change whether it is
+retried. In the `gate_protocol_attempt_v1` record the `reason` stays as it
+was and the facts are a separate `diagnosis` field, present only when there
+are facts, so `pmctl gate stats` still groups attempts by reason. A reviewer that fails both attempts is reported with both reasons
+and the retry round's duration:
+
+```text
+  critic: attempt 1: truncated reviewer result: output file 2048 bytes; ...
+  critic: attempt 2 (the one retry; retry round 312s): missing reviewer result: output file not written; ...
+```
+
+Only a complete report that passes verification takes part in synthesis; a
+retry never joins a cut-off report to a later one, and there is still exactly
+one retry.
+
 Seeded multi-gap live-model runs are evaluated separately with
 `tools/eval/gate-test-gap-live-eval.sh`. The report exposes recall, range,
 variance, and optional regression observations with `correctness_gate:false`;

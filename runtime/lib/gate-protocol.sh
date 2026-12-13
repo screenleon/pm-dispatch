@@ -136,12 +136,88 @@ gate_reviewer_quota_exhausted_signature() {
   return 1
 }
 
-# gate_protocol_attempt_record <role> <reviewer> <attempt> <outcome> <reason> <artifact>
+# Issue #752: "truncated reviewer result" and "missing reviewer result" used to be the whole story for a reviewer
+# attempt that left no usable report, so a cut-off report, an empty file, a dispatch the watchdog killed before it
+# reported an end, and a context refresh that used up its bound all read the same. The facts below tell them apart.
+#
+# gate_reviewer_attempt_diagnosis <output-file> [dispatch-log]
+#   Print one line of "; "-separated facts about what a failed reviewer attempt left behind: the output file (not
+#   written, empty, or its size), the dispatch's own end line (`run: ... state: ... exit: ...`, or that there is none),
+#   whether the context index refresh hit its bound, and the size of the executor trace the log names. Read-only.
+gate_reviewer_attempt_diagnosis() {
+  local output="$1" log="${2-}" parts=() run_line="" trace="" file bytes joined
+  if [[ ! -e "$output" ]]; then
+    parts+=("output file not written")
+  elif [[ ! -s "$output" ]]; then
+    parts+=("output file empty")
+  else
+    bytes="$(wc -c < "$output" 2>/dev/null)" || bytes=""
+    parts+=("output file ${bytes//[[:space:]]/} bytes")
+  fi
+  if [[ -z "$log" ]]; then
+    :
+  elif [[ ! -r "$log" ]]; then
+    parts+=("no dispatch log")
+  else
+    run_line="$(grep -m1 -E '^run: run-[^ ]+ +state: ' -- "$log" 2>/dev/null | tr -d '\r')" || run_line=""
+    if [[ -n "$run_line" ]]; then
+      run_line="${run_line%%  (advisory*}"
+      run_line="${run_line#*state: }"
+      parts+=("dispatch ended with state: ${run_line//  / }")
+    else
+      parts+=("dispatch log has no end line (the dispatch did not report how it ended; a watchdog kill looks like this)")
+    fi
+    if grep -q 'context: index refresh exceeded' -- "$log" 2>/dev/null; then
+      parts+=("the context index refresh hit its bound before the executor started")
+    fi
+    while IFS= read -r file; do
+      [[ "$file" == *.jsonl ]] && trace="$file"
+    done < <(gate_reviewer_quota_evidence_files "$log")
+    if [[ -n "$trace" ]]; then
+      bytes="$(wc -c < "$trace" 2>/dev/null)" || bytes=""
+      parts+=("executor trace ${bytes//[[:space:]]/} bytes ($trace)")
+    elif [[ -n "$run_line" ]]; then
+      parts+=("no executor trace found")
+    fi
+  fi
+  joined="$(printf '%s; ' "${parts[@]}")"
+  printf '%s\n' "${joined%; }"
+}
+
+# gate_reviewer_reason_facts <reason> <output-file> [dispatch-log]
+#   Print gate_reviewer_attempt_diagnosis when <reason> says the attempt left no usable report (transport failure,
+#   truncated or missing reviewer result); print nothing for any other reason, because it already names the defect
+#   in a report that exists.
+gate_reviewer_reason_facts() {
+  case "${1%%:*}" in
+    "transport failure"|"truncated reviewer result"|"missing reviewer result")
+      gate_reviewer_attempt_diagnosis "$2" "${3-}" ;;
+  esac
+}
+
+# gate_reviewer_reason_with_diagnosis <reason> <facts>
+#   Print <reason> for a reader: followed by <facts> (from gate_reviewer_reason_facts) when there are any. The stem
+#   stays first, so gate_protocol_reason_retryable classifies the result exactly as it classified the bare reason.
+#   The attempt record keeps <reason> as it is and stores <facts> as its own field, so `pmctl gate stats` still
+#   groups reasons rather than counting every byte size apart.
+gate_reviewer_reason_with_diagnosis() {
+  local reason="$1" facts="${2-}"
+  if [[ -z "$facts" ]]; then
+    printf '%s\n' "$reason"
+  elif [[ "$reason" == *:* ]]; then
+    printf '%s; %s\n' "$reason" "$facts"
+  else
+    printf '%s: %s\n' "$reason" "$facts"
+  fi
+}
+
+# gate_protocol_attempt_record <role> <reviewer> <attempt> <outcome> <reason> <artifact> [diagnosis]
 #   Append one gate_protocol_attempt_v1 JSON line to $PROTOCOL_RECOVERY_PATH.
-#   An empty <reviewer> is recorded as JSON null. Returns non-zero only if the
+#   An empty <reviewer> is recorded as JSON null. A non-empty [diagnosis] (what a failed attempt left behind, issue
+#   #752) is added as a "diagnosis" field; without one the line is the same as before. Returns non-zero only if the
 #   append itself fails.
 gate_protocol_attempt_record() {
-  local role="$1" reviewer="$2" attempt="$3" outcome="$4" reason="$5" artifact="$6"
+  local role="$1" reviewer="$2" attempt="$3" outcome="$4" reason="$5" artifact="$6" diagnosis="${7-}"
   # Every argument here is a plain string or number (no file operand), so turn the MSYS
   # path rewriting off for this one call: a native Windows jq would otherwise turn an
   # artifact path such as /c/Users/... into C:/Users/... (and /w/out.md into W:/out.md),
@@ -149,6 +225,7 @@ gate_protocol_attempt_record() {
   MSYS2_ARG_CONV_EXCL='*' jq -nc \
     --arg role "$role" --arg reviewer "$reviewer" --argjson attempt "$attempt" \
     --arg outcome "$outcome" --arg reason "$reason" --arg artifact "$artifact" \
+    --arg diagnosis "$diagnosis" \
     --arg scope_sha "$SCOPE_MANIFEST_DIGEST" \
     --arg subject_fingerprint "$GATE_BINDING_SUBJECT_FINGERPRINT" '{
       kind:"gate_protocol_attempt_v1",schema_version:1,
@@ -157,7 +234,7 @@ gate_protocol_attempt_record() {
       attempt:$attempt,outcome:$outcome,reason:$reason,artifact:$artifact,
       scope_manifest_sha256:$scope_sha,
       subject_fingerprint:$subject_fingerprint
-    }' >> "$PROTOCOL_RECOVERY_PATH"
+    } + (if $diagnosis == "" then {} else {diagnosis:$diagnosis} end)' >> "$PROTOCOL_RECOVERY_PATH"
 }
 
 # gate_protocol_single_retry_outcome <role> <attempt> <complete> <reason> <artifact>
