@@ -146,7 +146,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
 | CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
-| CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 | P2 | hygiene |
+| CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 
 ---
 
