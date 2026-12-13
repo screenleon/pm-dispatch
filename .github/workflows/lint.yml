@@ -314,6 +314,32 @@ jobs:
           TEST_GUARDS_PROGRESS: "1"
         run: ./tests/shell/test-guards.sh
 
+  # TEMPORARY (CC-705): collect evidence for the flaky concurrent-refresh case. Removed before this PR leaves draft.
+  cc705-repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Repeat the case alone, then the whole suite
+        run: |
+          fails=0
+          for r in $(seq 1 150); do
+            out="$(./tests/shell/test-guards.sh --filter ctx-inject-hook/concurrent-prompts-start-one-refresh 2>&1)" || true
+            if grep -q 'FAIL ' <<<"$out"; then fails=$((fails+1)); echo "alone run $r:"; grep 'FAIL ' <<<"$out"; fi
+          done
+          echo "alone: $fails of 150 failed"
+          suite_fails=0
+          for r in $(seq 1 8); do
+            out="$(./tests/shell/test-guards.sh 2>&1)" || true
+            if grep -q 'FAIL  ctx-inject-hook/concurrent' <<<"$out"; then suite_fails=$((suite_fails+1)); echo "suite run $r:"; grep 'FAIL ' <<<"$out"; fi
+          done
+          echo "suite: $suite_fails of 8 failed"
+          (( fails + suite_fails == 0 ))
+
   test-guard-framework:
     runs-on: ubuntu-latest
     steps:
