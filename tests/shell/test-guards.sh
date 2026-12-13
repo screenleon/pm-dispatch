@@ -4637,17 +4637,22 @@ ctx_inject_hook_concurrent_prompts_start_one_refresh() {
   local name="ctx-inject-hook/concurrent-prompts-start-one-refresh"
   should_run "$name" || return 0
   command -v sqlite3 >/dev/null 2>&1 || { $LIST || skip "$name" "sqlite3 not installed"; return 0; }
-  local dir repo payload i started total
+  local dir repo payload i started total lock at_hooks_exit trace_at_hooks_exit
   _ctx_bg_make_repo
+  lock="$repo/.pm-dispatch/ctx/refresh.lockdir"
   for i in 1 2 3; do _ctx_bg_hook >/dev/null & done
   wait
   started="$(grep -c '^started$' "$dir/trace")"; total="$(grep -vc '^worker-' "$dir/trace")"
+  # CC-705: what a failure needs to tell an early worker exit from a lock that went away while its worker ran. Taken
+  # before the release, while every worker should still be blocked in the fake index.
+  trace_at_hooks_exit="$(tr '\n' ' ' < "$dir/trace")"
+  at_hooks_exit="lock=$([[ -d "$lock" ]] && echo present || echo absent) owner=$(cat "$lock/owner" 2>/dev/null) heartbeat=$(cat "$lock/heartbeat" 2>/dev/null) index.done=$([[ -e "$dir/index.done" ]] && echo yes || echo no) refresh.failed=$([[ -e "$repo/.pm-dispatch/ctx/refresh.failed" ]] && echo yes || echo no)"
   : > "$dir/release"
   _ctx_wait_trace "$dir/trace" '^worker-'
   if [[ "$started" == 1 && "$total" == 3 && "$(wc -l < "$dir/index.calls" | tr -d ' ')" == 1 ]]; then
     PASS=$((PASS+1))
   else
-    _ctx_bg_fail "$name" "three simultaneous prompts: $started started of $total decisions ([$(_ctx_bg_decisions)]), index runs=$(wc -l < "$dir/index.calls" 2>/dev/null | tr -d ' ')"
+    _ctx_bg_fail "$name" "three simultaneous prompts: $started started of $total decisions ([$(_ctx_bg_decisions)]), index runs=$(wc -l < "$dir/index.calls" 2>/dev/null | tr -d ' '); when the hooks had exited: trace=[$trace_at_hooks_exit] $at_hooks_exit; refresh.log=[$(tr '\n' ' ' < "$repo/.pm-dispatch/ctx/refresh.log" 2>/dev/null)]"
   fi
   rm -rf "$dir"
 }

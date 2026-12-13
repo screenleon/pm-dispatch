@@ -147,6 +147,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 | CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
+| CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh（約 40 次 CI 失敗 3 次），本機與 ubuntu:24.04 容器都重現不了]** 先讓失敗訊息印出 hook 結束當下的完整 trace（含 worker 行）、鎖的狀態與 refresh.log，分辨是 worker 提早結束還是鎖在 worker 執行中消失；拿到證據後再修。 | test/hook | 2026-12-13 | feedback:2026-12-13 | P2 | hygiene |
 
 ---
 
@@ -2817,3 +2818,21 @@ symlink 或改名的 adapter 仍被拒絕。
 - 沒有取得 #726 原案例的 attempt 紀錄，根因仍未確認；本單讓下一次發生時看得出是哪一種。
 
 **See**: issue #752、#726、#731；[[CC-669]]、[[CC-701]]、[[CC-521]]、[[CC-545]]。
+
+---
+## CC-705 — 同時進來的 prompt 偶爾啟動不只一個背景 refresh（CI 偶發失敗） 🔵 active
+
+**Problem**：`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh`（#762 加入，#775 後開始出現）在 GitHub ubuntu runner 上偶爾失敗，最近約 40 次 CI 失敗 3 次（main `ab08b84`、`10a86d9`，PR #802 第二次 push），重跑即通過。失敗時的決策是 `skipped-lost-race started started`（index 2 次）、`started started skipped-lost-race`（2 次）、`started started started`（3 次）。
+
+**已確定**：
+- 鎖由原子的 `mkdir` 取得，trace 沒有 `took-over`，所以第二個 `started` 拿鎖的那一刻，前一個 worker 的鎖已經被移除。
+- `runtime/lib/prompt-context.sh` 裡只有兩處會移除鎖：worker 結束時的 `_pm_prompt_context_release_lock`，與接管過期鎖的 `rm -rf`。後者沒有發生，所以是某個 worker 在 fake index 應該還卡住時就結束了（index 提早返回，或 worker 收到訊號；bash 收到 SIGTERM 時也會跑 EXIT trap）。suite 裡沒有其他會刪這個鎖或殺這個 worker 的東西。
+- 原本的失敗訊息濾掉了 `worker-` 行，分不出上面哪一種。
+
+**重現嘗試（都通過）**：WSL（bash 5.1）手寫重現加 CPU 負載 150 次、真正的 case 加負載 60 次、`taskset` 限 1 和 2 顆 CPU 各 40 次、整個 test-guards 8 次；`ubuntu:24.04` 容器（bash 5.2.21，與 CI 相同）60 次。另外確認 worker 裡的 `$( )` 不會執行 worker 的 EXIT trap（若會，`refresh-runs-beside-the-prompt` 也會固定失敗）。
+
+**本單第一步（診斷）**：失敗訊息加上 hook 全部結束、release 之前的完整 trace（含 worker 行）、鎖是否存在與其 owner／heartbeat、`index.done`、`refresh.failed`，以及 `refresh.log`。
+
+**下一步**：在 CI 上收集證據（例如 draft PR 暫時重複跑這個 case），依證據修 `prompt-context.sh` 或測試，再移除重複。不放寬斷言：「同時進來的 prompt 只啟動一次 refresh」是 #741 要的行為。
+
+**See**: issue #741；[[CC-690]]；PR #762、#775。
