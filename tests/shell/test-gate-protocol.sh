@@ -316,10 +316,117 @@ case_quota_signature_follows_the_run_footer() {
   fi
 }
 
+# Behavior: (issue #752) a diagnosis is stored as its own "diagnosis" field and the reason stays as given, so
+# `pmctl gate stats` keeps grouping by reason; without a diagnosis the line has no such key at all.
+case_record_diagnosis_is_its_own_field_only_when_given() {
+  local name="gate_protocol_attempt_record: a diagnosis is its own field, absent when not given"
+  should_run "$name" || return 0
+  gp_reset record-diagnosis
+  gate_protocol_attempt_record reviewer critic 1 retryable-failure "missing reviewer result" /w/c.md "output file empty"
+  gate_protocol_attempt_record reviewer critic 2 recovered ok /w/c2.md
+  local got
+  got="$(jq -rs 'map("\(.reason)|\(.diagnosis // "-")|\(has("diagnosis"))") | join(" ; ")' "$PROTOCOL_RECOVERY_PATH")"
+  if [[ "$got" == "missing reviewer result|output file empty|true ; ok|-|false" ]]; then
+    pass "$name"
+  else
+    fail "$name" "got=$got"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# gate_reviewer_attempt_diagnosis / gate_reviewer_reason_with_diagnosis (issue #752)
+# ---------------------------------------------------------------------------
+
+# Behavior: the output file's three failure shapes read differently: never written, written empty, and written with
+# content (a cut-off report), which names its size.
+case_diagnosis_tells_output_file_shapes_apart() {
+  local name="attempt diagnosis: output not written, empty and partial are told apart"
+  should_run "$name" || return 0
+  local dir="$tmp_root/diag-output" absent empty partial
+  mkdir -p "$dir"
+  absent="$(gate_reviewer_attempt_diagnosis "$dir/none.md")"
+  : > "$dir/empty.md"
+  empty="$(gate_reviewer_attempt_diagnosis "$dir/empty.md")"
+  printf '%s\n' '```reviewer_result_v1' '{"reviewer":"critic"' > "$dir/partial.md"
+  partial="$(gate_reviewer_attempt_diagnosis "$dir/partial.md")"
+  if [[ "$absent" == "output file not written" && "$empty" == "output file empty" \
+      && "$partial" == "output file 43 bytes" ]]; then
+    pass "$name"
+  else
+    fail "$name" "absent=$absent empty=$empty partial=$partial"
+  fi
+}
+
+# Behavior: a dispatch log that holds only pm-dispatch's context lines (the #726 retry) says the dispatch never
+# reported an end and that the context refresh used up its bound, instead of reading as a parser truncation.
+case_diagnosis_names_refresh_only_log() {
+  local name="attempt diagnosis: a log of context lines only names the refresh bound and the missing end line"
+  should_run "$name" || return 0
+  local dir="$tmp_root/diag-refresh" got
+  mkdir -p "$dir"
+  printf '%s\r\n' 'context: refreshing repo index for /r (bound 90s)' \
+    'context: index refresh exceeded 90s bound for /r — continuing without a fresh index' > "$dir/gate.log"
+  got="$(gate_reviewer_attempt_diagnosis "$dir/none.md" "$dir/gate.log")"
+  if [[ "$got" == "output file not written; dispatch log has no end line"*"; the context index refresh hit its bound before the executor started" \
+      && "$got" != *"executor trace"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "got=$got"
+  fi
+}
+
+# Behavior: a log that has the dispatch's end line reports its state and exit (CR and the advisory suffix dropped),
+# and the executor trace the run footer names is reported with its size; with no trace it says so.
+case_diagnosis_reports_dispatch_end_and_trace() {
+  local name="attempt diagnosis: reports the dispatch end line and the executor trace size"
+  should_run "$name" || return 0
+  local dir="$tmp_root/diag-end" t got none
+  t="$dir/.agent-trace"
+  mkdir -p "$t"
+  printf '%s\r\n' 'pmctl dispatch run: adapter=codex' \
+    'run: run-20261213T010101Z-abc123  state: completed  exit: 0  (advisory: durable record, NOT sentinel-authenticated)' \
+    > "$t/gate-1-critic.log"
+  printf '%s\n' '---' "trace:  $t/codex-1.jsonl" "stderr: $t/codex-1.stderr" '---' \
+    > "$t/run-20261213T010101Z-abc123.footer"
+  printf '%s\n' '{"type":"turn.started"}' > "$t/codex-1.jsonl"
+  got="$(gate_reviewer_attempt_diagnosis "$dir/none.md" "$t/gate-1-critic.log")"
+  rm -f "$t/run-20261213T010101Z-abc123.footer"
+  none="$(gate_reviewer_attempt_diagnosis "$dir/none.md" "$t/gate-1-critic.log")"
+  if [[ "$got" == "output file not written; dispatch ended with state: completed exit: 0; executor trace 24 bytes ($t/codex-1.jsonl)" \
+      && "$none" == "output file not written; dispatch ended with state: completed exit: 0; no executor trace found" ]]; then
+    pass "$name"
+  else
+    fail "$name" "got=$got none=$none"
+  fi
+}
+
+# Behavior: the facts are added only to reasons that mean "no usable report"; the stem stays first so the retry
+# classification is unchanged, and a reason that already names a defect in an existing report is left as it is.
+case_reason_with_diagnosis_keeps_stem_and_retry_class() {
+  local name="reason with diagnosis: keeps the stem, the retry class, and leaves other reasons alone"
+  should_run "$name" || return 0
+  local dir="$tmp_root/diag-reason" bare detailed other stale r
+  mkdir -p "$dir"
+  r="truncated reviewer result"; bare="$(gate_reviewer_reason_with_diagnosis "$r" "$(gate_reviewer_reason_facts "$r" "$dir/none.md")")"
+  r="transport failure: exit 1"; detailed="$(gate_reviewer_reason_with_diagnosis "$r" "$(gate_reviewer_reason_facts "$r" "$dir/none.md")")"
+  r="invalid finding contract: F-1"; other="$(gate_reviewer_reason_with_diagnosis "$r" "$(gate_reviewer_reason_facts "$r" "$dir/none.md")")"
+  r="stale subject binding"; stale="$(gate_reviewer_reason_with_diagnosis "$r" "$(gate_reviewer_reason_facts "$r" "$dir/none.md")")"
+  if [[ "$bare" == "truncated reviewer result: output file not written" \
+      && "$detailed" == "transport failure: exit 1; output file not written" \
+      && "$other" == "invalid finding contract: F-1" && "$stale" == "stale subject binding" ]] \
+      && gate_protocol_reason_retryable "$bare" && gate_protocol_reason_retryable "$detailed" \
+      && ! gate_protocol_reason_retryable "$stale"; then
+    pass "$name"
+  else
+    fail "$name" "bare=$bare detailed=$detailed other=$other stale=$stale"
+  fi
+}
+
 case_record_emits_full_v1_line
 case_record_named_reviewer_is_string_empty_is_null
 case_record_append_not_overwrite
 case_record_unwritable_path_returns_nonzero
+case_record_diagnosis_is_its_own_field_only_when_given
 case_reason_retryable_bare_stem_matches
 case_reason_retryable_stem_with_detail_suffix_matches
 case_reason_retryable_rejects_never_retry_reasons
@@ -334,5 +441,9 @@ case_outcome_record_write_failure_returns_2_no_token
 case_outcome_role_is_parametrised
 case_outcome_matches_legacy_pr_gate_records
 case_quota_signature_follows_the_run_footer
+case_diagnosis_tells_output_file_shapes_apart
+case_diagnosis_names_refresh_only_log
+case_diagnosis_reports_dispatch_end_and_trace
+case_reason_with_diagnosis_keeps_stem_and_retry_class
 
 th_summary

@@ -146,6 +146,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
 | CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
+| CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 
 ---
 
@@ -2793,3 +2794,26 @@ symlink 或改名的 adapter 仍被拒絕。
 - 本單（#801）先合併；#800 rebase 時把 fixture 的修改帶進改名後的 `test-pmctl-deliver.sh`（函式名同步改為 `_pmctl_deliver_tree_fingerprint`），CHANGELOG 的 CC-703 條目也改用 deliver 的名稱。
 
 **See**: [[CC-702]]、[[CC-588]]、[[CC-584]]；issue #606（Windows Job Object 啟動）；PR #794。
+
+---
+## CC-704 — reviewer 沒留下可用報告時，說出它留下了什麼；兩次都失敗時兩次的理由都要看得到 🔵 active
+
+**Problem**：issue #752（拆自 #726 A）。#726 的 critic 兩次都被判 `truncated reviewer result`，重試的 dispatch log 只有 context refresh 的訊息。讀程式碼（main `10a86d9`）可以確定的有兩點：
+1. 最後的 INCOMPLETE 報告只印 `_PROTOCOL_REASON_BY_REVIEWER`，也就是**第一次** attempt 的理由。重試若 exit 0 卻沒寫檔，`GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR` 是空的，attempt 紀錄寫成含糊的 `transport or protocol failure`，畫面上仍是第一次的 `truncated reviewer result`。所以 #726「兩次都 truncated」很可能只有第一次是截斷，重試其實是沒有輸出（推論，沒有原案例的 attempt 紀錄可以確認）。
+2. `truncated reviewer result`（結果區塊沒有閉合）與 `missing reviewer result`（沒有區塊或檔案是空的）不帶任何事實，分不出報告被截斷、檔案沒寫、dispatch 被 watchdog 殺掉（沒有 `run:` 結束行），或 context refresh 用完時限。
+
+完整文件被誤判截斷（CRLF）已由 [[CC-669]]（#731）修掉，有測試，本單不重做。
+
+**修法**：
+- `runtime/lib/gate-protocol.sh`：`gate_reviewer_attempt_diagnosis <output> [log]` 列出輸出檔（未寫、空、N bytes）、dispatch 的 `run: ... state: ... exit: ...` 結束行（沒有就說沒有）、`context: index refresh exceeded` 是否出現、log 所指 executor trace 的大小；`gate_reviewer_reason_with_diagnosis` 只對 `transport failure`／`truncated reviewer result`／`missing reviewer result` 三種 stem 附加這些事實，stem 保持在最前面，所以 `gate_protocol_reason_retryable` 的判定不變。attempt 紀錄的 `reason` 維持原字串，事實另存在 `diagnosis` 欄位（有才寫），`pmctl gate stats` 的理由分組不受位元組數影響。
+- `runtime/bin/pr-gate.sh` parallel 路徑：第一回合三個失敗分支與重試回合的 `exhausted` 都用它；重試 exit 0 而沒寫檔時理由改為 `missing reviewer result`，報告在 attempt 結束後被改時為 `report changed after its attempt ended`；最後報告印出 attempt 1 與 attempt 2 的理由及重試回合的秒數，`recovered` 那行也帶秒數。
+- `docs/review-model.md`：理由後面的事實與兩次失敗的報告格式。
+
+**測試**：`test-gate-protocol.sh` 四個函式層案例（輸出檔三種形狀、只有 context 行的 log、結束行與 trace、stem 與重試分類不變）；`test-pr-gate.sh` 三個案例 `reviewer-protocol/{truncated-twice-reports-both-attempts,context-only-attempt-names-the-refresh,truncated-then-complete-recovers}`，stub 新增 `CODEX_GATE_STUB_ATTEMPT_SHAPE[_REVIEWER]`／`CODEX_GATE_STUB_RETRY_SHAPE` 與 `context-only`、`truncated-report` 兩種形狀。
+
+**未做**：
+- 沒有改重試的策略（仍是一次、整份重跑）。issue 建議的「把截斷的報告交給 reviewer 補完」需要先定義安全與新鮮度契約，沒有做；目前只有通過驗證的完整報告能進 synthesis。
+- sequential 模式不在範圍內（整份結果由一個 session 寫，沿用 CC-588 的重跑）。
+- 沒有取得 #726 原案例的 attempt 紀錄，根因仍未確認；本單讓下一次發生時看得出是哪一種。
+
+**See**: issue #752、#726、#731；[[CC-669]]、[[CC-701]]、[[CC-521]]、[[CC-545]]。
