@@ -147,7 +147,8 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 | CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
-| CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh（約 40 次 CI 失敗 3 次），本機與 ubuntu:24.04 容器都重現不了]** 先讓失敗訊息印出 hook 結束當下的完整 trace（含 worker 行）、鎖的狀態與 refresh.log，分辨是 worker 提早結束還是鎖在 worker 執行中消失；拿到證據後再修。 | test/hook | 2026-12-13 | feedback:2026-12-13 | P2 | hygiene |
+| CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
+| CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 
 ---
 
@@ -2824,15 +2825,23 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Problem**：`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh`（#762 加入，#775 後開始出現）在 GitHub ubuntu runner 上偶爾失敗，最近約 40 次 CI 失敗 3 次（main `ab08b84`、`10a86d9`，PR #802 第二次 push），重跑即通過。失敗時的決策是 `skipped-lost-race started started`（index 2 次）、`started started skipped-lost-race`（2 次）、`started started started`（3 次）。
 
-**已確定**：
-- 鎖由原子的 `mkdir` 取得，trace 沒有 `took-over`，所以第二個 `started` 拿鎖的那一刻，前一個 worker 的鎖已經被移除。
-- `runtime/lib/prompt-context.sh` 裡只有兩處會移除鎖：worker 結束時的 `_pm_prompt_context_release_lock`，與接管過期鎖的 `rm -rf`。後者沒有發生，所以是某個 worker 在 fake index 應該還卡住時就結束了（index 提早返回，或 worker 收到訊號；bash 收到 SIGTERM 時也會跑 EXIT trap）。suite 裡沒有其他會刪這個鎖或殺這個 worker 的東西。
-- 原本的失敗訊息濾掉了 `worker-` 行，分不出上面哪一種。
+**根本原因（2026-12-14，CI 證據）**：GitHub 的 `ubuntu-latest` 已是 `ubuntu-26.04`，其預設 `mkdir` 是 uutils（Rust）。它先檢查路徑，再呼叫 mkdir(2)；若目錄在兩者之間被別人建立，它收到 `EEXIST`、`statx` 看到是目錄，仍以 exit 0 結束。所以 `mkdir "$lock"` 不是原子的：兩個 hook 都以為拿到鎖。
+- 暫時的 `cc705-repro` job（PR #803 的 `af8def1`、`10775bd`）：三個 hook 同時跑 400 輪，7 輪啟動兩個 refresh；兩個 worker 記錄到**同一個**鎖 inode 與同一個 owner，鎖從未被移除（先前「鎖被提早移除」的推論是錯的）。
+- strace：輸的那個 hook 的 `mkdir` 行程依序是 `statx` → ENOENT、`mkdir(...)` → `EEXIST`、`statx` → 目錄、`exited with 0`；hook 接著寫 heartbeat 並啟動 worker。
+- 本機（WSL bash 5.1、GNU coreutils）與 `ubuntu:24.04` 容器用的是 GNU `mkdir`，所以重現不了。
 
-**重現嘗試（都通過）**：WSL（bash 5.1）手寫重現加 CPU 負載 150 次、真正的 case 加負載 60 次、`taskset` 限 1 和 2 顆 CPU 各 40 次、整個 test-guards 8 次；`ubuntu:24.04` 容器（bash 5.2.21，與 CI 相同）60 次。另外確認 worker 裡的 `$( )` 不會執行 worker 的 EXIT trap（若會，`refresh-runs-beside-the-prompt` 也會固定失敗）。
+**修正**：`runtime/lib/prompt-context.sh` 的鎖與 reclaim fence 改由 `_pm_prompt_context_claim_dir` 取得：`mkdir` 之後在目錄裡用 noclobber（`O_EXCL`）建立 `claim`，只有建立成功的一方算拿到；不開子 shell（hook 不多啟動行程，#741）。fence 釋放改為先刪 `claim` 再 `rmdir`。斷言不放寬。
+- 回歸測試 `ctx-inject-hook/lock-lost-inside-mkdir-starts-no-second-refresh`：PATH 最前面放一個假的 `mkdir`，在被要求建鎖時先跑完一整個對手 hook，再用真的 mkdir 建目錄並像 uutils 一樣 exit 0。舊程式：決策 `started started`、index 2 次（失敗）；新程式：`started skipped-lost-race`、1 次。
+- 診斷用的失敗訊息（`81c5ac1`）保留；暫時的 `cc705-repro` job 與 `.github/cc705-strace.sh` 在 PR 離開 draft 前移除。
 
-**本單第一步（診斷）**：失敗訊息加上 hook 全部結束、release 之前的完整 trace（含 worker 行）、鎖是否存在與其 owner／heartbeat、`index.done`、`refresh.failed`，以及 `refresh.log`。
-
-**下一步**：在 CI 上收集證據（例如 draft PR 暫時重複跑這個 case），依證據修 `prompt-context.sh` 或測試，再移除重複。不放寬斷言：「同時進來的 prompt 只啟動一次 refresh」是 #741 要的行為。
+**後續**：`runtime/lib/portable.sh` 的 `mkdir_lock` 主鎖已有 noclobber 的 owner 選舉，不受影響；但它的 reclaimdir（`mkdir "$reclaimdir"`）同樣只看 `mkdir` 的回傳值，在 uutils 上兩個 reclaimer 可能同時進入。見 [[CC-706]]。
 
 **See**: issue #741；[[CC-690]]；PR #762、#775。
+
+## CC-706 — `mkdir_lock` 的 reclaimdir 在 uutils `mkdir` 上不是互斥的 🟢 someday
+
+**Problem**：`runtime/lib/portable.sh` 的 `mkdir_lock` 回收過期鎖時以 `mkdir "$reclaimdir"` 當作 fence。uutils `mkdir` 在目錄於它的檢查與 mkdir(2) 之間被別人建立時仍 exit 0（CC-705 的 CI strace），所以兩個 reclaimer 可能同時認為拿到 fence，fence 要防的 ABA（第二個刪掉第一個的接手者）又可能發生。主鎖本身已有 noclobber 的 owner 選舉，不受影響。
+
+**做法**：比照 CC-705 的 `_pm_prompt_context_claim_dir`，fence 由 `mkdir` 後以 noclobber 建立的檔案決定歸屬，釋放時一併刪除；測試以模擬 uutils 的假 `mkdir` 重現。
+
+**See**: [[CC-705]]。
