@@ -149,6 +149,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 | CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
+| CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 
 ---
 
@@ -2845,3 +2846,13 @@ symlink 或改名的 adapter 仍被拒絕。
 **做法**：比照 CC-705 的 `_pm_prompt_context_claim_dir`，fence 由 `mkdir` 後以 noclobber 建立的檔案決定歸屬，釋放時一併刪除；測試以模擬 uutils 的假 `mkdir` 重現。
 
 **See**: [[CC-705]]。
+
+## CC-707 — git 拒絕 repo 時，pmctl 默默改用 `global` 分區 🟢 someday
+
+**Problem**：issue #720 的 2026-12-14 驗證。在 Codex 沙盒裡（帳號 `CodexSandboxOnline`，repo 擁有者是使用者自己）執行 `pmctl worktree create`，git 回 `fatal: detected dubious ownership`。`runtime/lib/state-paths.sh` 的 `_sw_project_key` 用 `2>/dev/null` 吞掉 `git rev-parse --show-toplevel` 的錯誤，回傳 `global`；worktree create 因此印出 `.../projects/global/worktrees/checkouts/diag-codex-acl` 的路徑警告，最後只說 `git worktree add failed`，看不出是 repo 認不出來。state-writer 對需要持久化的寫入會拒絕 `global`（`cannot determine project partition`），但 checkout 路徑在那之前就算好了。
+
+**做法**：pmctl 需要 repo 的指令（至少 `worktree create`）在算 project key 之前先確認 `git rev-parse` 成功，失敗時停下並印出 git 的第一行錯誤（含 `safe.directory` 的提示）；不改變真的不在 repo 時的既有行為。測試以 `GIT_CONFIG_COUNT` 等方式讓 git 拒絕 repo 來重現。
+
+**相關**：同一次驗證確認在 Codex `workspace-write` 沙盒裡 `.git` 是唯讀的（`cannot lock ref ... Permission denied`），worktree 本來就要在沙盒外建立；那是 Codex 的設計，不屬本單。
+
+**See**: issue #720；[[CC-695]]。
