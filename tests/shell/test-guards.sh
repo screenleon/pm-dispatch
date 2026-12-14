@@ -4637,17 +4637,62 @@ ctx_inject_hook_concurrent_prompts_start_one_refresh() {
   local name="ctx-inject-hook/concurrent-prompts-start-one-refresh"
   should_run "$name" || return 0
   command -v sqlite3 >/dev/null 2>&1 || { $LIST || skip "$name" "sqlite3 not installed"; return 0; }
-  local dir repo payload i started total
+  local dir repo payload i started total lock at_hooks_exit trace_at_hooks_exit
   _ctx_bg_make_repo
+  lock="$repo/.pm-dispatch/ctx/refresh.lockdir"
   for i in 1 2 3; do _ctx_bg_hook >/dev/null & done
   wait
   started="$(grep -c '^started$' "$dir/trace")"; total="$(grep -vc '^worker-' "$dir/trace")"
+  # CC-705: what a failure needs to tell an early worker exit from a lock that went away while its worker ran. Taken
+  # before the release, while every worker should still be blocked in the fake index.
+  trace_at_hooks_exit="$(tr '\n' ' ' < "$dir/trace")"
+  at_hooks_exit="lock=$([[ -d "$lock" ]] && echo present || echo absent) owner=$(cat "$lock/owner" 2>/dev/null) heartbeat=$(cat "$lock/heartbeat" 2>/dev/null) index.done=$([[ -e "$dir/index.done" ]] && echo yes || echo no) refresh.failed=$([[ -e "$repo/.pm-dispatch/ctx/refresh.failed" ]] && echo yes || echo no)"
   : > "$dir/release"
   _ctx_wait_trace "$dir/trace" '^worker-'
   if [[ "$started" == 1 && "$total" == 3 && "$(wc -l < "$dir/index.calls" | tr -d ' ')" == 1 ]]; then
     PASS=$((PASS+1))
   else
-    _ctx_bg_fail "$name" "three simultaneous prompts: $started started of $total decisions ([$(_ctx_bg_decisions)]), index runs=$(wc -l < "$dir/index.calls" 2>/dev/null | tr -d ' ')"
+    _ctx_bg_fail "$name" "three simultaneous prompts: $started started of $total decisions ([$(_ctx_bg_decisions)]), index runs=$(wc -l < "$dir/index.calls" 2>/dev/null | tr -d ' '); when the hooks had exited: trace=[$trace_at_hooks_exit] $at_hooks_exit; refresh.log=[$(tr '\n' ' ' < "$repo/.pm-dispatch/ctx/refresh.log" 2>/dev/null)]"
+  fi
+  rm -rf "$dir"
+}
+
+ctx_inject_hook_lock_lost_inside_mkdir_starts_no_second_refresh() {
+  # Behavior (CC-705): a prompt whose mkdir of the refresh lock reports success although another prompt made the lock
+  # first starts no second refresh. uutils mkdir, the default on Ubuntu 26.04, does that when the directory appears
+  # between its check and its mkdir(2): EEXIST on a directory, exit 0. Steps: put a mkdir first on PATH that, when it is
+  # asked for the lock and a rival is armed, runs a whole rival hook first (it takes the lock and starts its worker),
+  # then makes the directory with the real mkdir and exits 0 as uutils does; run one armed hook; require the rival's
+  # "started", this hook's "skipped-lost-race", and one index run.
+  local name="ctx-inject-hook/lock-lost-inside-mkdir-starts-no-second-refresh"
+  should_run "$name" || return 0
+  command -v sqlite3 >/dev/null 2>&1 || { $LIST || skip "$name" "sqlite3 not installed"; return 0; }
+  local dir repo payload real_mkdir decisions index_runs
+  _ctx_bg_make_repo
+  real_mkdir="$(type -P mkdir)"
+  mkdir -p "$dir/bin"
+  cat > "$dir/bin/mkdir" <<STUB
+#!/usr/bin/env bash
+target="\${!#}"
+if [[ -n "\${CC705_RIVAL_PAYLOAD:-}" && "\$target" == */refresh.lockdir && ! -e "\$target" ]]; then
+  printf '%s' "\$CC705_RIVAL_PAYLOAD" | env -u CC705_RIVAL_PAYLOAD "$CTX_HOOK" >/dev/null 2>&1
+  "$real_mkdir" "\$@" 2>/dev/null || [[ -d "\$target" ]]
+  exit
+fi
+exec "$real_mkdir" "\$@"
+STUB
+  chmod +x "$dir/bin/mkdir"
+  printf '%s' "$payload" | env -u PM_DISPATCH_PROMPT_CONTEXT_REFRESH PATH="$dir/bin:$PATH" CC705_RIVAL_PAYLOAD="$payload" \
+    PM_DISPATCH_PROMPT_CONTEXT_PMCTL="$dir/fake-pmctl" PM_PROMPT_CONTEXT_REFRESH_TRACE="$dir/trace" "$CTX_HOOK" \
+    >/dev/null 2>&1
+  decisions="$(_ctx_bg_decisions)"
+  : > "$dir/release"
+  _ctx_wait_trace "$dir/trace" '^worker-'
+  index_runs="$(wc -l < "$dir/index.calls" 2>/dev/null | tr -d ' ')"
+  if [[ "$decisions" == "started skipped-lost-race " && "$index_runs" == 1 ]]; then
+    PASS=$((PASS+1))
+  else
+    _ctx_bg_fail "$name" "rival then this hook: decisions=[$decisions] (want [started skipped-lost-race ]), index runs=${index_runs:-0}"
   fi
   rm -rf "$dir"
 }
@@ -5044,6 +5089,7 @@ ctx_inject_hook_gives_the_scan_an_index_budget
 ctx_inject_hook_refresh_runs_beside_the_prompt
 ctx_inject_hook_stale_refresh_lock_is_replaced
 ctx_inject_hook_concurrent_prompts_start_one_refresh
+ctx_inject_hook_lock_lost_inside_mkdir_starts_no_second_refresh
 ctx_inject_hook_failed_refresh_is_not_retried_at_once
 ctx_inject_hook_refresh_worker_leaves_a_lock_it_no_longer_owns
 ctx_inject_hook_refresh_cleanup_runs_no_text_from_the_path

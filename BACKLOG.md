@@ -147,6 +147,9 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 | CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
+| CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
+| CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
+| CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 
 ---
 
@@ -2817,3 +2820,39 @@ symlink 或改名的 adapter 仍被拒絕。
 - 沒有取得 #726 原案例的 attempt 紀錄，根因仍未確認；本單讓下一次發生時看得出是哪一種。
 
 **See**: issue #752、#726、#731；[[CC-669]]、[[CC-701]]、[[CC-521]]、[[CC-545]]。
+
+---
+## CC-705 — 同時進來的 prompt 偶爾啟動不只一個背景 refresh（CI 偶發失敗） 🔵 active
+
+**Problem**：`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh`（#762 加入，#775 後開始出現）在 GitHub ubuntu runner 上偶爾失敗，最近約 40 次 CI 失敗 3 次（main `ab08b84`、`10a86d9`，PR #802 第二次 push），重跑即通過。失敗時的決策是 `skipped-lost-race started started`（index 2 次）、`started started skipped-lost-race`（2 次）、`started started started`（3 次）。
+
+**根本原因（2026-12-14，CI 證據）**：GitHub 的 `ubuntu-latest` 已是 `ubuntu-26.04`，其預設 `mkdir` 是 uutils（Rust）。它先檢查路徑，再呼叫 mkdir(2)；若目錄在兩者之間被別人建立，它收到 `EEXIST`、`statx` 看到是目錄，仍以 exit 0 結束。所以 `mkdir "$lock"` 不是原子的：兩個 hook 都以為拿到鎖。
+- 暫時的 `cc705-repro` job（PR #803 的 `af8def1`、`10775bd`）：三個 hook 同時跑 400 輪，7 輪啟動兩個 refresh；兩個 worker 記錄到**同一個**鎖 inode 與同一個 owner，鎖從未被移除（先前「鎖被提早移除」的推論是錯的）。
+- strace：輸的那個 hook 的 `mkdir` 行程依序是 `statx` → ENOENT、`mkdir(...)` → `EEXIST`、`statx` → 目錄、`exited with 0`；hook 接著寫 heartbeat 並啟動 worker。
+- 本機（WSL bash 5.1、GNU coreutils）與 `ubuntu:24.04` 容器用的是 GNU `mkdir`，所以重現不了。
+
+**修正**：`runtime/lib/prompt-context.sh` 的鎖與 reclaim fence 改由 `_pm_prompt_context_claim_dir` 取得：`mkdir` 之後在目錄裡用 noclobber（`O_EXCL`）建立 `claim`，只有建立成功的一方算拿到；不開子 shell（hook 不多啟動行程，#741）。fence 釋放改為先刪 `claim` 再 `rmdir`。斷言不放寬。
+- 回歸測試 `ctx-inject-hook/lock-lost-inside-mkdir-starts-no-second-refresh`：PATH 最前面放一個假的 `mkdir`，在被要求建鎖時先跑完一整個對手 hook，再用真的 mkdir 建目錄並像 uutils 一樣 exit 0。舊程式：決策 `started started`、index 2 次（失敗）；新程式：`started skipped-lost-race`、1 次。
+- 診斷用的失敗訊息（`81c5ac1`）保留；暫時的 `cc705-repro` job 與 `.github/cc705-strace.sh` 在 PR 離開 draft 前移除。
+
+**後續**：`runtime/lib/portable.sh` 的 `mkdir_lock` 主鎖已有 noclobber 的 owner 選舉，不受影響；但它的 reclaimdir（`mkdir "$reclaimdir"`）同樣只看 `mkdir` 的回傳值，在 uutils 上兩個 reclaimer 可能同時進入。見 [[CC-706]]。
+
+**See**: issue #741；[[CC-690]]；PR #762、#775。
+
+## CC-706 — `mkdir_lock` 的 reclaimdir 在 uutils `mkdir` 上不是互斥的 🟢 someday
+
+**Problem**：`runtime/lib/portable.sh` 的 `mkdir_lock` 回收過期鎖時以 `mkdir "$reclaimdir"` 當作 fence。uutils `mkdir` 在目錄於它的檢查與 mkdir(2) 之間被別人建立時仍 exit 0（CC-705 的 CI strace），所以兩個 reclaimer 可能同時認為拿到 fence，fence 要防的 ABA（第二個刪掉第一個的接手者）又可能發生。主鎖本身已有 noclobber 的 owner 選舉，不受影響。
+
+**做法**：比照 CC-705 的 `_pm_prompt_context_claim_dir`，fence 由 `mkdir` 後以 noclobber 建立的檔案決定歸屬，釋放時一併刪除；測試以模擬 uutils 的假 `mkdir` 重現。
+
+**See**: [[CC-705]]。
+
+## CC-707 — git 拒絕 repo 時，pmctl 默默改用 `global` 分區 🟢 someday
+
+**Problem**：issue #720 的 2026-12-14 驗證。在 Codex 沙盒裡（帳號 `CodexSandboxOnline`，repo 擁有者是使用者自己）執行 `pmctl worktree create`，git 回 `fatal: detected dubious ownership`。`runtime/lib/state-paths.sh` 的 `_sw_project_key` 用 `2>/dev/null` 吞掉 `git rev-parse --show-toplevel` 的錯誤，回傳 `global`；worktree create 因此印出 `.../projects/global/worktrees/checkouts/diag-codex-acl` 的路徑警告，最後只說 `git worktree add failed`，看不出是 repo 認不出來。state-writer 對需要持久化的寫入會拒絕 `global`（`cannot determine project partition`），但 checkout 路徑在那之前就算好了。
+
+**做法**：pmctl 需要 repo 的指令（至少 `worktree create`）在算 project key 之前先確認 `git rev-parse` 成功，失敗時停下並印出 git 的第一行錯誤（含 `safe.directory` 的提示）；不改變真的不在 repo 時的既有行為。測試以 `GIT_CONFIG_COUNT` 等方式讓 git 拒絕 repo 來重現。
+
+**相關**：同一次驗證確認在 Codex `workspace-write` 沙盒裡 `.git` 是唯讀的（`cannot lock ref ... Permission denied`），worktree 本來就要在沙盒外建立；那是 Codex 的設計，不屬本單。
+
+**See**: issue #720；[[CC-695]]。

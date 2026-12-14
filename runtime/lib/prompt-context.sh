@@ -14,6 +14,7 @@
 # directory, the reclaim fence: its holder re-reads the heartbeat (a contender that saw the same stale lock earlier
 # may find a fresh one by now), removes the old lock, makes the new one, and only then lets go of the fence.
 # mkdir_lock's owner liveness cannot be used here: its owner would be this hook, which exits at once.
+# Both directories are won by the `claim` file made inside them, not by mkdir alone (_pm_prompt_context_claim_dir).
 # A run that fails writes refresh.failed, and no new run starts for 10 minutes; its output is refresh.log. The worker
 # never deletes the database (a reader may have it open; with no rows the scan answers empty), and nothing here writes
 # through a link: the cache directories must be real directories, and the two marker files replace whatever entry
@@ -34,6 +35,27 @@ _pm_prompt_context_read_small() {
     read -r -n 40 -t 2 __rs_value < "$1" 2>/dev/null || true
   fi
   printf -v "$2" '%s' "$__rs_value"
+}
+
+# <dir>: make <dir> and win it, or fail. A successful mkdir does not prove this caller made the directory: uutils mkdir
+# (the default on Ubuntu 26.04) checks first, and when another process creates the directory between its check and
+# its mkdir(2), it sees EEXIST on a directory and still exits 0 (CC-705). The `claim` file is the exclusive step:
+# noclobber creates it with O_EXCL, so of the callers whose mkdir reported success exactly one wins. No subshell: a
+# process start is what the hook avoids (issue #741).
+_pm_prompt_context_claim_dir() {
+  local __cd_rc=0 __cd_had_noclobber=0
+  mkdir "$1" 2>/dev/null || return 1
+  [[ -o noclobber ]] && __cd_had_noclobber=1
+  set -o noclobber
+  { : > "$1/claim"; } 2>/dev/null || __cd_rc=1
+  (( __cd_had_noclobber )) || set +o noclobber
+  return "$__cd_rc"
+}
+
+# Let go of the reclaim fence this hook won: its claim, then the directory.
+_pm_prompt_context_drop_fence() {
+  rm -f -- "$1/claim" 2>/dev/null || true
+  rmdir "$1" 2>/dev/null || true
 }
 
 _pm_prompt_context_start_background_index() {
@@ -73,7 +95,7 @@ _pm_prompt_context_start_background_index() {
     if [[ -d "$reclaim" && -n "$(find "$reclaim" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
       rm -rf -- "$reclaim" 2>/dev/null || true
     fi
-    if ! mkdir "$reclaim" 2>/dev/null; then
+    if ! _pm_prompt_context_claim_dir "$reclaim"; then
       _pm_prompt_context_trace skipped-reclaiming
       return 0
     fi
@@ -85,7 +107,7 @@ _pm_prompt_context_start_background_index() {
         _pm_prompt_context_read_small "$lock/heartbeat" beat_again
       fi
       if [[ "$beat_again" != "$beat" ]]; then
-        rmdir "$reclaim" 2>/dev/null || true
+        _pm_prompt_context_drop_fence "$reclaim"
         _pm_prompt_context_trace skipped-replaced
         return 0
       fi
@@ -98,13 +120,13 @@ _pm_prompt_context_start_background_index() {
   local ctx_ready=0
   [[ -d "$ctx_dir" ]] && ctx_ready=1
   (( ctx_ready )) || { mkdir -p "$ctx_dir" 2>/dev/null && ctx_ready=1; }
-  if (( ! ctx_ready )) || ! mkdir "$lock" 2>/dev/null; then
-    (( took_over )) && { rmdir "$reclaim" 2>/dev/null || true; }
+  if (( ! ctx_ready )) || ! _pm_prompt_context_claim_dir "$lock"; then
+    (( took_over )) && _pm_prompt_context_drop_fence "$reclaim"
     _pm_prompt_context_trace skipped-lost-race
     return 0
   fi
   printf '%s\n' "$now" > "$lock/heartbeat"
-  (( took_over )) && { rmdir "$reclaim" 2>/dev/null || true; }
+  (( took_over )) && _pm_prompt_context_drop_fence "$reclaim"
   _pm_prompt_context_trace started
   ( _pm_prompt_context_index_worker "$repo_root" "$pmctl_cli" "$budget_ms" "$lock" "$initial_budget_ms" ) >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null || true
