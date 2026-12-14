@@ -314,23 +314,6 @@ jobs:
           TEST_GUARDS_PROGRESS: "1"
         run: ./tests/shell/test-guards.sh
 
-  # TEMPORARY (CC-705): collect evidence for the flaky concurrent-refresh case. Removed before this PR leaves draft.
-  cc705-repro:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v6
-      - name: Install strace
-        run: sudo apt-get install -y -qq strace >/dev/null
-      - name: Three hooks at once, plain, recording the lock inode each worker runs under
-        run: bash .github/cc705-strace.sh plain 400
-      - name: Three hooks at once under strace, printing every syscall on the lock when two refreshes start
-        run: bash .github/cc705-strace.sh strace 300
-
   test-guard-framework:
     runs-on: ubuntu-latest
     steps:
