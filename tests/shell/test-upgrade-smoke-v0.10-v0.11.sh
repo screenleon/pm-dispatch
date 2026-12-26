@@ -62,6 +62,7 @@ test_enabled_hosts_are_installable() {
   should_run "$name" || return 0
   while IFS= read -r host; do
     count=$((count + 1))
+    # shellcheck disable=SC1091
     if ! (. "$REPO_ROOT/runtime/lib/host-manifest.sh" && . "$REPO_ROOT/runtime/lib/host-write.sh" && _host_write_module "$REPO_ROOT" "$host" install_module) >/dev/null 2>&1; then
       fail "$name" "host has no install module: $host"
       return
