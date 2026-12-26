@@ -354,17 +354,12 @@ test_install_guards_codex_refreshes_legacy_hook_path() {
 }
 
 # Behavior: reinstall migrates this checkout's retired legacy memory hook path
-# without retaining a duplicate old entry, and prunes the current-path session
-# hook outright (session_lifecycle is retired — pruned, never re-added). The
-# scripts/-prefixed pre-rename session path is left alone: it is not tracked
-# for pruning because session_lifecycle was only ever wired at the current
-# runtime/hooks/ path (hosts/codex/bin/install.sh itself post-dates the
-# scripts/ -> runtime/hooks rename), so a hooks.json claiming that ancestry is
-# not a real prior install state, just an untouched foreign-looking entry.
+# without retaining a duplicate old entry, and prunes the retired session hook
+# at its pre-rename scripts/ path, which main wrote between #401 and #415 and
+# which no longer exists on disk (session_lifecycle is retired — never re-added).
 # Steps: seed raw legacy commands plus foreign lookalikes, run the installer,
-# then assert the memory hook migrated, the current-path session hook is gone,
-# the pre-rename session entry is left untouched, and foreign entries are
-# untouched.
+# then assert the memory hook migrated, no session hook of this checkout is
+# left, and foreign entries are untouched.
 test_install_guards_codex_refreshes_legacy_memory_session_hooks() {
   local name="install-guards-codex-refreshes-legacy-memory-session-hooks"
   should_run "$name" || return 0
@@ -399,7 +394,7 @@ test_install_guards_codex_refreshes_legacy_memory_session_hooks() {
       --arg new_memory "$new_memory" --arg new_session "$new_session" \
       --arg foreign_memory "$foreign_memory" --arg foreign_session "$foreign_session" '
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $old_memory)] | length) == 0 and
-      ([.hooks.Stop[]?.hooks[]?.command | select(. == $old_session)] | length) == 1 and
+      ([.hooks.Stop[]?.hooks[]?.command | select(. == $old_session)] | length) == 0 and
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $new_memory)] | length) == 1 and
       ([.hooks.Stop[]?.hooks[]?.command | select(. == $new_session)] | length) == 0 and
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $foreign_memory)] | length) == 1 and
@@ -428,7 +423,8 @@ test_install_guards_codex_refreshes_other_checkout_paths() {
     PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:($old+"/hosts/codex/hooks/command-guard.sh")}]},
                 {matcher:"Read",hooks:[{type:"command",command:"/foreign/hook.sh"}]}],
     UserPromptSubmit:[{hooks:[{type:"command",command:($old+"/scripts/guard-inject-memory.sh")}]}],
-    Stop:[{hooks:[{type:"command",command:($old+"/runtime/hooks/guard-session-summary.sh --host codex")}]}]
+    Stop:[{hooks:[{type:"command",command:($old+"/runtime/hooks/guard-session-summary.sh --host codex")},
+                  {type:"command",command:($old+"/scripts/guard-session-summary.sh --host codex")}]}]
   }}' > "$home/hooks.json"
   CODEX_HOME="$home" PM_DISPATCH_PLATFORM=linux bash "$REPO_ROOT/hosts/codex/bin/install.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
   if jq -e --arg guard "$(posix_hook_cmd "$REPO_ROOT/hosts/codex/hooks/command-guard.sh")" \
@@ -759,7 +755,7 @@ test_codex_installer_writes_only_forms_the_shared_list_knows() {
   fi
 
   forms="$(codex_host_managed_hook_forms "$wire_root")"
-  if [[ "$(jq -c '[.guard, .memory, .session] | map(length)' <<<"$forms")" != "[6,6,3]" ]]; then
+  if [[ "$(jq -c '[.guard, .memory, .session] | map(length)' <<<"$forms")" != "[6,6,6]" ]]; then
     fail "$name" "the shared list has an unexpected shape (guard, memory, session counts): $(jq -c . <<<"$forms")"
     return
   fi

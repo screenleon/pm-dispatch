@@ -2066,6 +2066,9 @@ These changes merged after v0.10.0 without a changelog entry.
   - Indexing follows `.gitignore` (#625).
   - A failed full-text rebuild keeps the previous index (CC-571, #539), and an interrupted refresh cleans up its temporary SQL file (CC-596, #637).
   - Memory usage is recorded for card paths that contain tabs, newlines or backslashes (CC-559, #521).
+- **Install and upgrade**
+  - Installing from a different checkout folder takes over the old one's entries (CC-447). Before, the Claude usage hook stayed beside the new one, so usage was recorded twice, and rerunning `install.sh` did not help. The old checkout's statusLine was kept as a chained command, the retired Codex session hook at its `scripts/` path was never removed, and the `~/` permission rules of a checkout outside your home directory stayed. Rerunning `install.sh` also cleans up the hooks and statusLine that an earlier upgrade left.
+  - The v0.10 to v0.11 upgrade smoke no longer asks for the `grok` host, which has no install step, so it can pass (CC-447).
 - **Delivery and locks**
   - `finish` commits a dispatched lane's output before gating (CC-584, #583), no longer exits silently (CC-586, #585), and judges `.gitignore` changes by content (CC-585, #623).
   - A lock directory left without an owner no longer blocks every dispatch (#624).

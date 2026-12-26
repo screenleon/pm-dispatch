@@ -1497,6 +1497,44 @@ test_install_dispatch_allowlist_refreshes_other_checkout_paths() {
   fi
 }
 
+# Behavior: a former checkout outside $HOME loses its tilde grants too. The
+# generator writes those as `Bash(~//abs/path...)`, which is not HOME-relative.
+# Steps: seed the prior ownership record and both spellings for a root outside
+# HOME plus a foreign one, install, then inspect permissions.allow.
+test_install_dispatch_allowlist_refreshes_checkout_outside_home() {
+  local name="test_install_dispatch_allowlist_refreshes_checkout_outside_home"
+  should_run "$name" || return 0
+  if _ti_skip_win "$name" "symlink ownership fixture is POSIX-only"; then return 0; fi
+  local home="$tmp_root/$name-home" old_root="$tmp_root/$name-old" claude_home settings
+  local foreign="Bash(~/$tmp_root/$name-foreign/adapters/claude/dispatch.sh:*)"
+  claude_home="$home/.claude"
+  settings="$claude_home/settings.json"
+  mkdir -p "$claude_home/adapters" "$claude_home/.pm-dispatch" "$old_root/adapters/claude"
+  ln -s "$old_root/adapters/claude" "$claude_home/adapters/claude"
+  jq -cn --arg src "$old_root/adapters/claude" --arg dst "$claude_home/adapters/claude" \
+    '{manifest_version:1,entries:[{src:$src,dst:$dst,mode:"symlink"}]}' \
+    > "$claude_home/.pm-dispatch/install-manifest.json"
+  jq -n --arg old "$old_root" --arg foreign "$foreign" '{permissions:{allow:[
+    ("Bash("+$old+"/adapters/claude/dispatch.sh:*)"),
+    ("Bash(~/"+$old+"/adapters/claude/dispatch.sh:*)"),
+    $foreign
+  ]}}' > "$settings"
+
+  HOME="$home" CLAUDE_HOME="$claude_home" CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 \
+    CLAUDE_CONFIG_TEST_PREFLIGHT_HOME="$REAL_HOME" \
+    bash "$REPO_ROOT/install.sh" >/dev/null 2>&1
+
+  if jq -e --arg old "$old_root/" --arg foreign "$foreign" --arg root "$REPO_ROOT" '
+      ([.permissions.allow[]? | select(contains($old))] | length) == 0 and
+      (.permissions.allow | index($foreign)) != null and
+      any(.permissions.allow[]?; startswith("Bash("+$root+"/adapters/"))
+    ' "$settings" >/dev/null; then
+    pass "$name"
+  else
+    fail "$name" "stale grants of a checkout outside HOME survived: $(jq -c .permissions.allow "$settings")"
+  fi
+}
+
 # Behavior: changing dispatch_entrypoint in the same checkout revokes the old
 # Adapter Bash grant instead of accumulating a stale executable permission.
 # Steps: Arrange a same-root obsolete entrypoint grant; Act by installing; Assert
@@ -3129,6 +3167,58 @@ test_stop_hook_preservation() {
   pass "$name"
 }
 
+test_hooks_other_checkout_usage_and_statusline_replaced() {
+  # Behavior: installing from a new checkout takes over the usage Stop hook and the statusLine of the old one,
+  # while the old checkout still exists. The usage hook is wired once, even when an earlier upgrade already left
+  # the stale entry beside the current one; the old statusLine is not kept as a chain entry, neither from
+  # settings.json nor from an existing chain file. Lookalikes of other tools stay.
+  # Steps: for a plain and a spaced old root, seed the state (a) before the first upgrade and (b) after a faulty
+  # one, install, and compare the Stop commands, the statusLine and the chain file.
+  local name="hooks-other-checkout-usage-and-statusline-replaced"
+  should_run "$name" || return 0
+  local dir state home old q_old stop sl foreign_stop foreign_sl got want seeded_sl
+  stop="$(_ti_wired_cmd "$REPO_ROOT/hosts/claude/hooks/log-usage.sh")"
+  sl="$(_ti_wired_cmd "$REPO_ROOT/hosts/claude/hooks/save-rate-limits.sh")"
+  foreign_stop="/foreign/scripts/log-usage.sh"
+  foreign_sl="$tmp_root/$name-foreign/hosts/claude/hooks/save-rate-limits.sh"
+  mkdir -p "${foreign_sl%/*}"
+  : > "$foreign_sl"
+  for dir in old-root "old root"; do
+    old="$tmp_root/$name/$dir"
+    mkdir -p "$old/cli" "$old/hosts/claude/hooks"
+    : > "$old/install.sh"; : > "$old/uninstall.sh"; : > "$old/hosts/claude/hooks/save-rate-limits.sh"
+    printf '#!/usr/bin/env bash\n' > "$old/cli/pmctl"; chmod +x "$old/cli/pmctl"
+    q_old="$(printf '%q' "$old")"
+    for state in before after; do
+      home="$tmp_root/$name/$state-${dir// /_}"
+      mkdir -p "$home/.claude"
+      seeded_sl="$q_old/hosts/claude/hooks/save-rate-limits.sh"
+      printf '%s\n' "$foreign_sl" > "$home/.claude/statusline-chain.conf"
+      if [[ "$state" == after ]]; then
+        printf '%s\n%s\n' "$seeded_sl" "$foreign_sl" > "$home/.claude/statusline-chain.conf"
+        seeded_sl="$sl"
+      fi
+      jq -n --arg old "$q_old/hosts/claude/hooks/log-usage.sh" --arg cur "$stop" --arg foreign "$foreign_stop" \
+        --arg sl "$seeded_sl" --arg state "$state" '{
+          statusLine:{type:"command",command:$sl},
+          hooks:{Stop:([{hooks:[{type:"command",command:$old},{type:"command",command:$foreign}]}]
+            + (if $state == "after" then [{hooks:[{type:"command",command:$cur}]}] else [] end))}
+        }' > "$home/.claude/settings.json"
+
+      HOME="$home" bash "$REPO_ROOT/hosts/claude/bin/install-guards.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
+
+      got="$(jq -r '(.hooks.Stop[].hooks[].command), .statusLine.command' "$home/.claude/settings.json")"
+      want="$(printf '%s\n%s\n%s' "$stop" "$foreign_stop" "$sl")"
+      if [[ "$got" != "$want" ]]; then
+        fail "$name" "$state/$dir: got: $got"
+        return
+      fi
+      assert_file_content "$name" "$home/.claude/statusline-chain.conf" "$foreign_sl" || return 0
+    done
+  done
+  pass "$name"
+}
+
 test_statusline_install_chains_previous() {
   # Verifies that when a previous statusLine.command exists, install saves it to
   # statusline-chain.conf and replaces it with guard-save-rate-limits.sh; a second
@@ -3627,6 +3717,7 @@ test_install_adds_dispatch_allowlist
 test_install_dispatch_allowlist_idempotent
 test_install_dispatch_allowlist_backup_timestamped
 test_install_dispatch_allowlist_refreshes_other_checkout_paths
+test_install_dispatch_allowlist_refreshes_checkout_outside_home
 test_install_dispatch_allowlist_prunes_same_checkout_old_entrypoint
 test_dispatch_allowlist_lib_parity
 test_dispatch_allowlist_uninstall_removes_entries
@@ -3656,6 +3747,7 @@ test_userpromptsubmit_install_migrates_retired_context_hook
 test_userpromptsubmit_uninstall_preserves_unrelated
 test_stop_hook_migration
 test_stop_hook_preservation
+test_hooks_other_checkout_usage_and_statusline_replaced
 test_statusline_install_chains_previous
 test_statusline_install_preserves_existing_chain
 test_statusline_install_chains_previous_with_args
