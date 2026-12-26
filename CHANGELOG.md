@@ -6,7 +6,17 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.11.0] — 2026-12-26
+
+### Upgrading from v0.10.0
+
+- **`/ship` is now `/deliver`, and `pmctl ship` is now `pmctl deliver` (CC-702).** There is no alias for the old names.
+  1. In every place pm-dispatch is installed (for example Windows and WSL separately), run `git pull` and then `bash install.sh`. This adds `/deliver` and removes the old `~/.claude/commands/ship.md` link.
+  2. Change `pmctl ship ...` to `pmctl deliver ...` in your scripts and permission rules. The subcommands and their arguments are the same.
+  3. Start a new Claude Code session. `/ship` there now means Claude Code's own built-in command, which is a different workflow.
+  - Lanes that were in progress keep working: `pmctl deliver` reads the state files that `pmctl ship` wrote.
+- **`sqlite3` is needed for `pmctl context`.** See [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md) for installing it.
+- **Usage history moved to `~/.pm-dispatch/usage-tracker.jsonl` (CC-508), and the default models changed (CC-661).** The entries below say how to keep the previous behavior.
 
 ### Fixed
 
@@ -2003,6 +2013,77 @@ Versions follow [Semantic Versioning](https://semver.org/).
   migrate`, which does not exist. Remediation text is now derived from the
   migration registry: a command is only named when a runnable migration path
   actually exists; otherwise the error points at `pmctl state status`.
+
+### Recorded at release time
+
+These changes merged after v0.10.0 without a changelog entry.
+
+#### Added
+
+- **Hosts are installed, checked and removed from their manifests (CC-504, #442).** `install.sh`, `uninstall.sh` and `doctor.sh` work on the hosts you select and no longer need Claude as the base host. The product receipt lives outside any host directory; a receipt from an older Claude install is migrated.
+- **Codex dispatch continuation (CC-510, #443).** Codex sessions can wait for a detached dispatch and continue from its result.
+- **Gate tier, execution mode, pass kind and reviewer coverage are separate settings (CC-512, #450, #451).** `--reviewers` no longer changes the tier, and `--targeted` is a remediation pass that requires `--initial-result`. Each gate result now has a machine-written assurance sidecar bound to its digest, commits and subject.
+- **One resolver decides the gate policy (CC-513, #452).** The minimum tier, required reviewers and pass kind come from versioned tables. An explicit sequential or parallel choice is kept.
+- **Publishing accepts a current-tree `generic` gate GO (CC-528, #457).** `maintainer` stays the preferred policy, and `finish --gate-result` can reuse an existing result. A targeted pass alone never authorizes publishing.
+- **Publishing requires a full-suite pass on the current tree (CC-511 Phase A, #446).** Stale, partial or failed evidence, a dirty tree, or a HEAD that moved after the suite stops the publish.
+- **`pmctl artifacts show` prints the run directory's absolute path, and has `--json` (CC-524, #537).**
+- **`pmctl artifacts gc` summarizes a run before deleting it (CC-540, #515).** Verdicts, finding counts and durations survive the cleanup, and a summarized run stays on disk for `--grace-days` (default 3).
+- **`pmctl memory stats` follows a memory card from selected to applied to outcome (CC-567, #532).**
+- **`pmctl gate stats` reports what past gates cost (#552).**
+- **`pmctl time -- <command>` measures any command (CC-689, #743).** It reports cold and warm times and per-phase milliseconds.
+- **`doctor.sh --fix` restores missing executable bits on managed scripts (CC-461 first part, #575), and `doctor` reports tracked files checked out with CRLF (CC-582, #582).**
+- **Experimental native Windows Git Bash support for local Claude and Codex use (#571).** Linux and WSL2 remain the sign-off platforms. The ShellCheck bootstrap also works there (#601).
+- **A policy for where agent behavior belongs: prompt, skill, command or harness (CC-493, #513).** See `docs/skill-command-harness-policy.md`.
+
+#### Changed
+
+- **Shared runtime and tooling no longer assume a Claude host (CC-503, #445).** Memory, log and payload roots are resolved without a `.claude` default.
+- **Claude gets a smaller per-prompt memory budget (CC-566, #519).** It is 1500 bytes and 10 entries, because Claude Code already loads `MEMORY.md` once per session. Codex keeps the full budget.
+- **`pmctl trace tail` and `pmctl run-stats` read the event log in one `jq` pass (CC-364, #546; CC-573, #547).** Tailing 400 events went from about 24 s to 0.2 s.
+- **Gate preparation starts far fewer processes (CC-560, #511; CC-599, #647; CC-600, #649; CC-691, #763, #765, #766; #577).** Symbol search, the reference index, policy lookups and generated-file checks no longer start processes per item. The `reviewers` phase also records when the executor ended and when its output was checked (#770).
+- **Context queries and the prompt hook start fewer processes (CC-597, #641; CC-598, #643; CC-690, #773 to #776).** The prompt scan uses one `sqlite3` call and no scratch directory.
+- **Finding a project's memory costs less (CC-688, #761, #767 to #769).** The saving also applies to projects that have no memory.
+- **`pmctl artifacts list` reads times in batches (CC-698, #789).** On native Windows 60 runs went from 10.7 s to 1.29 s.
+- **The scope manifest scan stops as soon as a budget is exceeded, unless `--accept-scope-truncation` is set (CC-697, #788).**
+- **Scope expansion follows only top-level TypeScript and JavaScript `const`, `let` and `var` names (CC-655, #711).** Function-local names no longer use up the budget.
+
+#### Fixed
+
+- **Gate results and verdicts**
+  - The executor writes `<result>.staging`, so a gate that is killed no longer leaves an unbound `Final: GO` at the result path (CC-700, #797).
+  - A reviewer that failed but left a complete, verified report is accepted instead of run again (CC-701, #798).
+  - Reviewer override files are read once into a checked private snapshot; symlinks and files that change during the read are refused (CC-526, #475).
+  - A synthesis retry removes the old result file first, which stops repeated patch failures (CC-572, #541), and synthesis rejections name the rule that was broken (CC-562, #510).
+  - Reviewer evidence is diffed against the gate's own base, and the gate's own files stay out of the change set (CC-660, #719).
+  - The full suite refuses to run inside a QA attempt (CC-625, #709).
+- **Gate lifecycle**
+  - A detached gate is reported as started only after its supervisor proves it is running (#440).
+  - `gate cancel` also stops the pre-flight and supervisor process trees (#453).
+  - `gate wait` notices a killed supervisor early (CC-590, #627) and says why a gate stopped INCOMPLETE (CC-655, #710).
+  - `dispatch status` and repeated waits give the same answer and name the next action (CC-654, #707).
+- **Context index and memory**
+  - A slow index build can no longer hang `gate run`, `pm prepare` or a dispatch (#580, #602), and a `gate run` refresh keeps its progress for the next run (CC-693, #784).
+  - Indexing follows `.gitignore` (#625).
+  - A failed full-text rebuild keeps the previous index (CC-571, #539), and an interrupted refresh cleans up its temporary SQL file (CC-596, #637).
+  - Memory usage is recorded for card paths that contain tabs, newlines or backslashes (CC-559, #521).
+- **Delivery and locks**
+  - `finish` commits a dispatched lane's output before gating (CC-584, #583), no longer exits silently (CC-586, #585), and judges `.gitignore` changes by content (CC-585, #623).
+  - A lock directory left without an owner no longer blocks every dispatch (#624).
+- **Native Windows**
+  - Detached runs are isolated with Job Objects (CC-606, #608).
+  - The state root is checked against the real ACL (#603), and a refusal names the account and the remedy (CC-695, #786).
+  - `gate run` refuses a drive-letter state root before it starts (CC-694, #785).
+  - Operation records can be replaced (#587), and linked worktrees resolve their git directory (CC-591, #645).
+  - Reviewer guard checks run from PowerShell (CC-589, #629) and by absolute path for Claude (CC-699, #790).
+  - Large JSON values reach `jq` through files (CC-659, #717), and path-like values are not rewritten (#611).
+  - Sequential dispatch, gate stdin and guard paths work (#616; CC-654, #708), and an unavailable Codex sandbox is not retried (#626).
+
+#### Tests and tooling
+
+- Release evidence covers every registered suite, command, agent and skill (CC-449, #439).
+- The test suites are faster and less order-dependent, and some gate cases became library tests (CC-542, #463; CC-574, #550; CC-576, #560 to #563; CC-577, #559; CC-692, #764).
+- Test fixes for native Windows and timing (CC-613, #656; CC-656, #712; CC-657, #713; CC-658, #714; CC-696, #787).
+- An FTS5 trigram tokenizer was evaluated and deferred (CC-548, #538).
 
 ## [0.10.0] — 2026-07-20
 

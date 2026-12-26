@@ -12,6 +12,9 @@ Before cloning or running anything, confirm the host has:
 
 - **Claude Code** installed and launched on your machine.
 - **`jq`** on `PATH` (required by hooks and install checks).
+- **`sqlite3`** on `PATH` (required by `pmctl context`, the repository index in step 5).
+  Without it those commands stop with an error; the rest of pm-dispatch still works.
+  FTS5 support is optional: a build without it falls back to slower `LIKE` queries.
 - **GNU `realpath`** equivalent on `PATH` (or a shell that provides equivalent behavior).
 - Optional: **Codex CLI** (`codex`) if you want the default `full` install profile.
 
@@ -24,8 +27,21 @@ You can verify the minimum tooling quickly:
 ```sh
 command -v claude
 command -v jq
+command -v sqlite3
 command -v realpath
 ```
+
+### Platforms
+
+| Platform | Support | Install `jq` and `sqlite3` |
+|----------|---------|----------------------------|
+| Linux, WSL2 | First-class; releases are verified here | `sudo apt install jq sqlite3` (Debian/Ubuntu) |
+| Windows Git Bash | Experimental, for local Claude and Codex use | `winget install jqlang.jq` and `winget install SQLite.SQLite`, then open a new Git Bash window |
+| macOS, others | Not supported | Use a Linux host or WSL2 |
+
+On native Windows, run the full `/pr-gate` workflow and the full test suite in WSL2.
+Install pm-dispatch separately in Windows and in WSL2 if you use both. See
+[`docs/platform-support.md`](platform-support.md) for the details and limits.
 
 If `codex` is present and later discoverable from your shell, the installer may default to the full profile.
 
