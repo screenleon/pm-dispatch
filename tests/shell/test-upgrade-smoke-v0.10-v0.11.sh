@@ -54,7 +54,28 @@ test_evidence_contract_is_complete() {
   pass "$name"
 }
 
+# Behavior: every host the smoke installs can be installed; a host whose manifest has no install module makes
+# install.sh stop before the upgrade is exercised.
+# Steps: read the --enable-host names from the smoke and resolve each one's install module.
+test_enabled_hosts_are_installable() {
+  local name="upgrade-smoke-enabled-hosts-are-installable" host count=0
+  should_run "$name" || return 0
+  while IFS= read -r host; do
+    count=$((count + 1))
+    if ! (. "$REPO_ROOT/runtime/lib/host-manifest.sh" && . "$REPO_ROOT/runtime/lib/host-write.sh" && _host_write_module "$REPO_ROOT" "$host" install_module) >/dev/null 2>&1; then
+      fail "$name" "host has no install module: $host"
+      return
+    fi
+  done < <(grep -oE -- '--enable-host [a-z]+' "$SMOKE" | awk '{print $2}' | sort -u)
+  if [[ "$count" -gt 0 ]]; then
+    pass "$name"
+  else
+    fail "$name" "no --enable-host found in the smoke"
+  fi
+}
+
 test_help_contract
+test_enabled_hosts_are_installable
 test_missing_args_exit_two
 test_evidence_contract_is_complete
 th_summary
