@@ -346,7 +346,7 @@ case_memory_discovery_finds_the_native_windows_project_name() {
   local name="memory discovery: both helpers find the native Windows project directory name"
   should_run "$name" || return 0
   if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
-    skip "$name" "applies to native Windows only: the project directory name is the Windows spelling"
+    skip_platform "$name" "applies to native Windows only: the project directory name is the Windows spelling"
     return 0
   fi
   local repo="$tmp_root/winslug repo" cfg="$tmp_root/winslug-cfg" slug want hook installer

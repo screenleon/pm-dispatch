@@ -4210,7 +4210,7 @@ ctx_inject_hook_reads_a_payload_piped_in_by_a_native_windows_host() {
   #   3. Assert exit 0, no stderr, and that the scan received the repo root and the prompt (the payload was read)
   local name="ctx-inject-hook/reads-a-payload-piped-in-by-a-native-windows-host"
   should_run "$name" || return 0
-  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) skip "$name" "native Windows only"; return 0 ;; esac
+  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) skip_platform "$name" "native Windows only"; return 0 ;; esac
   command -v sqlite3 >/dev/null 2>&1 || { skip "$name" "sqlite3 not on PATH"; return 0; }
   command -v powershell.exe >/dev/null 2>&1 || { skip "$name" "powershell.exe not on PATH"; return 0; }
   local dir repo args status bash_win hook_posix stdout stderr
