@@ -1360,8 +1360,11 @@ test_install_default_never_touches_codex_home() {
   local claude_home="$tmp_root/int-default/.claude"
   local codex_home="$tmp_root/int-default/.codex"
   local pmctl_bin_dir="$tmp_root/int-default/pmctl-bin"
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" \
+  local install_root="$tmp_root/int-default/.pm-dispatch"
+  HOME="$tmp_root/int-default" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal >/dev/null 2>&1
+  # The receipt is the proof that the install ran at all, and that it recorded itself in the fixture.
+  [[ -f "$install_root/install-manifest.json" ]] || { fail "$name" "the install wrote no receipt under its own root"; return; }
   [[ ! -e "$codex_home" ]] && pass "$name" || fail "$name" "\$CODEX_HOME should stay untouched without --enable-codex-command-guard"
 }
 
@@ -1372,13 +1375,13 @@ test_install_opt_in_wires_codex_and_uninstall_removes_it() {
   local codex_home="$tmp_root/int-optin/.codex"
   local pmctl_bin_dir="$tmp_root/int-optin/pmctl-bin"
   local install_root="$tmp_root/int-optin/.pm-dispatch"
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  HOME="$tmp_root/int-optin" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal --enable-codex-command-guard >/dev/null 2>&1
   if [[ ! -f "$codex_home/hooks.json" ]] || ! jq -e '.hooks.PreToolUse[]? | select(.matcher=="Bash")' "$codex_home/hooks.json" >/dev/null 2>&1; then
     fail "$name" "install.sh --enable-codex-command-guard should wire the codex hook"
     return
   fi
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  HOME="$tmp_root/int-optin" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/uninstall.sh" >/dev/null 2>&1
   local content
   content="$(jq -c . "$codex_home/hooks.json" 2>/dev/null)"
@@ -1403,19 +1406,43 @@ test_uninstall_removes_codex_hook_when_codex_not_on_path() {
     skip "$name" "codex is in the same directory as jq, so it cannot be left off PATH here"
     return 0
   fi
-  PATH="$minimal_path" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  PATH="$minimal_path" HOME="$tmp_root/int-nopath" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal --enable-codex-command-guard >/dev/null 2>&1
   if [[ ! -f "$codex_home/hooks.json" ]]; then
     fail "$name" "setup: install --enable-codex-command-guard should wire the hook even without codex on PATH"
     return
   fi
-  PATH="$minimal_path" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  PATH="$minimal_path" HOME="$tmp_root/int-nopath" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/uninstall.sh" >/dev/null 2>&1
   local content
   content="$(jq -c . "$codex_home/hooks.json" 2>/dev/null)"
   [[ "$content" == "{}" ]] && pass "$name" || fail "$name" "uninstall.sh left the codex hook behind when codex was not on PATH, got: $content"
 }
 
+# Behavior: no suite runs the product installer or uninstaller against the caller's own home. One did, and every
+# full run replaced the real install receipt with that fixture's, after which uninstall removed nothing.
+# Steps: join continued lines in tests/shell/*.sh, take each call of the top-level install.sh or uninstall.sh, and
+# require HOME= or PM_DISPATCH_INSTALL_ROOT= on the same command; expect calls to be found and none without one.
+test_suites_never_install_into_the_callers_home() {
+  local name="suites-never-install-into-the-callers-home"
+  should_run "$name" || return 0
+  local calls bad
+  calls="$(awk '
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, " ", line); next }
+    { if (line !~ /^[ \t]*#/ && line ~ /bash "\$(REPO_ROOT\/(un)?install\.sh|UNINSTALL)"/)
+        print ((line ~ /(^|[ \t(])(HOME|PM_DISPATCH_INSTALL_ROOT)=/) ? "ok " : "BAD ") FILENAME ":" FNR
+      line = "" }
+  ' "$REPO_ROOT"/tests/shell/*.sh)"
+  bad="$(grep '^BAD ' <<<"$calls" | tr '\n' ' ')"
+  if [[ "$(grep -c '^ok ' <<<"$calls")" -ge 20 && -z "$bad" ]]; then
+    pass "$name"
+  else
+    fail "$name" "calls without a fixture home: ${bad:-none}; calls seen: $(wc -l <<<"$calls")"
+  fi
+}
+
+test_suites_never_install_into_the_callers_home
 test_host_manifest_reads_codex_install_targets
 test_host_manifest_names_lists_only_dirs_with_host_yaml
 test_host_manifest_scalar_reads_present_value
