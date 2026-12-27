@@ -356,9 +356,34 @@ test_memory_path_walk_matches_dirname_and_tr() {
   fi
 }
 
+# Behavior: the hook injects the memory of a project whose path holds a dot, an underscore and a space; before, it
+# printed nothing there and said nothing about it.
+# Steps: make the memory directory under the name Claude Code gives the path, run the hook from the project, and
+# expect the index line in its output.
+test_a_project_path_with_dots_underscores_and_spaces_is_injected() {
+  local name="memory-hook/a-project-path-with-dots-underscores-and-spaces-is-injected"
+  should_run "$name" || return 0
+  local cfg proj slug payload out rc=0
+  cfg="$(mktemp -d "$tmp_root/odd-cfg.XXXXXX")"; proj="$tmp_root/odd/my.app_v1 test"
+  mkdir -p "$proj"
+  proj="$(cd "$proj" && pwd -P)"
+  # shellcheck disable=SC1091
+  slug="$(. "$REPO_ROOT/runtime/lib/memory.sh"; _memory_claude_name_var n "$(dirname "$proj")"; printf '%s' "$n")-my-app-v1-test"
+  mkdir -p "$cfg/projects/$slug/memory"
+  printf -- '- [Odd path card](odd.md) — found by name\n' > "$cfg/projects/$slug/memory/MEMORY.md"
+  payload="$(jq -cn --arg c "$proj" '{cwd:$c,prompt:"hello"}')"
+  out="$(env -u PM_MEMORY_DIR CLAUDE_CONFIG_DIR="$cfg" bash "$HOOK" --host claude <<<"$payload" 2>&1)" || rc=$?
+  if [[ "$rc" -eq 0 && "$out" == *"Odd path card"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc slug=$slug out='$(printf '%s' "$out" | head -c 200)'"
+  fi
+}
+
 test_edge_cards_print_what_the_hook_always_printed
 test_no_memory_path_starts_no_process_bash_can_do
 test_memory_path_walk_matches_dirname_and_tr
+test_a_project_path_with_dots_underscores_and_spaces_is_injected
 test_no_memory_path_in_a_git_repo_makes_few_forks
 test_a_fifo_as_a_linked_card_does_not_block_the_hook
 test_process_count_does_not_grow_with_the_cards

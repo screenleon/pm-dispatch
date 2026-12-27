@@ -36,7 +36,7 @@ find_memory_dir() {
     printf '%s' "$routing_dir"; return 0
   fi
   local config_dir="${2:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
-  local projects_dir current candidate parent win_encoded
+  local projects_dir current candidate parent claude_name
   projects_dir="$config_dir/projects"
   current="${cwd%/}"
   while true; do
@@ -44,10 +44,10 @@ find_memory_dir() {
     if [[ -d "$candidate" ]]; then
       printf '%s' "$candidate"; return 0
     fi
-    # The name Claude Code gives a project on native Windows (see _memory_windows_encoded_var in memory.sh).
-    _memory_windows_encoded_var win_encoded "$current"
-    if [[ -n "$win_encoded" && -d "$projects_dir/$win_encoded/memory" ]]; then
-      printf '%s' "$projects_dir/$win_encoded/memory"; return 0
+    # The name Claude Code itself gives the project (see _memory_claude_name_var in memory.sh).
+    _memory_claude_name_var claude_name "$current"
+    if [[ -n "$claude_name" && -d "$projects_dir/$claude_name/memory" ]]; then
+      printf '%s' "$projects_dir/$claude_name/memory"; return 0
     fi
     parent="$(dirname "$current")"
     [[ "$parent" != "$current" ]] || return 1

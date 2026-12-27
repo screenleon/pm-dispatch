@@ -342,7 +342,12 @@ explicit override, checked in this order:
    `pmctl context --source memory`, installer/migrator scripts — not by the
    low-latency `memory.sh` hook path itself)
 3. the `CLAUDE_CONFIG_DIR/projects/<id>/memory/` convention (unchanged
-   default when neither override is set)
+   default when neither override is set). `<id>` is the project path with every
+   character that is not an ASCII letter or digit turned into `-`, as Claude
+   Code names it: `/home/jo/my.app_v1` is `-home-jo-my-app-v1`. A directory
+   named by replacing only `/` (`-home-jo-my.app_v1`) is still found, and wins
+   when both exist. The nearest enclosing project with a memory directory is
+   used.
 
 The deprecated `dispatch.memory_dir` global key is unsafe in a multi-repo
 environment. Strict resolution returns `invalid-explicit` with

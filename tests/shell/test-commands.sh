@@ -100,8 +100,8 @@ should_run "mem-distill: report includes anomaly count" && assert_file_contains 
 should_run "mem-distill: no python3 calls" && assert_not_contains "mem-distill: no python3 calls" "$MEM_DISTILL" "python3"
 should_run "mem-distill: Step 2b uses pmctl trace tail" && assert_file_contains "mem-distill: Step 2b uses pmctl trace tail" "$MEM_DISTILL" "pmctl trace tail" && pass "mem-distill: Step 2b uses pmctl trace tail"
 # Step 1 shell lookup contract
-should_run "mem-distill: Step 1 references CLAUDE_CONFIG_DIR" && assert_file_contains "mem-distill: Step 1 references CLAUDE_CONFIG_DIR" "$MEM_DISTILL" "CLAUDE_CONFIG_DIR" && pass "mem-distill: Step 1 references CLAUDE_CONFIG_DIR"
-should_run "mem-distill: Step 1 walks parent directories" && assert_file_contains "mem-distill: Step 1 walks parent directories" "$MEM_DISTILL" "dirname" && pass "mem-distill: Step 1 walks parent directories"
+should_run "mem-distill: Step 1 asks pmctl for the memory directory" && assert_file_contains "mem-distill: Step 1 asks pmctl for the memory directory" "$MEM_DISTILL" 'mem="$(pmctl memory dir)"' && pass "mem-distill: Step 1 asks pmctl for the memory directory"
+should_run "mem-distill: Step 1 derives no project directory name" && assert_not_contains "mem-distill: Step 1 derives no project directory name" "$MEM_DISTILL" "encoded" && pass "mem-distill: Step 1 derives no project directory name"
 # Step 3b anomaly policy rules
 should_run "mem-distill: Step 3b defines 60-day age cutoff" && assert_file_contains "mem-distill: Step 3b defines 60-day age cutoff" "$MEM_DISTILL" "60 days" && pass "mem-distill: Step 3b defines 60-day age cutoff"
 should_run "mem-distill: Step 3b defines recurrence threshold" && assert_file_contains "mem-distill: Step 3b defines recurrence threshold" "$MEM_DISTILL" "2 occurrences" && pass "mem-distill: Step 3b defines recurrence threshold"
