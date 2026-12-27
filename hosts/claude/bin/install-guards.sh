@@ -205,6 +205,46 @@ else
   )"
 fi
 
+# statusline_from_other_checkout <command>
+# True when the command is pm-dispatch's own statusLine script of a checkout other
+# than this one: the whole command is one path ending in the script's location, and
+# that root is a pm-dispatch checkout or is gone. A same-named script of another
+# tool is not matched and stays a chain target.
+statusline_from_other_checkout() {
+  local path root
+  path="$(portable_bash_unwrap_command "$1")"
+  # POSIX installs write the path with `printf %q`; undo its backslash escapes.
+  [[ "$path" == "$1" ]] && path="${path//\\/}"
+  case "$path" in
+    /*/hosts/claude/hooks/save-rate-limits.sh) root="${path%/hosts/claude/hooks/save-rate-limits.sh}" ;;
+    *) return 1 ;;
+  esac
+  [[ "$root" != "$REPO_ROOT" ]] || return 1
+  [[ ! -e "$path" ]] && return 0
+  [[ -f "$root/install.sh" && -f "$root/uninstall.sh" && -x "$root/cli/pmctl" ]]
+}
+
+# Drop chain entries that an earlier upgrade from another checkout left behind.
+prune_statusline_chain() {
+  local chain_tmp chain_entry stale=0
+  [[ -f "$statusline_chain_conf" ]] || return 0
+  chain_tmp="$(mktemp)"
+  while IFS= read -r chain_entry || [[ -n "$chain_entry" ]]; do
+    if statusline_from_other_checkout "$chain_entry"; then stale=1; continue; fi
+    printf '%s\n' "$chain_entry"
+  done < "$statusline_chain_conf" > "$chain_tmp"
+  if [[ "$stale" -eq 0 ]]; then
+    rm -f "$chain_tmp"
+  elif [[ "$DRY_RUN" -eq 1 ]]; then
+    rm -f "$chain_tmp"
+    echo "install-guards: would remove another checkout's statusLine from $statusline_chain_conf"
+  elif [[ -s "$chain_tmp" ]]; then
+    mv "$chain_tmp" "$statusline_chain_conf"
+  else
+    rm -f "$chain_tmp" "$statusline_chain_conf"
+  fi
+}
+
 write_statusline_chain() {
   local first_cmd="$1"
   local chain_tmp chain_entry
@@ -254,6 +294,9 @@ if [[ "$_current_statusline_plain" == "$statusline_cmd" || "$_current_statusline
 elif [[ "$(basename "$_current_statusline_plain")" == "$(basename "$legacy_statusline_cmd")" \
     && "$(basename "$(dirname "${_current_statusline_plain%%[[:space:]]*}")")" == "scripts" ]]; then
     _statusline_already_wired=1
+elif statusline_from_other_checkout "$_current_statusline"; then
+    # Ours, from another checkout: replaced below, never chained.
+    :
 elif [[ "$(basename "$_current_statusline_plain")" == "$(basename "$statusline_cmd")" ]]; then
     _current_statusline_path="${_current_statusline_plain%%[[:space:]]*}"
     if [[ ! -e "$_current_statusline_path" ]]; then
@@ -268,6 +311,7 @@ elif [[ -n "$_current_statusline" && "$DRY_RUN" -eq 0 ]]; then
     # chain entries because several local tools may share the statusLine slot.
     write_statusline_chain "$_current_statusline"
 fi
+prune_statusline_chain
 
 # Claude Code invokes hooks with PowerShell on native Windows. A Git-Bash
 # `printf %q` path such as /c/Users/First\ Last is not a valid PowerShell
@@ -357,6 +401,15 @@ MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq \
       ($parts[-2] == "scripts" or
        ($parts[-2] == "hooks" and $parts[-3] == "runtime") or
        ($parts[-2] == $wanted[-2] and $parts[-3] == $wanted[-3] and $parts[-4] == $wanted[-4])));
+  # The usage hook at its canonical place in any checkout, or its pre-rename name under scripts/. Narrower than
+  # managed_shared: a log-usage.sh in some other scripts/ directory belongs to the user.
+  def managed_stop:
+    .command as $c |
+    ($c | hook_path | split("/")) as $parts |
+    ($stop | hook_path | split("/")) as $wanted |
+    ($c == $stop or $c == $stop_previous or $c == $legacy_stop or $c == $legacy_stop_q or
+     ($parts | length > 4 and .[-4:] == $wanted[-4:]) or
+     ($parts[-1] == ($legacy_stop | split("/") | last) and $parts[-2] == "scripts"));
   def retired_context_hook:
     (.command | split("/")) as $parts |
     ($parts[-1] == ("guard-inject-" + "context.sh") and
@@ -456,10 +509,7 @@ MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq \
   ( [ .hooks.PreToolUse[]? | (.hooks // [])[]? | select(
       .command == $pm_previous or managed_shared(.command; $pm)
     ) ] | length ) as $pm_present |
-  ( [ .hooks.Stop[]? | (.hooks // [])[]? | select(
-      .command == $stop or .command == $stop_previous or .command == $legacy_stop or .command == $legacy_stop_q or
-      (((.command | split("/") | last) == ($legacy_stop | split("/") | last)) and ((.command | split("/") | .[-2]) == "scripts"))
-    ) ] | length ) as $stop_present |
+  ( [ .hooks.Stop[]? | (.hooks // [])[]? | select(managed_stop) ] | length ) as $stop_present |
   ( [ .hooks.UserPromptSubmit[]? | (.hooks // [])[]? | select(
       .command == $inject_previous or managed_shared(.command; $inject)
     ) ] | length ) as $inject_present |
@@ -489,10 +539,18 @@ MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq \
   ) |
   .hooks.Stop |= map(
     .hooks |= map(
-      if   (.command == $legacy_stop or .command == $legacy_stop_q or .command == $stop_previous or .command == $stop
-            or (((.command | split("/") | last) == ($legacy_stop | split("/") | last)) and ((.command | split("/") | .[-2]) == "scripts"))) then .command = $stop
-      else . end
+      if managed_stop then .command = $stop else . end
     )
+  ) |
+  # An earlier upgrade from another checkout added this entry next to the stale one, so the refresh above can
+  # leave two. Keep the first; a second one would record every usage twice.
+  .hooks.Stop = (
+    reduce .hooks.Stop[] as $block ({seen: false, out: []};
+      reduce $block.hooks[] as $h (.kept = [];
+        if $h.command == $stop and .seen then .
+        else .kept += [$h] | .seen = (.seen or $h.command == $stop) end) |
+      if (.kept | length) > 0 then .out += [$block + {hooks: .kept}] else . end
+    ) | .out
   ) |
   .hooks.UserPromptSubmit |= map(
     .hooks |= map(

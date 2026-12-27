@@ -10,22 +10,29 @@ _memory_encode_path_var() {
   printf -v "$1" '%s' "${p//\//-}"
 }
 
-# _memory_windows_encoded_var <out-var> <path>: the directory name Claude Code on Windows gives a project whose
-# path is /c/... (Git Bash) or C:/... : "C:/Users/Jo Doe/repo" -> "C--Users-Jo-Doe-repo". Empty for any other path
-# and on other platforms, so the POSIX lookup is unchanged.
-_memory_windows_encoded_var() {
-  local __mwe_p="$2" __mwe_letter __mwe_rest
+# _memory_claude_name_var <out-var> <path>: the directory name Claude Code gives the project at an absolute path.
+# Every character that is not an ASCII letter or digit becomes one "-": "/home/jo/my.app_v1 x" is
+# "-home-jo-my-app-v1-x". On native Windows the name comes from the drive-letter path, so /c/... (Git Bash) and
+# C:/... both give "C--Users-Jo-Doe-repo". Empty for a path that is not absolute (on Windows: has no drive letter).
+_memory_claude_name_var() {
+  local __mcn_p="$2"
+  # Byte-wise, so the name does not depend on the caller's locale. The list is spelled out for the same reason.
+  local LC_ALL=C
   printf -v "$1" '%s' ""
-  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) return 0 ;; esac
-  if [[ "$__mwe_p" =~ ^/([A-Za-z])(/.*)?$ ]]; then
-    __mwe_letter="${BASH_REMATCH[1]}"; __mwe_rest="${BASH_REMATCH[2]}"
-  elif [[ "$__mwe_p" =~ ^([A-Za-z]):(/.*)?$ ]]; then
-    __mwe_letter="${BASH_REMATCH[1]}"; __mwe_rest="${BASH_REMATCH[2]}"
-  else
-    return 0
-  fi
-  __mwe_p="${__mwe_letter^^}:${__mwe_rest}"
-  printf -v "$1" '%s' "${__mwe_p//[^abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]/-}"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*)
+      if [[ "$__mcn_p" =~ ^/([A-Za-z])(/.*)?$ || "$__mcn_p" =~ ^([A-Za-z]):(/.*)?$ ]]; then
+        __mcn_p="${BASH_REMATCH[1]^^}:${BASH_REMATCH[2]}"
+      else
+        return 0
+      fi
+      ;;
+    *) [[ "$__mcn_p" == /* ]] || return 0 ;;
+  esac
+  # Claude Code replaces per UTF-16 unit: one "-" for a two- or three-byte UTF-8 character, two for a four-byte one.
+  __mcn_p="${__mcn_p//[$'\x80'-$'\xbf']/}"
+  __mcn_p="${__mcn_p//[$'\xf0'-$'\xf7']/--}"
+  printf -v "$1" '%s' "${__mcn_p//[^abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]/-}"
 }
 
 encode_path() {
@@ -96,7 +103,7 @@ find_memory_dir() {
   fi
   local cwd="$1"
   local config_dir="${2:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
-  local projects_dir current candidate parent encoded
+  local projects_dir current candidate parent encoded claude_name
   projects_dir="$config_dir/projects"
   current="${cwd%/}"
   while true; do
@@ -106,11 +113,12 @@ find_memory_dir() {
       printf '%s' "$candidate"
       return 0
     fi
-    # Claude Code on Windows names the directory after the drive-letter path with every character that is not a
-    # letter or digit turned into "-": C:\Users\Jo Doe\repo is C--Users-Jo-Doe-repo, not -c-Users-Jo Doe-repo.
-    _memory_windows_encoded_var encoded "$current"
-    if [[ -n "$encoded" ]]; then
-      candidate="$projects_dir/$encoded/memory"
+    # The name above only replaces "/". Claude Code's own name differs from it when the path holds a dot, an
+    # underscore, a space or the like, and always on native Windows. The first name stays first, so a directory
+    # someone made under it keeps being used.
+    _memory_claude_name_var claude_name "$current"
+    if [[ -n "$claude_name" && "$claude_name" != "$encoded" ]]; then
+      candidate="$projects_dir/$claude_name/memory"
       if [[ -d "$candidate" ]]; then
         printf '%s' "$candidate"
         return 0

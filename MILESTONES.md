@@ -52,9 +52,9 @@ Gate correctness 與 release evidence 仍必須先在 v0.11.0 關閉。
 
 ---
 
-## v0.11.0 — pre-v1 stabilization：state compatibility + release/operational evidence（進行中）
+## v0.11.0 — pre-v1 stabilization：state compatibility + release/operational evidence（✅ released 2026-12-27）
 
-> 最後排程更新：2026-08-14（保留既有 Phase 1–9 交付歷史；CC-521 已由
+> 最後排程更新：2026-12-27（release closure；保留既有 Phase 1–9 交付歷史；CC-521 已由
 > pr:#470 關閉，CC-522 的 QA execution evidence 與 self-authored external
 > evidence fail-closed boundary 兩個 slices 已交付）
 
@@ -179,7 +179,7 @@ P1 的每張實作 PR 都應綁定 deterministic contract tests；任何 reviewe
 | CC-519 | selected-reviewer coverage/finding contract；sequential logical sections 與 parallel session isolation 分開 | ✅ pr:#456 |
 | CC-520 | synthesis findings-union parity、root-cause grouping、coverage matrix、remediation seed、no silent drop | ✅ pr:#460 |
 | CC-521 | actionable test-gap matrix + bounded protocol recovery；seeded live recall 僅作 quality evaluation | ✅ pr:#470 |
-| CC-522 | Slice A truthful preflight、Slice B QA partial evidence、Slice C external evidence disabled pending CI attestation | ✅ |
+| CC-522 | Slice A truthful preflight、Slice B QA partial evidence、Slice C external evidence disabled pending CI attestation | ✅ pr:#462/#471 |
 | CC-541 | host-side `QA_RULES_DIR` resolution/export + missing-source diagnostic | ✅ pr:#465 |
 | CC-543 | full runner Phase 0 structural fail-fast + `--collect-all` | ✅ pr:#465 |
 | CC-545 | evidence-reference-contract 違規 reviewer 單次修正性重派 | ✅ pr:#465 |
@@ -198,7 +198,7 @@ P1 的每張實作 PR 都應綁定 deterministic contract tests；任何 reviewe
 | 票 | 摘要 | 狀態 |
 |----|------|------|
 | CC-530 | source-safe runtime libraries + unified identifier policy；source-side-effect contract、production/copy-mode consumer parity 與 current-tree full-suite evidence 已完成 | ✅ closed 2026-08-12 (pr:#473, closure) |
-| CC-531 | canonical `dispatch_entrypoint`、schema v1 bounded migration、copy-mode reader/manifest parity | ✅ 2026-08-11 |
+| CC-531 | canonical `dispatch_entrypoint`、schema v1 bounded migration、copy-mode reader/manifest parity | ✅ 2026-08-11 pr:#474 |
 
 ### Phase 11 — Gate security + coordinate cleanup（新增）
 
@@ -211,8 +211,8 @@ P1 的每張實作 PR 都應綁定 deterministic contract tests；任何 reviewe
 
 | 票 | 摘要 | 狀態 |
 |----|------|------|
-| CC-525 | 修正 verifier fallback provenance 並鎖定唯一 generator；generator identity、marker、provenance 與 body parity 已有 fail-closed ratchet | ✅ closed 2026-08-13 |
-| CC-532 | Linux/WSL2 repo-layout canonical Gate modules；options／reviewer-contract 已有單一 owner；standalone distribution 在 CC-546 | ✅ 2026-08-22 |
+| CC-525 | 修正 verifier fallback provenance 並鎖定唯一 generator；generator identity、marker、provenance 與 body parity 已有 fail-closed ratchet | ✅ closed 2026-08-13 pr:#478 |
+| CC-532 | Linux/WSL2 repo-layout canonical Gate modules；options／reviewer-contract 已有單一 owner；standalone distribution 在 CC-546 | ✅ 2026-08-22 pr:#479/#517 |
 | CC-533 | schema-derived Gate structural validator：assurance／scope-manifest／reviewer-result／synthesis-result 四型全數 schema-first 重寫 | ✅ pr:#480/#524-528 |
 
 ### 計畫外同期 correctness hardening（已合併 main）

@@ -249,7 +249,7 @@ fi
 # Needs a working WSL; elsewhere it is skipped with that reason.
 if should_run "wsl-run/argv-reaches-the-script-unchanged"; then
   if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
-    skip "wsl-run/argv-reaches-the-script-unchanged" "needs native Windows: from inside WSL the script path is already a WSL path"
+    skip_platform "wsl-run/argv-reaches-the-script-unchanged" "needs native Windows: from inside WSL the script path is already a WSL path"
   elif ! command -v wsl.exe >/dev/null 2>&1 || ! wsl.exe -e true >/dev/null 2>&1; then
     skip "wsl-run/argv-reaches-the-script-unchanged" "WSL is not available on this host"
   else
@@ -275,7 +275,7 @@ fi
 # pmctl a swallowed status would hide a gate NO-GO the same way.
 if should_run "wsl-run/pmctl-mode-keeps-arguments-and-exit-status"; then
   if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
-    skip "wsl-run/pmctl-mode-keeps-arguments-and-exit-status" "needs native Windows: from inside WSL the script path is already a WSL path"
+    skip_platform "wsl-run/pmctl-mode-keeps-arguments-and-exit-status" "needs native Windows: from inside WSL the script path is already a WSL path"
   elif ! command -v wsl.exe >/dev/null 2>&1 || ! wsl.exe -e true >/dev/null 2>&1; then
     skip "wsl-run/pmctl-mode-keeps-arguments-and-exit-status" "WSL is not available on this host"
   else

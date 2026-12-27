@@ -1,5 +1,5 @@
 # pm-dispatch
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-v0.10.0-blue.svg)](https://github.com/screenleon/pm-dispatch/releases/tag/v0.10.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-v0.11.0-blue.svg)](https://github.com/screenleon/pm-dispatch/releases/tag/v0.11.0)
 
 A local-first control plane for planning, dispatching, verifying, and shipping work across AI coding agents. pm-dispatch runs Claude, Codex, and OpenCode behind one host-independent runtime — shared policy, state, and evidence — instead of three incompatible tool-specific workflows, plus Grok as a dispatched executor (its own PM-host role is an early, batch-only MVP with no guard wiring yet).
 

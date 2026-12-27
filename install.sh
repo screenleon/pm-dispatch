@@ -375,12 +375,11 @@ install_dispatch_allowlist() {
   case "$previous_adapter_src" in
     */adapters/claude) previous_repo_root="${previous_adapter_src%/adapters/claude}" ;;
   esac
-  if [[ -n "$previous_repo_root" && "$previous_repo_root" == "$HOME/"* ]]; then
-    previous_repo_rel="${previous_repo_root#"$HOME/"}"
-  fi
-  if [[ "$REPO_ROOT" == "$HOME/"* ]]; then
-    current_repo_rel="${REPO_ROOT#"$HOME/"}"
-  fi
+  # Same spelling as dispatch_allowlist_entries: a checkout outside $HOME keeps
+  # its whole path after `~/` (`Bash(~//opt/x/adapters/...)`), so the tilde rules
+  # of such a checkout are recognised as well.
+  previous_repo_rel="${previous_repo_root#"$HOME/"}"
+  current_repo_rel="${REPO_ROOT#"$HOME/"}"
 
   # Collect all managed dispatch entries once (avoids re-running the generator
   # per iteration and lets us batch jq calls below).
@@ -728,7 +727,10 @@ if [[ "$VERIFY" -eq 1 ]] && [[ "$_SKIP_PREFLIGHT" != "1" ]]; then
   echo "==> preflight tests"
   # _PM_DISPATCH_PREFLIGHT_RUNNER lets tests inject a stub without touching
   # the real run-all-tests.sh (default). Never set this in production use.
-  bash "${_PM_DISPATCH_PREFLIGHT_RUNNER:-$REPO_ROOT/tests/bin/run-all-tests.sh}"
+  # The suites must not see the exported receipt path of this install: their own fixtures would then read and
+  # judge ownership by the real receipt.
+  env -u PM_DISPATCH_MANIFEST_PATH \
+    bash "${_PM_DISPATCH_PREFLIGHT_RUNNER:-$REPO_ROOT/tests/bin/run-all-tests.sh}"
   echo
 fi
 

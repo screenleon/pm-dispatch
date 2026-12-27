@@ -103,13 +103,6 @@ hook_cmd="$(codex_host_command_guard_path "$REPO_ROOT")"
 legacy_hook_cmd="$(codex_host_command_guard_legacy_path "$REPO_ROOT")"
 memory_hook_cmd="$REPO_ROOT/runtime/hooks/guard-inject-memory.sh"
 legacy_memory_hook_cmd="$REPO_ROOT/scripts/guard-inject-memory.sh"
-# session_lifecycle is retired (the Stop skeleton writer stayed empty). This
-# path string is kept only so the jq transform below can still prune a
-# previously wired session hook from an existing hooks.json — no new
-# registration is written. The scripts/-prefixed pre-rename form is not
-# tracked here: session_lifecycle was only ever wired at the current
-# runtime/hooks/ path, so there is no pre-rename install to migrate away from.
-session_hook_cmd="$REPO_ROOT/runtime/hooks/guard-session-summary.sh"
 memory_update_module="$(host_manifest_scalar "$manifest" memory_update_module)"
 if [[ -z "$memory_update_module" || "$memory_update_module" == "null" ]]; then
   echo "install-guards-codex: hosts/codex/host.yaml has no memory_update_module" >&2
@@ -138,11 +131,10 @@ hook_cmd_q="$(codex_hook_command "$hook_cmd")"
 legacy_hook_cmd_q="$(codex_hook_command "$legacy_hook_cmd")"
 memory_hook_cmd_q="$(codex_hook_command "$memory_hook_cmd")"
 # The session-summary Stop hook is a retired capability: it is never written,
-# only recognized for REMOVAL of legacy entries. Match both the historical %q
-# representation and the platform-current codex_hook_command one so a stale
-# entry is pruned regardless of which installer generation wrote it.
-session_hook_cmd_q="$(printf '%q' "$session_hook_cmd") --host codex"
-session_hook_cmd_p="$(codex_hook_command "$session_hook_cmd") --host codex"
+# only recognized for REMOVAL, in every spelling an installer has used. That
+# includes scripts/guard-session-summary.sh, which main wrote between #401 and
+# #415 and which no longer exists on disk.
+own_session_forms="$(codex_host_managed_hook_forms "$REPO_ROOT" | jq -c '.session')"
 legacy_memory_hook_cmd_q="$(codex_hook_command "$legacy_memory_hook_cmd")"
 memory_update_cmd_q="$(printf '%q' "$memory_update_cmd")"
 
@@ -232,6 +224,7 @@ while IFS= read -r previous_command; do
     */runtime/hooks/guard-inject-memory.sh) previous_root="${previous_word%/runtime/hooks/guard-inject-memory.sh}" ;;
     */scripts/guard-inject-memory.sh) previous_root="${previous_word%/scripts/guard-inject-memory.sh}" ;;
     */runtime/hooks/guard-session-summary.sh) previous_root="${previous_word%/runtime/hooks/guard-session-summary.sh}" ;;
+    */scripts/guard-session-summary.sh) previous_root="${previous_word%/scripts/guard-session-summary.sh}" ;;
     *) continue ;;
   esac
   if [[ "$previous_root" != "$REPO_ROOT" && -f "$previous_root/install.sh" \
@@ -283,8 +276,7 @@ fi
 # Merge idempotently: only append the managed hook entry if no existing
 # PreToolUse/Bash entry already points at this repo's guard script.
 MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq --arg cmd "$hook_cmd_q" --arg legacy_cmd "$legacy_hook_cmd" --arg legacy_cmd_q "$legacy_hook_cmd_q" \
-  --arg memory_cmd "$memory_hook_cmd_q" --arg session_cmd "$session_hook_cmd_q" \
-  --arg session_cmd_p "$session_hook_cmd_p" \
+  --arg memory_cmd "$memory_hook_cmd_q" --argjson own_session "$own_session_forms" \
   --arg legacy_memory_cmd "$legacy_memory_hook_cmd" --arg legacy_memory_cmd_q "$legacy_memory_hook_cmd_q" \
   --argjson previous "$previous_forms" \
   --argjson broken_guard_cmds "$broken_guard_cmds_json" \
@@ -306,7 +298,7 @@ MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq --arg cmd "$hook_cmd_q" --arg lega
     . == $memory_cmd or . == $legacy_memory_cmd or . == $legacy_memory_cmd_q or
     broken_windows_memory or in_list($previous.memory);
   def managed_session:
-    . == $session_cmd or . == $session_cmd_p or in_list($previous.session);
+    in_list($own_session) or in_list($previous.session);
   .hooks = (.hooks // {}) |
   .hooks.PreToolUse = (.hooks.PreToolUse // []) |
   .hooks.UserPromptSubmit = (.hooks.UserPromptSubmit // []) |

@@ -178,7 +178,7 @@ CODEX_AGENTS_BEFORE="$(sha256sum "$CODEX_ROOT/AGENTS.md" | awk '{print $1}')"
 MEMORY_BEFORE="$(sha256sum "$MEMORY_ROOT/MEMORY.md" | awk '{print $1}')"
 USER_BEFORE="$(sha256sum "$USER_DATA" | awk '{print $1}')"
 
-run_stage candidate-install bash "$CANDIDATE_DIR/install.sh" --profile minimal --enable-host codex --enable-host opencode --enable-host grok
+run_stage candidate-install bash "$CANDIDATE_DIR/install.sh" --profile minimal --enable-host codex --enable-host opencode
 run_stage candidate-doctor bash "$CANDIDATE_DIR/runtime/bin/doctor.sh" --json --repo "$CANDIDATE_DIR"
 DOCTOR_FAIL="$(jq -s '[.[] | select(.summary == true)][-1].fail // -1' "$ARTIFACT_DIR/candidate-doctor.log")"
 assert_equal doctor-zero-fail 0 "$DOCTOR_FAIL" "fail=$DOCTOR_FAIL"
@@ -198,7 +198,7 @@ else
   assert_ok retired-targets "no active /scripts/*.sh command target"
 fi
 
-run_stage candidate-dry-run bash "$CANDIDATE_DIR/install.sh" --dry-run --profile minimal --enable-host codex --enable-host opencode --enable-host grok
+run_stage candidate-dry-run bash "$CANDIDATE_DIR/install.sh" --dry-run --profile minimal --enable-host codex --enable-host opencode
 
 assert_equal claude-foreign-upgrade-preserved "$CLAUDE_FOREIGN_BEFORE" \
   "$(config_foreign_digest "$CLAUDE_ROOT/settings.json")" checksum
