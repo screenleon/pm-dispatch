@@ -727,7 +727,10 @@ if [[ "$VERIFY" -eq 1 ]] && [[ "$_SKIP_PREFLIGHT" != "1" ]]; then
   echo "==> preflight tests"
   # _PM_DISPATCH_PREFLIGHT_RUNNER lets tests inject a stub without touching
   # the real run-all-tests.sh (default). Never set this in production use.
-  bash "${_PM_DISPATCH_PREFLIGHT_RUNNER:-$REPO_ROOT/tests/bin/run-all-tests.sh}"
+  # The suites must not see the exported receipt path of this install: their own fixtures would then read and
+  # judge ownership by the real receipt.
+  env -u PM_DISPATCH_MANIFEST_PATH \
+    bash "${_PM_DISPATCH_PREFLIGHT_RUNNER:-$REPO_ROOT/tests/bin/run-all-tests.sh}"
   echo
 fi
 

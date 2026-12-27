@@ -3435,6 +3435,9 @@ test_verify_flag_runs_preflights() {
   suite_count="$(printf '%s\n' "$suite_list" | grep -c . || true)"
   {
     printf '#!/usr/bin/env bash\n'
+    # The suites judge ownership by their own receipts, so the installer's exported path must not reach them.
+    # shellcheck disable=SC2016  # expanded by the stub, not here
+    printf 'echo "receipt path seen by the suites: ${PM_DISPATCH_MANIFEST_PATH-none}"\n'
     while IFS= read -r _suite; do
       [[ -n "$_suite" ]] || continue
       printf 'echo "PASS %s"\n' "$_suite"
@@ -3459,6 +3462,10 @@ test_verify_flag_runs_preflights() {
   if [[ "$out" != *"==> preflight tests"* ]]; then
     ok=false
     printf '  FAIL  %s — expected "==> preflight tests" header not found\n' "$name" >&2
+  fi
+  if [[ "$out" != *"receipt path seen by the suites: none"* ]]; then
+    ok=false
+    printf '  FAIL  %s — the preflight suites inherited the install receipt path\n' "$name" >&2
   fi
   # Verify every suite name from --list flowed through install.sh's output.
   while IFS= read -r _suite; do
