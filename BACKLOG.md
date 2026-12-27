@@ -147,6 +147,8 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-702 | ✅ closed 2026-12-07 | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
 | CC-703 | ✅ closed 2026-12-07 | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
 | CC-704 | ✅ closed 2026-12-13 | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
+| CC-708 | 🟢 someday | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 
 ---
 
@@ -2817,3 +2819,19 @@ symlink 或改名的 adapter 仍被拒絕。
 - 沒有取得 #726 原案例的 attempt 紀錄，根因仍未確認；本單讓下一次發生時看得出是哪一種。
 
 **See**: issue #752、#726、#731；[[CC-669]]、[[CC-701]]、[[CC-521]]、[[CC-545]]。
+
+## CC-708 — mawk 下 memory 輸出與 README lint 不正確 🟢 someday
+
+**Problem**：Ubuntu 24.04 預設 mawk 下 test-pmctl-memory 8 案例、test-pre-release 1 案例失敗，README lint 報 21 個假問題；gawk 全過。CI 有 gawk 所以沒抓到。mawk 下 `BEGIN{print (0x20+0)}` 印 `0`，`a{2,3}` 不匹配 `aaa`。
+
+**Requirement**：常數改十進位；lint 改 `/^###? /`；加 lint 擋 awk 十六進位常數與 m≥2 的 `{m,n}`；CI 用 mawk 跑這些案例。
+
+**Done-when**：mawk 下三者全過且 CI 驗證。
+
+## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
+
+**Problem**：test-context-index-plan、test-context-query-batch、test-pmctl-time、test-state-hot-path 是 100644；test-guards、test-run-tests-in-wsl、test-pmctl-memory 共 4 處 Windows 專用略過沒用 skip_platform。release 分支已修，本單防再發生。
+
+**Requirement**：registry lint 檢查 100755；Linux CI 遇未分類略過即失敗。
+
+**Done-when**：改回 100644 或 skip 時 CI 會失敗。
