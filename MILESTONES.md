@@ -52,9 +52,9 @@ Gate correctness 與 release evidence 仍必須先在 v0.11.0 關閉。
 
 ---
 
-## v0.11.0 — pre-v1 stabilization：state compatibility + release/operational evidence（✅ released 2026-12-26）
+## v0.11.0 — pre-v1 stabilization：state compatibility + release/operational evidence（✅ released 2026-12-27）
 
-> 最後排程更新：2026-12-26（release closure；保留既有 Phase 1–9 交付歷史；CC-521 已由
+> 最後排程更新：2026-12-27（release closure；保留既有 Phase 1–9 交付歷史；CC-521 已由
 > pr:#470 關閉，CC-522 的 QA execution evidence 與 self-authored external
 > evidence fail-closed boundary 兩個 slices 已交付）
 
