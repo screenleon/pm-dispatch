@@ -101,7 +101,7 @@ should_run "mem-distill: no python3 calls" && assert_not_contains "mem-distill: 
 should_run "mem-distill: Step 2b uses pmctl trace tail" && assert_file_contains "mem-distill: Step 2b uses pmctl trace tail" "$MEM_DISTILL" "pmctl trace tail" && pass "mem-distill: Step 2b uses pmctl trace tail"
 # Step 1 shell lookup contract
 should_run "mem-distill: Step 1 asks pmctl for the memory directory" && assert_file_contains "mem-distill: Step 1 asks pmctl for the memory directory" "$MEM_DISTILL" 'mem="$(pmctl memory dir)"' && pass "mem-distill: Step 1 asks pmctl for the memory directory"
-should_run "mem-distill: Step 1 derives no project directory name" && assert_not_contains "mem-distill: Step 1 derives no project directory name" "$MEM_DISTILL" "encoded" && pass "mem-distill: Step 1 derives no project directory name"
+should_run "mem-distill: Step 1 derives no project directory name" && assert_not_contains "mem-distill: Step 1 derives no project directory name" "$MEM_DISTILL" "encoded"
 # Step 3b anomaly policy rules
 should_run "mem-distill: Step 3b defines 60-day age cutoff" && assert_file_contains "mem-distill: Step 3b defines 60-day age cutoff" "$MEM_DISTILL" "60 days" && pass "mem-distill: Step 3b defines 60-day age cutoff"
 should_run "mem-distill: Step 3b defines recurrence threshold" && assert_file_contains "mem-distill: Step 3b defines recurrence threshold" "$MEM_DISTILL" "2 occurrences" && pass "mem-distill: Step 3b defines recurrence threshold"
