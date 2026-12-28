@@ -770,7 +770,10 @@ pmctl_gate_run_detached() {
       # scheduler latency into a false early-death result.
       _ready_rc=1
     fi
-    if (( SECONDS - _ready_start >= _ready_timeout )); then
+    # SECONDS counts whole-second boundaries, so a start taken late in a second
+    # sees a difference of 1 after a few milliseconds. Only a difference above
+    # the timeout proves that the configured time has really passed.
+    if (( SECONDS - _ready_start > _ready_timeout )); then
       # The nonce-authenticated terminal sentinel is stronger evidence of an
       # early supervisor exit than a momentary /proc identity snapshot.  A
       # just-exited process can remain observable until its parent reaps it;
