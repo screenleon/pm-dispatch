@@ -6,6 +6,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
 ## [0.11.0] — 2026-12-27
 
 ### Upgrading from v0.10.0

@@ -149,6 +149,11 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-704 | ✅ closed 2026-12-13 | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 | CC-708 | 🟢 someday | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-710 | 🟢 someday | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-711 | 🟢 someday | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 
 ---
 
@@ -2835,3 +2840,43 @@ symlink 或改名的 adapter 仍被拒絕。
 **Requirement**：registry lint 檢查 100755；Linux CI 遇未分類略過即失敗。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
+
+## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 🟢 someday
+
+**Problem**：`runtime/bin/doctor.sh` 的 `executor_authed` 對 claude 只檢查 `.credentials.json` 非空（codex、grok 的 auth.json 同樣做法）。2026-12-27 在 WSL2 實測：`claude auth status` rc=1、`loggedIn: false`，憑證檔 291 bytes，doctor 報 OK。使用者要到 dispatch 失敗才會發現。
+
+**Requirement**：claude 改用 `claude auth status` 判斷（有逾時；指令不存在或逾時時退回現行檢查，並說明只確認了檔案存在）；確認 codex、grok 有沒有同樣的離線查詢可用。不得輸出帳號資訊。
+
+**Done-when**：有憑證檔但未登入時 doctor 不報 authenticated，並有回歸測試。
+
+## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 🟢 someday
+
+**Problem**：`hosts/codex/bin/uninstall.sh` 用 `codex_memory_contract_strip` 移除標記區塊，沒有比對區塊裡的 checkout 路徑；同一支程式對 hooks.json 則保證不碰其他 checkout 的項目。2026-12-27 在 WSL2 實測：從 release checkout 解除安裝後，另一個 checkout 的 hook 還在，但 `~/.codex/AGENTS.md` 被移除（留有 `.bak`）。
+
+**Requirement**：移除前確認區塊指向的是本 checkout；屬於其他 checkout 時保留並印出說明。既有的本 checkout 區塊仍要能移除。
+
+**Done-when**：兩個 checkout 的測試：解除安裝其中一個，另一個的 hook 與記憶說明都保留。
+
+## CC-712 — RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋 🟢 someday
+
+**Problem**：`runtime/hooks/guard-pm-write.sh` 對 `project-pm` 以外的 agent 不作用。2026-12-27 在 WSL2 實測：主對話寫入成功，`claude --agent project-pm` 寫入被擋（exit 2）。清單沒寫這個條件，照做會誤判成 hook 壞掉。
+
+**Requirement**：§2d 寫明用 `--agent project-pm` 觸發，並加上對照：允許的 `/tmp/<slug>/<file>.md` 要放行。
+
+**Done-when**：照清單逐字執行可得到 exit 2 且沒有產生檔案。
+
+## CC-713 — `test-install` 在預設設定下已接近 1800 秒上限 🟢 someday
+
+**Problem**：`tests/lib/test-suite-runner.sh` 給 `test-install` 1800 秒。2026-12-27 在 WSL2 實測：同時 4 個為 1634 與 1638 秒；`PM_DISPATCH_TEST_MAX_JOBS=6` 時兩次都在接近尾聲逾時，跑到的案例都通過。同一次也讓一個 pr-gate 大型 diff 案例超過 120 秒（單獨跑 44 秒）。較慢的電腦會在程式沒有錯的情況下拿到 NO-GO。
+
+**Requirement**：先量哪些案例最花時間，減少重複的完整安裝或拆成 shard；若只調高上限，要寫明量測依據。
+
+**Done-when**：預設設定下 `test-install` 最長的一片不超過上限的 70%。
+
+## CC-714 — 專案路徑超過約 200 字元時找不到記憶目錄 🟢 someday
+
+**Problem**：v0.11.0 修好了含點、底線、空白的路徑，但沒有處理過長的路徑。Claude Code 2.1.346 實測：名稱超過約 200 字元時會截短並加雜湊。這種專案的記憶不會注入，也沒有訊息。
+
+**Requirement**：確認截短規則後支援它；規則無法可靠重現時，改以截短後的前綴找唯一符合的目錄，找到多個就提示而不猜。
+
+**Done-when**：過長路徑的專案可以注入記憶，或明確說明找不到的原因；有測試。
