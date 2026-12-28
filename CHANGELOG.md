@@ -11,6 +11,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **Prompts arriving together start one background refresh on Ubuntu 26.04 as well (CC-705).** The refresh lock was a directory taken with `mkdir`. The uutils `mkdir` that Ubuntu 26.04 ships checks the path first and, when another process creates the directory between that check and its mkdir(2), still exits 0, so two prompts could both take the lock and start two refreshes. The lock and its reclaim fence are now won by a `claim` file created inside them with noclobber (`O_EXCL`); only the prompt that creates it starts the refresh.
+- **A detached gate waits the whole readiness timeout (CC-715).** `pmctl gate run` counted the timeout in whole-second ticks, so a wait that began late in a second ended up to one second early. With a 1-second timeout, a supervisor that had already died could be reported as "did not become ready" instead of "exited before readiness". The launcher now waits at least `PM_GATE_READY_TIMEOUT` seconds, and at most about one second more.
 
 ## [0.11.0] — 2026-12-27
 

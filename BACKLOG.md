@@ -157,6 +157,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-715 | 🔵 active | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 | P2 | hygiene |
 
 ---
 
@@ -2919,3 +2920,17 @@ symlink 或改名的 adapter 仍被拒絕。
 **Requirement**：確認截短規則後支援它；規則無法可靠重現時，改以截短後的前綴找唯一符合的目錄，找到多個就提示而不猜。
 
 **Done-when**：過長路徑的專案可以注入記憶，或明確說明找不到的原因；有測試。
+
+## CC-715 — gate 就緒逾時可能提早最多一秒 🔵 active
+
+**Problem**：PR #803 的 CI 裡 `gate-lifecycle/detached launch fails loud when supervisor dies before readiness` 失敗一次，重跑通過。訊息是 `did not become ready within 1s`，但整個案例只花約 0.33 秒。
+
+**根本原因**：`runtime/lib/pmctl-gate.sh` 以 `SECONDS - _ready_start >= _ready_timeout` 判斷逾時，而 `SECONDS` 只在跨過整秒時加一。起點落在一秒的尾端時，1 秒的上限實際只有零點幾秒（實測從 .7 秒開始只等 299 ms）。逾時太早到，剛結束的 supervisor 還看得到，於是回報「沒有就緒」而不是「就緒前已結束」。正式使用時同樣會少等最多一秒（POSIX 預設 5 秒、Windows 150 秒）。
+
+**修正**：改用 `>`，至少等滿設定值，最多多等一秒；不換時鐘，舊版 bash 也適用。回歸測試把起點固定在一秒的最後 0.1 秒，斷言 1 秒的上限至少等 1 秒；只檢查下限，機器慢不會造成失敗。
+
+**未改**：`detached_launch_kill_process_group` 的 grace、`detached_launch_wait_for_sentinel`、`gate wait` 的 timeout 與 `_pmctl_operation_stop_producer` 的期限也用整秒計時。它們同樣可能提早最多一秒，其中 grace 會讓 SIGKILL 提早送出；目前沒有觀察到失敗，不在本單處理。
+
+**Done-when**：新測試在舊程式失敗、在新程式通過，CI 全過。
+
+**See**: PR #803；[[CC-705]]。

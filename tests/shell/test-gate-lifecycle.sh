@@ -435,6 +435,56 @@ case_detached_launch_fails_loud_on_early_supervisor_death() {
   fi
 }
 
+# ---- 1b2: the readiness timeout is never shorter than configured ------------
+case_detached_launch_waits_the_whole_ready_timeout() {
+  # The launcher's clock (SECONDS) only counts whole-second boundaries. Start
+  # the readiness wait just before one: a 1s timeout must still last 1s. Only a
+  # lower bound is asserted, so a slow host cannot fail this case.
+  local name="gate-lifecycle/detached launch waits the whole readiness timeout when it starts late in a second"
+  should_run "$name" || return 0
+  if [[ -z "${EPOCHREALTIME:-}" ]]; then
+    skip_platform "$name" "needs bash 5 (EPOCHREALTIME) to start the wait late in a second"
+    return 0
+  fi
+
+  local fixture="$tmp_root/c1b2/fixture" work="$tmp_root/c1b2/work" elapsed_file="$tmp_root/c1b2/elapsed"
+  mkdir -p "$work"
+  _mk_fixture_repo "$fixture"
+  _mk_fake_gate "$fixture" 0
+  # Never ready, so the launch always runs into its timeout.
+  sed -i 's/_write_ready || _die "failed to publish supervisor readiness evidence"/exit 97/' "$fixture/runtime/bin/gate-supervisor.sh"
+
+  # The identity capture is the launcher's last step before it starts the wait.
+  local run_wrapper="$tmp_root/c1b2/run"
+  cat > "$run_wrapper" <<WRAPPER
+#!/usr/bin/env bash
+set -euo pipefail
+. "$fixture/runtime/lib/pmctl-gate.sh"
+. "$fixture/runtime/lib/detached-launch.sh"
+_test_wait_start=""
+detached_launch_capture_identity() {
+  local now
+  while now="\${EPOCHREALTIME/[.,]/}"; (( 10#\${now: -6} < 900000 )); do :; done
+  _test_wait_start="\$now"
+  return 1
+}
+rc=0
+pmctl_gate_run "$fixture" "\$@" || rc=\$?
+printf '%s\n' "\$(( \${EPOCHREALTIME/[.,]/} - _test_wait_start ))" > "$elapsed_file"
+exit "\$rc"
+WRAPPER
+  chmod +x "$run_wrapper"
+
+  local out code elapsed
+  set +e; out="$(PM_GATE_READY_TIMEOUT=1 "$run_wrapper" --cd "$work" --lifecycle detached 2>&1)"; code=$?; set -e
+  elapsed="$(cat "$elapsed_file" 2>/dev/null || printf '0')"
+  if [[ "$code" -eq 2 && "$out" == *"before readiness"* && "$elapsed" -ge 1000000 ]]; then
+    pass "$name"
+  else
+    fail "$name" "code=$code elapsed_us=$elapsed out=$out"
+  fi
+}
+
 # ---- 1c: mismatched readiness identity is rejected before returning gate ID --
 case_detached_launch_rejects_invalid_ready_identity() {
   local name="gate-lifecycle/detached launch rejects mismatched readiness identity"
@@ -2129,6 +2179,7 @@ case_status_usage_and_unknown_gate
 case_phase_events_library
 case_result_verify_wraps_each_call_in_phase_events
 case_detached_launch_fails_loud_on_early_supervisor_death
+case_detached_launch_waits_the_whole_ready_timeout
 case_detached_launch_rejects_invalid_ready_identity
 case_detached_launch_rejects_invalid_ready_timeout
 case_detached_launch_accepts_terminal_evidence_after_capture_race
