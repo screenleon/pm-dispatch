@@ -346,7 +346,7 @@ case_memory_discovery_finds_the_native_windows_project_name() {
   local name="memory discovery: both helpers find the native Windows project directory name"
   should_run "$name" || return 0
   if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
-    skip "$name" "applies to native Windows only: the project directory name is the Windows spelling"
+    skip_platform "$name" "applies to native Windows only: the project directory name is the Windows spelling"
     return 0
   fi
   local repo="$tmp_root/winslug repo" cfg="$tmp_root/winslug-cfg" slug want hook installer
@@ -365,6 +365,51 @@ case_memory_discovery_finds_the_native_windows_project_name() {
   else
     fail "$name" "slug=$slug hook=$hook installer=$installer want=$want"
   fi
+}
+
+# Behavior: a project whose path holds dots, underscores, spaces or non-ASCII letters is found under the name Claude
+# Code gives it (each such character is one "-"), by both discovery helpers and in any locale; a directory under
+# the older slash-only name still wins, and the nearest project wins over an enclosing one.
+# Steps: check the names Claude Code 2.1.346 was seen to create; then look up a fixture from a subdirectory with
+# only an enclosing project's memory, with its own, and with the older name added.
+case_memory_discovery_finds_paths_with_dots_underscores_and_spaces() {
+  local name="memory discovery: both helpers find a path with dots, underscores and spaces"
+  should_run "$name" || return 0
+  local base="$tmp_root/odd-names" cfg="$tmp_root/odd-names-cfg" lib loc step want got bad="" slug path
+  local leaf="my.app_v1 test"
+  mkdir -p "$base/$leaf/sub" "$cfg"
+  base="$(cd "$base" && pwd -P)"
+  if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
+    for loc in C C.UTF-8; do
+      while IFS='|' read -r path slug; do
+        # shellcheck disable=SC1091,SC2030  # sourced in a subshell on purpose
+        got="$(export LC_ALL="$loc"; . "$REPO_ROOT/runtime/lib/memory.sh"; _memory_claude_name_var n "$path"; printf '%s' "$n")"
+        [[ "$got" == "$slug" ]] || bad+=" name[$loc,$path]=$got"
+      done <<'NAMES'
+/tmp/tmp.VzzUTbE0tx/my.app_v1 test|-tmp-tmp-VzzUTbE0tx-my-app-v1-test
+/tmp/tmp.VzzUTbE0tx/專案.x|-tmp-tmp-VzzUTbE0tx----x
+/home/jo/plain-repo|-home-jo-plain-repo
+/a/😀b|-a---b
+relative/x.y|
+NAMES
+    done
+  fi
+  # shellcheck disable=SC1091  # same
+  slug="$(. "$REPO_ROOT/runtime/lib/memory.sh"; _memory_claude_name_var n "$base"; printf '%s' "$n")"
+  for step in parent own older; do
+    case "$step" in
+      parent) want="$cfg/projects/$slug/memory" ;;
+      own) want="$cfg/projects/$slug-my-app-v1-test/memory" ;;
+      older) path="$base/$leaf"; want="$cfg/projects/-$(printf '%s' "${path#/}" | tr '/' '-')/memory" ;;
+    esac
+    mkdir -p "$want"
+    for lib in memory.sh memory-dir.sh; do
+      # shellcheck disable=SC1090  # the path is built at run time
+      got="$(unset PM_MEMORY_DIR PM_CFG_MEMORY_DIR CLAUDE_ROUTING_LOG_DIR; . "$REPO_ROOT/runtime/lib/$lib"; find_memory_dir "$base/$leaf/sub" "$cfg")" || got="failed"
+      [[ "$got" == "$want" ]] || bad+=" ${step}[$lib]=$got want=$want"
+    done
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "mismatch:$bad"; fi
 }
 
 # Behavior: strict resolution honors dispatch.memory_dir as the shared cross-host location.
@@ -4528,6 +4573,7 @@ case_memory_resolve_invalid_explicit_no_fallback
 case_memory_resolve_legacy_compatibility
 case_memory_resolve_config_contract
 case_memory_discovery_finds_the_native_windows_project_name
+case_memory_discovery_finds_paths_with_dots_underscores_and_spaces
 case_memory_resolve_env_outranks_config
 case_memory_resolve_invalid_config_no_fallback
 case_memory_resolve_rejects_relative_explicit_paths

@@ -144,12 +144,19 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-699 | ✅ closed 2026-11-06 | **[claude 審查員的 guard check 受工作目錄與命令後綴影響而被拒，gate 沒有判定]** brief 的 guard 命令改為 cd 不受影響的絕對路徑，adapter 同步放行同一字串；加 `; echo` 後綴仍被拒，維持由 brief 要求。 | ops/gate | 2026-11-06 | feedback:2026-11-06 pr:#790 | P2 | hygiene | |
 | CC-700 | ✅ closed 2026-12-06 | **[gate 被硬殺（原生 Windows 的取消一律如此）會在正式結果路徑留下未綁定的 `Final: GO`，`gate verify` 預設回 `gate result OK`（issue #750）]** executor 的暫存結果改寫到 `<result>.staging`，finalize 綁定 sidecar 後才移到正式路徑；`gate verify` 與 `gate result` 明確標出殘留的暫存文件；發布後的取消保留結果。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#797 | P1 | hygiene |
 | CC-701 | ✅ closed 2026-12-06 | **[reviewer 已寫出完整報告，行程卻逾時或非零結束，gate 仍直接重跑，再付一次 reviewer 成本（issue #751）]** parallel 模式在重跑前先檢查失敗 reviewer 留下的報告：在 settle 暫停期間沒有變動、且通過與 exit 0 報告相同的驗證（完整、本次 attempt 的檔案、本次 subject）才接受；其他情況照舊重跑一次，紀錄裡寫明為什麼不接受。 | ops/gate | 2026-12-06 | feedback:2026-12-06 pr:#798 | P2 | hygiene |
-| CC-702 | 🔵 active | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
-| CC-703 | 🔵 active | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
-| CC-704 | 🔵 active | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
+| CC-702 | ✅ closed 2026-12-07 | **[`/ship` 與 Claude Code 內建的 `/ship` 撞名，使用者自己的版本不會載入]** 指令改名為 `/deliver`，`pmctl ship` 全部子命令改為 `pmctl deliver`（舊名直接移除）；寫到磁碟的名稱一起改，讀取時仍接受升級前的舊名稱。 | ux/process | 2026-12-06 | feedback:2026-12-06 pr:#800 | P1 | hygiene |
+| CC-703 | ✅ closed 2026-12-07 | **[原生 Windows：自訂 `PM_DISPATCH_STATE_ROOT` 時，每個背景 dispatch 在 adapter 啟動前就失敗；test-pmctl-ship 三個案例在 main 也失敗]** Windows 背景啟動經過 `powershell.exe`，MSYS 把 `PM_*`/`PMCTL_*` 環境變數裡的 POSIX 路徑改寫成 `C:/...`，supervisor 因此拒絕 trace 目錄；改為保留 `PM_*`、`PMCTL_*` 與 `XDG_DATA_HOME` 的原值。測試 fixture 的 `jq -f /dev/stdin` 改用暫存檔。 | ops/portability | 2026-12-06 | feedback:2026-12-06 pr:#801 | P1 | hygiene |
+| CC-704 | ✅ closed 2026-12-13 | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 | CC-705 | 🔵 active | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
+| CC-708 | 🟢 someday | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-710 | 🟢 someday | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-711 | 🟢 someday | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 
 ---
 
@@ -2726,7 +2733,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: issue #751、#726、#736；[[CC-700]]、[[CC-588]]、[[CC-521]]。
 
-## CC-702 — `/ship` 改名為 `/deliver`，`pmctl ship` 改為 `pmctl deliver` 🔵 active
+## CC-702 — `/ship` 改名為 `/deliver`，`pmctl ship` 改為 `pmctl deliver` ✅ 2026-12-07
 
 **Problem**：Claude Code 新增內建的 `/ship`（commit、push、開 PR 並盯到合併），和本 repo 的 `commands/ship.md` 同名；內建的優先，使用者看到「Not loaded: your /ship」，本 repo 的 `/ship` 不再載入。每個升級 Claude Code 的 pm-dispatch 使用者都會遇到。
 
@@ -2747,9 +2754,9 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **升級後使用者要做的事**：在每個安裝點（Windows、WSL）`git pull` 後重跑 `bash install.sh`；自己寫的腳本把 `pmctl ship` 改成 `pmctl deliver`。
 
-**See**：Claude Code 啟動訊息「Not loaded: your /ship」；[[CC-442]]、[[CC-443]]。
+**See**: pr:#800；Claude Code 啟動訊息「Not loaded: your /ship」；[[CC-442]]、[[CC-443]]。
 
-## CC-703 — 原生 Windows 背景 dispatch 收到被改寫的 `PM_*` 路徑；test-pmctl-ship 三個案例在 main 也失敗 🔵 active
+## CC-703 — 原生 Windows 背景 dispatch 收到被改寫的 `PM_*` 路徑；test-pmctl-ship 三個案例在 main 也失敗 ✅ 2026-12-07
 
 **來源**：CC-702（PR #800）在原生 Windows 上跑 `test-pmctl-ship` 時，有三個案例失敗，用同樣方式跑 main 也一樣失敗：
 - `ok record without Final: GO surfaces as status=no-go`
@@ -2799,7 +2806,7 @@ symlink 或改名的 adapter 仍被拒絕。
 **See**: [[CC-702]]、[[CC-588]]、[[CC-584]]；issue #606（Windows Job Object 啟動）；PR #794。
 
 ---
-## CC-704 — reviewer 沒留下可用報告時，說出它留下了什麼；兩次都失敗時兩次的理由都要看得到 🔵 active
+## CC-704 — reviewer 沒留下可用報告時，說出它留下了什麼；兩次都失敗時兩次的理由都要看得到 ✅ 2026-12-13
 
 **Problem**：issue #752（拆自 #726 A）。#726 的 critic 兩次都被判 `truncated reviewer result`，重試的 dispatch log 只有 context refresh 的訊息。讀程式碼（main `10a86d9`）可以確定的有兩點：
 1. 最後的 INCOMPLETE 報告只印 `_PROTOCOL_REASON_BY_REVIEWER`，也就是**第一次** attempt 的理由。重試若 exit 0 卻沒寫檔，`GATE_REVIEWER_PROTOCOL_DOCUMENT_ERROR` 是空的，attempt 紀錄寫成含糊的 `transport or protocol failure`，畫面上仍是第一次的 `truncated reviewer result`。所以 #726「兩次都 truncated」很可能只有第一次是截斷，重試其實是沒有輸出（推論，沒有原案例的 attempt 紀錄可以確認）。
@@ -2856,3 +2863,59 @@ symlink 或改名的 adapter 仍被拒絕。
 **相關**：同一次驗證確認在 Codex `workspace-write` 沙盒裡 `.git` 是唯讀的（`cannot lock ref ... Permission denied`），worktree 本來就要在沙盒外建立；那是 Codex 的設計，不屬本單。
 
 **See**: issue #720；[[CC-695]]。
+
+## CC-708 — mawk 下 memory 輸出與 README lint 不正確 🟢 someday
+
+**Problem**：Ubuntu 24.04 預設 mawk 下 test-pmctl-memory 8 案例、test-pre-release 1 案例失敗，README lint 報 21 個假問題；gawk 全過。CI 有 gawk 所以沒抓到。mawk 下 `BEGIN{print (0x20+0)}` 印 `0`，`a{2,3}` 不匹配 `aaa`。
+
+**Requirement**：常數改十進位；lint 改 `/^###? /`；加 lint 擋 awk 十六進位常數與 m≥2 的 `{m,n}`；CI 用 mawk 跑這些案例。
+
+**Done-when**：mawk 下三者全過且 CI 驗證。
+
+## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
+
+**Problem**：test-context-index-plan、test-context-query-batch、test-pmctl-time、test-state-hot-path 是 100644；test-guards、test-run-tests-in-wsl、test-pmctl-memory 共 4 處 Windows 專用略過沒用 skip_platform。release 分支已修，本單防再發生。
+
+**Requirement**：registry lint 檢查 100755；Linux CI 遇未分類略過即失敗。
+
+**Done-when**：改回 100644 或 skip 時 CI 會失敗。
+
+## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 🟢 someday
+
+**Problem**：`runtime/bin/doctor.sh` 的 `executor_authed` 對 claude 只檢查 `.credentials.json` 非空（codex、grok 的 auth.json 同樣做法）。2026-12-27 在 WSL2 實測：`claude auth status` rc=1、`loggedIn: false`，憑證檔 291 bytes，doctor 報 OK。使用者要到 dispatch 失敗才會發現。
+
+**Requirement**：claude 改用 `claude auth status` 判斷（有逾時；指令不存在或逾時時退回現行檢查，並說明只確認了檔案存在）；確認 codex、grok 有沒有同樣的離線查詢可用。不得輸出帳號資訊。
+
+**Done-when**：有憑證檔但未登入時 doctor 不報 authenticated，並有回歸測試。
+
+## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 🟢 someday
+
+**Problem**：`hosts/codex/bin/uninstall.sh` 用 `codex_memory_contract_strip` 移除標記區塊，沒有比對區塊裡的 checkout 路徑；同一支程式對 hooks.json 則保證不碰其他 checkout 的項目。2026-12-27 在 WSL2 實測：從 release checkout 解除安裝後，另一個 checkout 的 hook 還在，但 `~/.codex/AGENTS.md` 被移除（留有 `.bak`）。
+
+**Requirement**：移除前確認區塊指向的是本 checkout；屬於其他 checkout 時保留並印出說明。既有的本 checkout 區塊仍要能移除。
+
+**Done-when**：兩個 checkout 的測試：解除安裝其中一個，另一個的 hook 與記憶說明都保留。
+
+## CC-712 — RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋 🟢 someday
+
+**Problem**：`runtime/hooks/guard-pm-write.sh` 對 `project-pm` 以外的 agent 不作用。2026-12-27 在 WSL2 實測：主對話寫入成功，`claude --agent project-pm` 寫入被擋（exit 2）。清單沒寫這個條件，照做會誤判成 hook 壞掉。
+
+**Requirement**：§2d 寫明用 `--agent project-pm` 觸發，並加上對照：允許的 `/tmp/<slug>/<file>.md` 要放行。
+
+**Done-when**：照清單逐字執行可得到 exit 2 且沒有產生檔案。
+
+## CC-713 — `test-install` 在預設設定下已接近 1800 秒上限 🟢 someday
+
+**Problem**：`tests/lib/test-suite-runner.sh` 給 `test-install` 1800 秒。2026-12-27 在 WSL2 實測：同時 4 個為 1634 與 1638 秒；`PM_DISPATCH_TEST_MAX_JOBS=6` 時兩次都在接近尾聲逾時，跑到的案例都通過。同一次也讓一個 pr-gate 大型 diff 案例超過 120 秒（單獨跑 44 秒）。較慢的電腦會在程式沒有錯的情況下拿到 NO-GO。
+
+**Requirement**：先量哪些案例最花時間，減少重複的完整安裝或拆成 shard；若只調高上限，要寫明量測依據。
+
+**Done-when**：預設設定下 `test-install` 最長的一片不超過上限的 70%。
+
+## CC-714 — 專案路徑超過約 200 字元時找不到記憶目錄 🟢 someday
+
+**Problem**：v0.11.0 修好了含點、底線、空白的路徑，但沒有處理過長的路徑。Claude Code 2.1.346 實測：名稱超過約 200 字元時會截短並加雜湊。這種專案的記憶不會注入，也沒有訊息。
+
+**Requirement**：確認截短規則後支援它；規則無法可靠重現時，改以截短後的前綴找唯一符合的目錄，找到多個就提示而不猜。
+
+**Done-when**：過長路徑的專案可以注入記憶，或明確說明找不到的原因；有測試。

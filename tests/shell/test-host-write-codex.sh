@@ -354,17 +354,12 @@ test_install_guards_codex_refreshes_legacy_hook_path() {
 }
 
 # Behavior: reinstall migrates this checkout's retired legacy memory hook path
-# without retaining a duplicate old entry, and prunes the current-path session
-# hook outright (session_lifecycle is retired — pruned, never re-added). The
-# scripts/-prefixed pre-rename session path is left alone: it is not tracked
-# for pruning because session_lifecycle was only ever wired at the current
-# runtime/hooks/ path (hosts/codex/bin/install.sh itself post-dates the
-# scripts/ -> runtime/hooks rename), so a hooks.json claiming that ancestry is
-# not a real prior install state, just an untouched foreign-looking entry.
+# without retaining a duplicate old entry, and prunes the retired session hook
+# at its pre-rename scripts/ path, which main wrote between #401 and #415 and
+# which no longer exists on disk (session_lifecycle is retired — never re-added).
 # Steps: seed raw legacy commands plus foreign lookalikes, run the installer,
-# then assert the memory hook migrated, the current-path session hook is gone,
-# the pre-rename session entry is left untouched, and foreign entries are
-# untouched.
+# then assert the memory hook migrated, no session hook of this checkout is
+# left, and foreign entries are untouched.
 test_install_guards_codex_refreshes_legacy_memory_session_hooks() {
   local name="install-guards-codex-refreshes-legacy-memory-session-hooks"
   should_run "$name" || return 0
@@ -399,7 +394,7 @@ test_install_guards_codex_refreshes_legacy_memory_session_hooks() {
       --arg new_memory "$new_memory" --arg new_session "$new_session" \
       --arg foreign_memory "$foreign_memory" --arg foreign_session "$foreign_session" '
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $old_memory)] | length) == 0 and
-      ([.hooks.Stop[]?.hooks[]?.command | select(. == $old_session)] | length) == 1 and
+      ([.hooks.Stop[]?.hooks[]?.command | select(. == $old_session)] | length) == 0 and
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $new_memory)] | length) == 1 and
       ([.hooks.Stop[]?.hooks[]?.command | select(. == $new_session)] | length) == 0 and
       ([.hooks.UserPromptSubmit[]?.hooks[]?.command | select(. == $foreign_memory)] | length) == 1 and
@@ -428,7 +423,8 @@ test_install_guards_codex_refreshes_other_checkout_paths() {
     PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:($old+"/hosts/codex/hooks/command-guard.sh")}]},
                 {matcher:"Read",hooks:[{type:"command",command:"/foreign/hook.sh"}]}],
     UserPromptSubmit:[{hooks:[{type:"command",command:($old+"/scripts/guard-inject-memory.sh")}]}],
-    Stop:[{hooks:[{type:"command",command:($old+"/runtime/hooks/guard-session-summary.sh --host codex")}]}]
+    Stop:[{hooks:[{type:"command",command:($old+"/runtime/hooks/guard-session-summary.sh --host codex")},
+                  {type:"command",command:($old+"/scripts/guard-session-summary.sh --host codex")}]}]
   }}' > "$home/hooks.json"
   CODEX_HOME="$home" PM_DISPATCH_PLATFORM=linux bash "$REPO_ROOT/hosts/codex/bin/install.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
   if jq -e --arg guard "$(posix_hook_cmd "$REPO_ROOT/hosts/codex/hooks/command-guard.sh")" \
@@ -759,7 +755,7 @@ test_codex_installer_writes_only_forms_the_shared_list_knows() {
   fi
 
   forms="$(codex_host_managed_hook_forms "$wire_root")"
-  if [[ "$(jq -c '[.guard, .memory, .session] | map(length)' <<<"$forms")" != "[6,6,3]" ]]; then
+  if [[ "$(jq -c '[.guard, .memory, .session] | map(length)' <<<"$forms")" != "[6,6,6]" ]]; then
     fail "$name" "the shared list has an unexpected shape (guard, memory, session counts): $(jq -c . <<<"$forms")"
     return
   fi
@@ -1364,8 +1360,11 @@ test_install_default_never_touches_codex_home() {
   local claude_home="$tmp_root/int-default/.claude"
   local codex_home="$tmp_root/int-default/.codex"
   local pmctl_bin_dir="$tmp_root/int-default/pmctl-bin"
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" \
+  local install_root="$tmp_root/int-default/.pm-dispatch"
+  HOME="$tmp_root/int-default" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal >/dev/null 2>&1
+  # The receipt is the proof that the install ran at all, and that it recorded itself in the fixture.
+  [[ -f "$install_root/install-manifest.json" ]] || { fail "$name" "the install wrote no receipt under its own root"; return; }
   [[ ! -e "$codex_home" ]] && pass "$name" || fail "$name" "\$CODEX_HOME should stay untouched without --enable-codex-command-guard"
 }
 
@@ -1376,13 +1375,13 @@ test_install_opt_in_wires_codex_and_uninstall_removes_it() {
   local codex_home="$tmp_root/int-optin/.codex"
   local pmctl_bin_dir="$tmp_root/int-optin/pmctl-bin"
   local install_root="$tmp_root/int-optin/.pm-dispatch"
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  HOME="$tmp_root/int-optin" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal --enable-codex-command-guard >/dev/null 2>&1
   if [[ ! -f "$codex_home/hooks.json" ]] || ! jq -e '.hooks.PreToolUse[]? | select(.matcher=="Bash")' "$codex_home/hooks.json" >/dev/null 2>&1; then
     fail "$name" "install.sh --enable-codex-command-guard should wire the codex hook"
     return
   fi
-  CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  HOME="$tmp_root/int-optin" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/uninstall.sh" >/dev/null 2>&1
   local content
   content="$(jq -c . "$codex_home/hooks.json" 2>/dev/null)"
@@ -1407,19 +1406,43 @@ test_uninstall_removes_codex_hook_when_codex_not_on_path() {
     skip "$name" "codex is in the same directory as jq, so it cannot be left off PATH here"
     return 0
   fi
-  PATH="$minimal_path" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  PATH="$minimal_path" HOME="$tmp_root/int-nopath" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/install.sh" --profile minimal --enable-codex-command-guard >/dev/null 2>&1
   if [[ ! -f "$codex_home/hooks.json" ]]; then
     fail "$name" "setup: install --enable-codex-command-guard should wire the hook even without codex on PATH"
     return
   fi
-  PATH="$minimal_path" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
+  PATH="$minimal_path" HOME="$tmp_root/int-nopath" CLAUDE_HOME="$claude_home" CODEX_HOME="$codex_home" PMCTL_BIN_DIR="$pmctl_bin_dir" PM_DISPATCH_INSTALL_ROOT="$install_root" \
     bash "$REPO_ROOT/uninstall.sh" >/dev/null 2>&1
   local content
   content="$(jq -c . "$codex_home/hooks.json" 2>/dev/null)"
   [[ "$content" == "{}" ]] && pass "$name" || fail "$name" "uninstall.sh left the codex hook behind when codex was not on PATH, got: $content"
 }
 
+# Behavior: no suite runs the product installer or uninstaller against the caller's own home. One did, and every
+# full run replaced the real install receipt with that fixture's, after which uninstall removed nothing.
+# Steps: join continued lines in tests/shell/*.sh, take each call of the top-level install.sh or uninstall.sh, and
+# require HOME= or PM_DISPATCH_INSTALL_ROOT= on the same command; expect calls to be found and none without one.
+test_suites_never_install_into_the_callers_home() {
+  local name="suites-never-install-into-the-callers-home"
+  should_run "$name" || return 0
+  local calls bad
+  calls="$(awk '
+    { line = line $0 }
+    /\\$/ { sub(/\\$/, " ", line); next }
+    { if (line !~ /^[ \t]*#/ && line ~ /bash "\$(REPO_ROOT\/(un)?install\.sh|UNINSTALL)"/)
+        print ((line ~ /(^|[ \t(])(HOME|PM_DISPATCH_INSTALL_ROOT)=/) ? "ok " : "BAD ") FILENAME ":" FNR
+      line = "" }
+  ' "$REPO_ROOT"/tests/shell/*.sh)"
+  bad="$(grep '^BAD ' <<<"$calls" | tr '\n' ' ')"
+  if [[ "$(grep -c '^ok ' <<<"$calls")" -ge 20 && -z "$bad" ]]; then
+    pass "$name"
+  else
+    fail "$name" "calls without a fixture home: ${bad:-none}; calls seen: $(wc -l <<<"$calls")"
+  fi
+}
+
+test_suites_never_install_into_the_callers_home
 test_host_manifest_reads_codex_install_targets
 test_host_manifest_names_lists_only_dirs_with_host_yaml
 test_host_manifest_scalar_reads_present_value

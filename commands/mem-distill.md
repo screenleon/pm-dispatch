@@ -25,18 +25,11 @@ Review recent session episodes **and** run failure events, then propose changes 
 ## Step 1 — Find memory directory
 
 ```bash
-config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-current="$(pwd)"
-while [[ "$current" != "/" ]]; do
-    encoded="-${current#/}"
-    encoded="${encoded//\//-}"
-    mem="$config/projects/$encoded/memory"
-    if [[ -d "$mem" ]]; then echo "$mem"; break; fi
-    current="$(dirname "$current")"
-done
+mem="$(pmctl memory dir)" || { echo "No memory directory found for this project"; exit 1; }
+echo "$mem"
 ```
 
-If nothing is printed, report "No memory directory found" and stop.
+If `pmctl memory dir` exits non-zero, report "No memory directory found for this project" and stop. Never derive the path by hand.
 
 ## Step 2 — Read episode inputs
 

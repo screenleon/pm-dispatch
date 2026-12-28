@@ -34,8 +34,9 @@ codex_host_managed_hook_forms() {
   for p in "$repo_root/runtime/hooks/guard-inject-memory.sh" "$repo_root/scripts/guard-inject-memory.sh"; do
     memory+=("$p" "$(printf '%q' "$p")" "$(portable_bash_wrapped_command "$p")")
   done
-  p="$repo_root/runtime/hooks/guard-session-summary.sh"
-  session+=("$p --host codex" "$(printf '%q' "$p") --host codex" "$(portable_bash_wrapped_command "$p") --host codex")
+  for p in "$repo_root/runtime/hooks/guard-session-summary.sh" "$repo_root/scripts/guard-session-summary.sh"; do
+    session+=("$p --host codex" "$(printf '%q' "$p") --host codex" "$(portable_bash_wrapped_command "$p") --host codex")
+  done
   MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq -nc \
     --argjson g "$(MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq -nc '$ARGS.positional' --args "${guard[@]}")" \
     --argjson m "$(MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 jq -nc '$ARGS.positional' --args "${memory[@]}")" \
