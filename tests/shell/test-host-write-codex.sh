@@ -324,26 +324,32 @@ test_codex_agents_block_of_other_checkout_is_kept() {
   should_run "$name" || return 0
   local codex_home="$tmp_root/agents-owner/.codex" other="$tmp_root/agents-owner/other checkout"
   local gone="$tmp_root/agents-owner/removed checkout" user_text=$'# Personal guidance\n\n- Keep me.'
-  local before out
+  local before out status
   mkdir -p "$codex_home" "$other/hosts/codex"
   : > "$other/hosts/codex/host.yaml"
   printf '%s\n' "$user_text" > "$codex_home/AGENTS.md"
-  CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/install.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
+  if ! CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/install.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1; then
+    fail "$name" "install exited non-zero"
+    return
+  fi
   _codex_repoint_agents "$codex_home/AGENTS.md" "$REPO_ROOT" "$other"
   before="$(cat "$codex_home/AGENTS.md")"
   if [[ "$before" != *"launch \`$other/cli/pmctl dispatch run"* ]]; then
     fail "$name" "fixture: block was not repointed at the other checkout"
     return
   fi
-  out="$(CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" 2>&1)"
-  if [[ "$(cat "$codex_home/AGENTS.md")" != "$before" || "$out" != *"belong to the checkout at $other"* ]]; then
-    fail "$name" "another checkout's notes were not kept: out=$out"
+  status=0
+  out="$(CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" 2>&1)" || status=$?
+  if [[ "$status" -ne 0 || "$(cat "$codex_home/AGENTS.md")" != "$before" \
+        || "$out" != *"belong to the checkout at $other"* ]]; then
+    fail "$name" "another checkout's notes were not kept: status=$status out=$out"
     return
   fi
   _codex_repoint_agents "$codex_home/AGENTS.md" "$other" "$gone"
-  CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
-  [[ "$(cat "$codex_home/AGENTS.md")" == "$user_text" ]] \
-    && pass "$name" || fail "$name" "notes of a removed checkout were not cleaned up: $(cat "$codex_home/AGENTS.md")"
+  status=0
+  CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1 || status=$?
+  [[ "$status" -eq 0 && "$(cat "$codex_home/AGENTS.md")" == "$user_text" ]] \
+    && pass "$name" || fail "$name" "notes of a removed checkout were not cleaned up: status=$status $(cat "$codex_home/AGENTS.md")"
 }
 
 test_install_guards_codex_idempotent() {
