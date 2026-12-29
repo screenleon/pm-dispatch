@@ -1988,6 +1988,27 @@ case_deliver_pre_rename_finish_marker_is_not_subject_or_dirt() {
   fi
 }
 
+# Behavior: the declared-scope reader accepts this repo's own label style, a bold label with a
+# full-width colon (**Requirement**：), under any awk and locale, and stops at the next such label.
+# The old class [:：] was three bytes to mawk and to gawk in the C locale, so a line such as
+# Keep（...） (its first byte is the colon's first byte) ended the section early (CC-708).
+# Steps: write a ticket section whose labels are bold with full-width colons and whose requirement
+# has a line opening with a word and a full-width parenthesis; compare the body with the exact lines.
+case_deliver_requirement_body_reads_bold_fullwidth_labels() {
+  local name="deliver scope: **Requirement**： with a full-width colon is read and ends at **Done-when**： (CC-708)"
+  should_run "$name" || return 0
+  local work="$tmp_root/work-fullwidth-label" out expected
+  mkdir -p "$work"
+  printf '## CC-9003 — fixture\n\n**Problem**：context `docs/not-scope.md`\n**Requirement**：\n1. change `runtime/lib/a.sh`\nKeep（a full-width parenthesis is not a colon） this line\n**Done-when**：`docs/also-not.md`\n' > "$work/BACKLOG.md"
+  out="$(bash -c '. "$1/runtime/lib/pmctl-deliver.sh"; _pmctl_deliver_ticket_requirement_body "$2" CC-9003' _ "$REPO_ROOT" "$work/BACKLOG.md" 2>&1)"
+  expected="$(printf '**Requirement**：\n1. change `runtime/lib/a.sh`\nKeep（a full-width parenthesis is not a colon） this line')"
+  if [[ "$out" == "$expected" ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=[$out]"
+  fi
+}
+
 case_deliver_rejects_duplicate_positional_ticket() {
   local name="deliver <id>: a second positional ticket-id is rejected, not silently overwritten"
   should_run "$name" || return 0
@@ -2245,6 +2266,7 @@ case_deliver_brief_quotes_metacharacter_lane_path
 case_deliver_adapter_missing_value_fails_before_any_side_effect
 case_deliver_adapter_trailing_flag_missing_value_fails
 case_run_tracks_adapter_field
+case_deliver_requirement_body_reads_bold_fullwidth_labels
 case_deliver_operation_routes_via_cli
 case_deliver_operation_cli_unavailable_fallbacks
 case_deliver_standalone_source_loads_identifier_policy_for_terminal_reconciliation

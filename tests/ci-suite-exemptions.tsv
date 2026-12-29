@@ -13,3 +13,5 @@ test-upgrade-smoke\tconstraint: upgrade smoke is a compatibility checkpoint with
 test-e2e-script\tconstraint: script contract reports partial GO without authenticated adapters and is not a true CI E2E signal; promotion: run against authenticated adapters in a protected scheduled job
 test-clean-install-smoke\tconstraint: offline clean-install smoke is a release-acceptance checkpoint with no changed-path trigger; promotion: run in a scheduled release-readiness job
 test-upgrade-smoke-v0.10-v0.11\tconstraint: N-1 upgrade smoke is a compatibility checkpoint with no changed-path trigger; promotion: run in a scheduled upgrade job
+lint-awk-portability\tconstraint: its CI job edits .github/workflows, which this change could not push; promotion: the lint-awk-portability job (CC-708 follow-up commit)
+test-lint-awk-portability\tconstraint: its CI job edits .github/workflows, which this change could not push; promotion: the lint-awk-portability job (CC-708 follow-up commit)
