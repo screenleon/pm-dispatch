@@ -148,7 +148,7 @@ if that bin directory is not already on PATH, the installer prints the exact
 > |---|---|
 > | The bounded `windows-native-smoke` CI job. | The full test suite passing natively (the state-root ACL check blocks most suites; the `pr-gate` shards take about 40 minutes). |
 > | Several full-tier gates reaching `Final: GO` and one targeted NO-GO then GO, with `gate verify` passing (2026-10-23). | A gate over a real project's test suite: those runs changed 4 to 5 files with a `bash -n` pre-flight, and the `qa-tester` reviewer cannot run suites in the codex sandbox, so a GO is not a test pass. |
-> | `pmctl worktree create --path` and the long-path warning, in unit tests. | `pmctl worktree remove` on a real deep `node_modules` tree through pmctl: the 2026-10-24 dogfood run failed there with `Filename too long` even at `C:\dogfood\w1`. CC-670 passes `core.longpaths=true` to git, which removes such a tree in a direct git reproduction (git 2.42 for Windows); it has not been re-run end to end through pmctl on a real pnpm tree. #720 is not confirmed by its reporter. |
+> | `pmctl worktree create --path` and the long-path warning, in unit tests. The #720 reporter on native Windows 11 (2026-12-15, main `04777b8`): at the default long checkout path, `pmctl worktree create`, `pnpm install` (deepest path 332 characters), a Next.js 16 Turbopack `next build` and `pmctl worktree remove` all succeeded, and `list`/`gc` showed nothing left. | The original reporter's monorepo, and any other repository: the reporter checked a fresh `create-next-app` project. The 2026-10-24 dogfood `remove` failure (`Filename too long` at `C:\dogfood\w1`) has not been re-run. |
 > | Scope-manifest cost measured on a synthetic 640-file repository and on this repository (#621). | The reporter's private monorepo (#621, #620 sizes). |
 > | The `printf` write error (#633) mitigated at the wrapper. | That error ever being reproduced, or confirmed gone by its reporter. |
 >
@@ -391,6 +391,22 @@ things to know:
   root, so from the new one they look gone. The fix prints the previous root when it holds anything. To keep using those
   records, point `PM_DISPATCH_STATE_ROOT` back at that directory once only you can write it, or copy what you need across.
   Without the flag, an interactive install asks before changing anything (use it, install unchanged, or cancel) and a scripted install only warns.
+- **On a Windows machine that uses the Codex sandbox, worktrees can meet two separate permission problems**
+  (#720, native Windows 11). They have different fixes, so check which one you hit:
+  1. The state-root check above. With `[windows] sandbox = "elevated"`, the default state directory can inherit a
+     grant for `CodexSandboxUsers`, and then `pmctl worktree create` is refused **in an ordinary terminal**, outside
+     Codex (the reporter, 2026-12-15). `bash install.sh --fix-state-root` fixes this one, and only this one. In the
+     maintainer's run inside the sandbox (`codex exec --sandbox workspace-write`, 2026-12-14) this check passed.
+  2. The repository's `.git` is read-only inside the sandbox. `git worktree add` fails with `cannot lock ref
+     'refs/heads/<branch>': ... Permission denied` (seen by both; the maintainer's run first hit git's `dubious
+     ownership`, see CC-707), and inside an existing worktree `git add` and `git commit` fail on
+     `<repo>/.git/worktrees/<name>/index.lock`, because a worktree's git directory lives under the main
+     repository's `.git`. The reporter could still write files in the worktree with a writable profile
+     (`codex sandbox -P :workspace`, codex-cli 0.177.4); without it `codex sandbox` is read-only, and this was not
+     checked with a full `codex exec` run. Create the worktree outside the sandbox and commit from the main
+     thread, as
+     [Pattern 4 in `sandbox-limitations.md`](sandbox-limitations.md#pattern-4-git-commit-blocked-in-executor-sandbox)
+     describes.
 - **`PM_DISPATCH_STATE_ROOT` (and `XDG_DATA_HOME`) must be written as a POSIX path, `/c/Users/...`,
   not `C:/Users/...`.** The gate's run directory is derived from the state root and its supervisor
   refuses a drive-letter run directory. `pmctl gate run` checks the state root before it starts anything
