@@ -316,7 +316,8 @@ pmctl_gate_stats_aggregate_program() {
           reduce ($ok[] | select(.mode != null)) as $r ({};
             .[$r.mode] = ((.[$r.mode] // 0) + 1))),
         # participation answers "does this reviewer earn its seat?":
-        #   runs                   complete gates that list the reviewer
+        #   runs                   complete gates that list the reviewer as
+        #                          having run (a "skipped" verdict does not count)
         #   finding_evidence_runs  of those, gates whose findings were readable
         #                          AND carry a block for this reviewer
         #   runs_with_findings     of those, gates where it reported >= 1
@@ -326,7 +327,9 @@ pmctl_gate_stats_aggregate_program() {
           reduce $ok[] as $r ({};
             reduce ($r.reviewers | to_entries[]) as $rv (.;
               .[$rv.key].verdicts[$rv.value] = ((.[$rv.key].verdicts[$rv.value] // 0) + 1)
-              | .[$rv.key].participation.runs = ((.[$rv.key].participation.runs // 0) + 1))
+              # A reviewer the gate skipped did not sit in it.
+              | if $rv.value == "skipped" then .
+                else .[$rv.key].participation.runs = ((.[$rv.key].participation.runs // 0) + 1) end)
             | if ($r.findings_by_severity | type) == "array"
               then reduce $r.findings_by_severity[] as $f (.;
                 reduce ($f.counts // {} | to_entries[]) as $c (.;

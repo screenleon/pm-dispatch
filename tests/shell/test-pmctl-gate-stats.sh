@@ -32,7 +32,7 @@ gs_project_dir() {
 gs_make_gate_run() {
   local proj_dir="$1" run_id="$2" final="$3" tier="$4" mode="$5" reviewers="$6"
   local created="${7:-}" finished="${8:-}" base="${9:-}" findings="${10:-}" protocol="${11:-}"
-  local malformed="${12:-}"
+  local malformed="${12:-}" findings_by_reviewer="${13:-}"
   local dir="$proj_dir/runs/$run_id/.gate-results"
   mkdir -p "$dir"
   local ts="${run_id#gate-}"; ts="${ts%%-*}"
@@ -56,7 +56,16 @@ gs_make_gate_run() {
     printf '  recommended: false\n'
     printf -- '---\n'
     printf '\n# PR-Gate Result\n\n'
-    if [[ -n "$findings" ]]; then
+    if [[ -n "$findings_by_reviewer" ]]; then
+      # One block per key of the JSON object, each with its own findings, so
+      # a case can tell whose findings were counted for whom.
+      jq -r 'keys_unsorted[]' <<< "$findings_by_reviewer" | while IFS= read -r k; do
+        printf '## %s\n```reviewer_result_v1\n' "$k"
+        jq -cn --arg r "$k" --argjson m "$findings_by_reviewer" \
+          '{kind:"gate_reviewer_result_v1",reviewer:$r,verdict:"block",findings:$m[$r]}'
+        printf '```\n\n'
+      done
+    elif [[ -n "$findings" ]]; then
       for pair in "${_pairs[@]}"; do
         k="${pair%%=*}"
         printf '## %s\n```reviewer_result_v1\n' "$k"
@@ -528,6 +537,42 @@ case_by_reviewer_participation_yield() {
   fi
 }
 
+# Behavior: participation is counted per reviewer from that reviewer's own
+# block: a reviewer that found something and one that found nothing in the
+# same gate get different runs_with_findings, and a reviewer the gate skipped
+# is not counted as having sat in it.
+# Steps: two complete gates, critic with findings and qa-tester with an empty
+# block in both, security-reviewer skipped in both; assert critic 2/2 with
+# findings, qa-tester 0/2, and security-reviewer 0 runs, in --json and text.
+case_by_reviewer_participation_attribution() {
+  local name="pmctl gate stats: participation follows each reviewer's own block and leaves out skipped reviewers"
+  should_run "$name" || return 0
+  local store proj out err tout terr status=0 map
+  store="$tmp_root/attr-store"
+  proj="$(gs_project_dir "$store")"
+  map='{"critic":[{"id":"critic-F001","severity":"high"}],"qa-tester":[]}'
+  gs_make_gate_run "$proj" gate-20260812-000100-a1 NO-GO full sequential \
+    "critic=block,qa-tester=pass,security-reviewer=skipped" \
+    2026-08-12T00:00:00Z 2026-08-12T00:10:00Z a1 "" "" "" "$map"
+  gs_make_gate_run "$proj" gate-20260812-000200-a2 NO-GO full sequential \
+    "critic=block,qa-tester=pass,security-reviewer=skipped" \
+    2026-08-12T01:00:00Z 2026-08-12T01:10:00Z a2 "" "" "" "$map"
+  out="$tmp_root/attr.out"; err="$tmp_root/attr.err"
+  tout="$tmp_root/attr.tout"; terr="$tmp_root/attr.terr"
+  gs_run "$store" "$out" "$err" --json || status=$?
+  gs_run "$store" "$tout" "$terr" || status=$?
+  if [[ "$status" -eq 0 ]] \
+    && [[ "$(jq -c '.by_reviewer.critic.participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":2}' ]] \
+    && [[ "$(jq -c '.by_reviewer."qa-tester".participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c '.by_reviewer."security-reviewer".participation' "$out")" == '{"runs":0,"finding_evidence_runs":0,"runs_with_findings":0}' ]] \
+    && grep -q 'critic  runs=2  with-findings=2/2  ' "$tout" \
+    && grep -q 'qa-tester  runs=2  with-findings=0/2  ' "$tout"; then
+    pass "$name"
+  else
+    fail "$name" "status=$status by_reviewer=$(jq -c '.by_reviewer' "$out") text=$(<"$tout") err=$(<"$err")"
+  fi
+}
+
 case_protocol_failures_tally() {
   local name="pmctl gate stats: protocol_failures tallies outcomes and retryable reasons"
   should_run "$name" || return 0
@@ -774,6 +819,7 @@ case_wall_time_from_assurance_and_mtime
 case_by_reviewer_merges_verdicts_and_findings
 case_malformed_reviewer_block_forces_unavailable
 case_by_reviewer_participation_yield
+case_by_reviewer_participation_attribution
 case_protocol_failures_tally
 case_since_filters_by_run_id_date_for_frozen
 case_since_time_aware_for_live_rows
