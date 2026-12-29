@@ -150,7 +150,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-705 | ✅ closed 2026-12-28 | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
-| CC-708 | 🟢 someday | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-708 | 🔵 active | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
 | CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-710 | 🟢 someday | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-711 | 🟢 someday | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
@@ -2865,13 +2865,15 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: issue #720；[[CC-695]]。
 
-## CC-708 — mawk 下 memory 輸出與 README lint 不正確 🟢 someday
+## CC-708 — mawk 下 memory 輸出與 README lint 不正確 🔵 active
 
 **Problem**：Ubuntu 24.04 預設 mawk 下 test-pmctl-memory 8 案例、test-pre-release 1 案例失敗，README lint 報 21 個假問題；gawk 全過。CI 有 gawk 所以沒抓到。mawk 下 `BEGIN{print (0x20+0)}` 印 `0`，`a{2,3}` 不匹配 `aaa`。
 
 **Requirement**：常數改十進位；lint 改 `/^###? /`；加 lint 擋 awk 十六進位常數與 m≥2 的 `{m,n}`；CI 用 mawk 跑這些案例。
 
 **Done-when**：mawk 下三者全過且 CI 驗證。
+
+**進度（2026-12-29，pr:#808）**：三者在 mawk 下全過；另修 `memory shard`／`rebuild-summary` 的三參數 `match()`、pre-release 的「」位元組類別、`pmctl deliver` 的 `[:：]` 與 mawk 對 `\*{0,2}(` 的 panic；新增 `lint-awk-portability`。CI job 改 `.github/workflows`，這個環境推不上，另以一個 commit 補上後才算完成。
 
 ## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
 
