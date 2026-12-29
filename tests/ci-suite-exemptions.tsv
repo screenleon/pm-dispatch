@@ -6,8 +6,6 @@ test-dispatch-cancel\tconstraint: cancellation tests signal isolated process gro
 test-run-all-tests\tconstraint: aggregate-runner tests recursively invoke suites and would duplicate CI execution; promotion: keep as scheduled full-runner coverage
 test-run-tests\tconstraint: affected-runner tests validate changed-path planning and recursively invoke fixture suites; promotion: keep as scheduled full-runner coverage
 test-pmctl-context\tconstraint: context tests assert that the live repo database remains unchanged and conflict with parallel context consumers; promotion: run in an exclusive CI job
-test-pmctl-memory\tconstraint: memory tests use canonical-memory fixtures and cross-host resolution; promotion: add an isolated memory CI job
-test-pre-release\tconstraint: release audit fixtures validate historical changelog and backlog states rather than every PR path; promotion: run in a scheduled release-readiness job
 test-release-verify\tconstraint: release verification invokes broad orchestration and conflicts with parallel context tests; promotion: run in an exclusive release CI job
 test-upgrade-smoke\tconstraint: upgrade smoke is a compatibility checkpoint with no changed-path trigger; promotion: run in a scheduled upgrade job
 test-e2e-script\tconstraint: script contract reports partial GO without authenticated adapters and is not a true CI E2E signal; promotion: run against authenticated adapters in a protected scheduled job
