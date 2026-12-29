@@ -2964,7 +2964,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 ## CC-718 — Codex 沙盒裡 worktree 的兩個權限問題：文件分開說明，pmctl 直接提示 ⚠️ partial 2026-12-29
 
-**Problem**：#720 回報者 2026-12-14、12-15 在原生 Windows 11（codex-cli 0.177.4）實測：(1) `[windows] sandbox = "elevated"` 時預設 state root 繼承 `CodexSandboxUsers` 的寫入權，`pmctl worktree create` 在一般終端機也被擋，`install.sh --fix-state-root` 只解這一個；(2) 沙盒內 `.git` 唯讀，`git worktree add` 卡在 `refs/heads/<branch>.lock`，worktree 裡的 `git add`／`commit` 卡在 `.git/worktrees/<name>/index.lock`，但檔案可寫。pmctl 只回 `git worktree add failed`，看不出是哪一個。
+**Problem**：#720 在原生 Windows 11 上有兩組實測。維護者 2026-12-14 用 `codex exec --sandbox workspace-write` 跑 `pmctl worktree create`：state root 檢查通過，先卡在 git 的 `dubious ownership`（加 `safe.directory` 後通過，見 [[CC-707]]），再卡在 `cannot lock ref`（`.git` 唯讀）。回報者 2026-12-15（codex-cli 0.177.4）：(1) `[windows] sandbox = "elevated"` 時預設 state root 繼承 `CodexSandboxUsers` 的寫入權，`pmctl worktree create` 在**一般終端機**被擋，`install.sh --fix-state-root` 只解這一個；(2) `codex sandbox` 裡 `git worktree add` 卡在 `refs/heads/<branch>.lock`，worktree 裡的 `git add`／`commit` 卡在 `.git/worktrees/<name>/index.lock`；用 `-P :workspace` 時檔案可寫，沒有跑完整的 `codex exec`。pmctl 只回 `git worktree add failed`，看不出是哪一個。
 
 **已做（文件）**：`docs/platform-support.md` 並列兩個原因與各自的解法；`docs/sandbox-limitations.md` Pattern 4 註明 worktree 也適用。順便更新「Evidence boundary」表中 #720 已由回報者確認的部分。
 

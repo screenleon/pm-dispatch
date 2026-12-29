@@ -391,16 +391,20 @@ things to know:
   root, so from the new one they look gone. The fix prints the previous root when it holds anything. To keep using those
   records, point `PM_DISPATCH_STATE_ROOT` back at that directory once only you can write it, or copy what you need across.
   Without the flag, an interactive install asks before changing anything (use it, install unchanged, or cancel) and a scripted install only warns.
-- **Inside the Codex sandbox, worktrees meet two separate permission problems** (reported in #720 with codex-cli
-  0.177.4 on native Windows 11). They have different fixes, so check which one you hit:
+- **On a Windows machine that uses the Codex sandbox, worktrees can meet two separate permission problems**
+  (#720, native Windows 11). They have different fixes, so check which one you hit:
   1. The state-root check above. With `[windows] sandbox = "elevated"`, the default state directory can inherit a
-     grant for `CodexSandboxUsers`, and `pmctl worktree create` is refused **in an ordinary terminal too**, not
-     only inside Codex. `bash install.sh --fix-state-root` fixes this one, and only this one.
+     grant for `CodexSandboxUsers`, and then `pmctl worktree create` is refused **in an ordinary terminal**, outside
+     Codex (the reporter, 2026-12-15). `bash install.sh --fix-state-root` fixes this one, and only this one. In the
+     maintainer's run inside the sandbox (`codex exec --sandbox workspace-write`, 2026-12-14) this check passed.
   2. The repository's `.git` is read-only inside the sandbox. `git worktree add` fails with `cannot lock ref
-     'refs/heads/<branch>': ... Permission denied`, and inside an existing worktree `git add` and `git commit` fail
-     on `<repo>/.git/worktrees/<name>/index.lock`, because a worktree's git directory lives under the main
-     repository's `.git`. Files in the worktree can still be written (with a writable sandbox profile such as
-     `codex sandbox -P :workspace`). Create the worktree outside the sandbox and commit from the main thread, as
+     'refs/heads/<branch>': ... Permission denied` (seen by both; the maintainer's run first hit git's `dubious
+     ownership`, see CC-707), and inside an existing worktree `git add` and `git commit` fail on
+     `<repo>/.git/worktrees/<name>/index.lock`, because a worktree's git directory lives under the main
+     repository's `.git`. The reporter could still write files in the worktree with a writable profile
+     (`codex sandbox -P :workspace`, codex-cli 0.177.4); without it `codex sandbox` is read-only, and this was not
+     checked with a full `codex exec` run. Create the worktree outside the sandbox and commit from the main
+     thread, as
      [Pattern 4 in `sandbox-limitations.md`](sandbox-limitations.md#pattern-4-git-commit-blocked-in-executor-sandbox)
      describes.
 - **`PM_DISPATCH_STATE_ROOT` (and `XDG_DATA_HOME`) must be written as a POSIX path, `/c/Users/...`,
