@@ -191,8 +191,11 @@ _pmctl_deliver_ticket_requirement_body() {
   body="$(_pmctl_deliver_ticket_section_body "$file" "$ticket_id")"
   [[ -n "$body" ]] || return 0
   awk '
-    /^\*{0,2}Requirement\*{0,2}[:：]/ { in_req = 1 }
-    in_req && !/^\*{0,2}Requirement\*{0,2}[:：]/ && /^\*{0,2}[A-Za-z][A-Za-z0-9 _-]*\*{0,2}[:：]/ { exit }
+    # (:|：), not [:：]: mawk matches bytes, so the class held the three bytes
+    # of the full-width colon. \*?\*?, not \*{0,2}: mawk 1.3.4 panics on an
+    # interval directly before a group (CC-708).
+    /^\*?\*?Requirement\*?\*?(:|：)/ { in_req = 1 }
+    in_req && !/^\*?\*?Requirement\*?\*?(:|：)/ && /^\*?\*?[A-Za-z][A-Za-z0-9 _-]*\*?\*?(:|：)/ { exit }
     in_req { print }
   ' <<<"$body"
 }

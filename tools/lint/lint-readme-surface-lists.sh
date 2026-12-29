@@ -36,7 +36,7 @@ fail() { printf 'lint-readme-surface-lists: %s\n' "$*" >&2; failures=$((failures
 bullets_in_section() {
   awk -v want="### $1" '
     $0 == want { inside = 1; next }
-    inside && /^#{2,3} / { exit }
+    inside && /^###? / { exit }   # not #{2,3}: mawk 1.3.4 misreads {m,n} with m>=2 (CC-708)
     inside && /^- \*\*\/?[a-z][a-z0-9-]*\*\* / {
       line = $0
       sub(/^- \*\*\/?/, "", line)
