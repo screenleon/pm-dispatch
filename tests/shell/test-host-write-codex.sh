@@ -306,6 +306,46 @@ test_codex_agents_legacy_memory_block_upgrades_and_rolls_back() {
     && pass "$name" || fail "$name" "uninstall did not roll back upgraded managed guidance"
 }
 
+# _codex_repoint_agents <file> <from-root> <to-root>: rewrite every "<from-root>/" in the file.
+_codex_repoint_agents() {
+  local body
+  body="$(cat "$1")"
+  printf '%s\n' "${body//"$2/"/"$3/"}" > "$1"
+}
+
+# Behavior: uninstalling one checkout keeps the AGENTS.md notes that another, still present,
+# checkout installed, and still removes notes whose checkout is gone (CC-711). On WSL2 an
+# uninstall from the release checkout removed the other checkout's notes while keeping its hooks.
+# Steps: install, repoint the block at a second checkout that exists, uninstall this checkout and
+# assert the file is byte-identical; then repoint it at a missing checkout, uninstall, and assert
+# only the user's own text is left.
+test_codex_agents_block_of_other_checkout_is_kept() {
+  local name="codex-agents-block-of-other-checkout-is-kept"
+  should_run "$name" || return 0
+  local codex_home="$tmp_root/agents-owner/.codex" other="$tmp_root/agents-owner/other checkout"
+  local gone="$tmp_root/agents-owner/removed checkout" user_text=$'# Personal guidance\n\n- Keep me.'
+  local before out
+  mkdir -p "$codex_home" "$other/hosts/codex"
+  : > "$other/hosts/codex/host.yaml"
+  printf '%s\n' "$user_text" > "$codex_home/AGENTS.md"
+  CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/install.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
+  _codex_repoint_agents "$codex_home/AGENTS.md" "$REPO_ROOT" "$other"
+  before="$(cat "$codex_home/AGENTS.md")"
+  if [[ "$before" != *"launch \`$other/cli/pmctl dispatch run"* ]]; then
+    fail "$name" "fixture: block was not repointed at the other checkout"
+    return
+  fi
+  out="$(CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" 2>&1)"
+  if [[ "$(cat "$codex_home/AGENTS.md")" != "$before" || "$out" != *"belong to the checkout at $other"* ]]; then
+    fail "$name" "another checkout's notes were not kept: out=$out"
+    return
+  fi
+  _codex_repoint_agents "$codex_home/AGENTS.md" "$other" "$gone"
+  CODEX_HOME="$codex_home" bash "$REPO_ROOT/hosts/codex/bin/uninstall.sh" --repo-root "$REPO_ROOT" >/dev/null 2>&1
+  [[ "$(cat "$codex_home/AGENTS.md")" == "$user_text" ]] \
+    && pass "$name" || fail "$name" "notes of a removed checkout were not cleaned up: $(cat "$codex_home/AGENTS.md")"
+}
+
 test_install_guards_codex_idempotent() {
   local name="install-guards-codex-idempotent"
   should_run "$name" || return 0
@@ -1489,6 +1529,7 @@ test_uninstall_guards_codex_removes_legacy_hook_path
 test_uninstall_guards_codex_preserves_unrelated_hook
 test_codex_agents_managed_block_preserves_foreign_content
 test_codex_agents_legacy_memory_block_upgrades_and_rolls_back
+test_codex_agents_block_of_other_checkout_is_kept
 test_codex_agents_malformed_markers_fail_closed
 test_uninstall_guards_codex_preserves_in_repo_user_hook
 test_uninstall_guards_codex_preserves_same_basename_other_checkout

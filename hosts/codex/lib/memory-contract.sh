@@ -23,6 +23,26 @@ codex_memory_contract_strip() {
     > "$output"
 }
 
+# codex_memory_contract_owner <file>: print the checkout root the managed block
+# points at, read from its "launch `<root>/cli/pmctl dispatch run" line. Prints
+# nothing for a block without that line (written before the continuation
+# guidance existed). Uninstall uses it so one checkout never removes the block
+# another checkout installed (CC-711).
+codex_memory_contract_owner() {
+  awk -v start="$CODEX_MEMORY_CONTRACT_START" -v end="$CODEX_MEMORY_CONTRACT_END" '
+    $0 == start { managed = 1; next }
+    $0 == end { managed = 0; next }
+    managed {
+      key = "launch `"; tail = "/cli/pmctl dispatch run"
+      a = index($0, key)
+      if (a == 0) next
+      rest = substr($0, a + length(key))
+      b = index(rest, tail)
+      if (b > 1) { print substr(rest, 1, b - 1); exit }
+    }
+  ' "$1"
+}
+
 codex_memory_contract_append() {
   local output="$1" memory_update_cmd_q="$2" repo_root="$3"
   [[ ! -s "$output" ]] || printf '\n' >> "$output"

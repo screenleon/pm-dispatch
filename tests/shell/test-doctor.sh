@@ -371,6 +371,93 @@ case_doctor_executor_authed_via_credfile_ok() {
   fi
 }
 
+# _td_claude_auth_stub <bin> <exit> <json-or-text>: a claude stub whose
+# `auth status` prints the given text with the given exit; any other call exits 0.
+_td_claude_auth_stub() {
+  local bin="$1" rc="$2" body="$3"
+  mkdir -p "$bin"
+  # shellcheck disable=SC2016  # the stub's own $1/$2/$0 expand when the stub runs
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'if [[ "$1 $2" == "auth status" ]]; then cat "$(dirname "$0")/auth-status.out"; exit '"$rc"'; fi' \
+    'exit 0' > "$bin/claude"
+  printf '%s\n' "$body" > "$bin/auth-status.out"
+  chmod +x "$bin/claude"
+}
+
+# _td_run_doctor_with_claude_stub <slug> <exit> <body> [keep-claude-credfile]: run doctor with a
+# claude auth-status stub, codex/grok stubs and every auth env var cleared; prints the output and
+# leaves the exit status in _td_status.
+_td_run_doctor_with_claude_stub() {
+  local slug="$1" rc="$2" body="$3" keep="${4:-1}" home bin path
+  home="$tmp_root/home-$slug"
+  bin="$tmp_root/bin-$slug"
+  write_full_settings "$home"
+  create_memory_dir_for_pwd "$home"
+  write_manifest "$home"
+  write_executor_creds "$home"
+  [[ "$keep" == 1 ]] || rm -f "$home/.claude/.credentials.json"
+  path="$(make_stub_bin "$bin" codex grok)"
+  _td_claude_auth_stub "$bin" "$rc" "$body"
+  ln -sf "$REPO_ROOT/cli/pmctl" "$bin/pmctl"
+  _td_status=0
+  HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" PATH="$path" \
+    OPENAI_API_KEY='' ANTHROPIC_API_KEY='' CLAUDE_CODE_OAUTH_TOKEN='' \
+    XAI_API_KEY='' GROK_API_KEY='' GROK_HOME='' \
+    bash "$DOCTOR" --no-color --repo "$REPO_ROOT" 2>&1 || _td_status=$?
+}
+
+# Behavior: a claude credentials file does not count as a login when claude itself reports logged
+# out (CC-710: WSL2 had a 291-byte file and loggedIn false, and doctor said authenticated).
+# Steps: keep the credentials file, make `claude auth status` print loggedIn false with exit 1;
+# assert doctor fails claude with the logged-out reason.
+case_doctor_claude_logged_out_despite_credfile_fails() {
+  local name="doctor-claude-logged-out-despite-credfile-fails" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-out 1 '{"loggedIn": false, "authMethod": "none"}'; printf '\nstatus=%s' "$_td_status")"
+  if [[ "$out" == *"status=1" \
+     && "$out" == *"claude present but not authenticated"*"(claude auth status reports logged out)"* \
+     && "$out" != *"claude available and authenticated"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: claude's own login answer is enough without a credentials file (e.g. a keychain login),
+# and the account fields it prints never reach doctor's output.
+# Steps: remove the credentials file, make `claude auth status` print loggedIn true with an email;
+# assert claude is authenticated and the email is absent.
+case_doctor_claude_logged_in_without_credfile_ok() {
+  local name="doctor-claude-logged-in-without-credfile-ok" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-in 0 '{"loggedIn": true, "email": "person@example.invalid"}' 0)"
+  if [[ "$out" == *"claude available and authenticated"* \
+     && "$out" != *"person@example.invalid"* \
+     && "$out" != *"claude present but not authenticated"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: when claude cannot answer (an older CLI without `auth status`), the credentials file
+# check stands and doctor says the login was not verified.
+# Steps: keep the credentials file, make `claude auth status` print an unknown-command error;
+# assert claude is authenticated with the not-verified note.
+case_doctor_claude_no_auth_status_falls_back_to_credfile() {
+  local name="doctor-claude-no-auth-status-falls-back-to-credfile" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-old 1 "error: unknown command 'auth'")"
+  if [[ "$out" == *"claude available and authenticated (credentials file found; login not verified"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
 # Behavior: explicit executor config roots determine credential lookup, including
 # a missing credential there when HOME still contains a credential. API keys
 # cannot conceal a wrong root, and unset overrides retain the HOME defaults.
@@ -3370,6 +3457,9 @@ case_doctor_all_ok_exits_0
 case_doctor_executor_unauthed_fails
 case_doctor_executor_authed_via_credfile_ok
 case_doctor_executor_auth_config_roots
+case_doctor_claude_logged_out_despite_credfile_fails
+case_doctor_claude_logged_in_without_credfile_ok
+case_doctor_claude_no_auth_status_falls_back_to_credfile
 case_doctor_grok_authed_via_xai_env
 case_doctor_grok_authed_via_grok_api_env
 case_doctor_grok_authed_via_grok_home_credfile
