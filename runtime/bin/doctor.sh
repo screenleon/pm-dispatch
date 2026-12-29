@@ -355,15 +355,47 @@ check_jq_line_endings() {
 
 # Best-effort, non-interactive auth probe for a non-interactive executor.
 # Returns 0 (authed) when a known credential file or an API-key/OAuth env var is
-# present, 1 (unauthed) otherwise. Heuristic by design — it never runs the CLI
-# (which could hang or incur cost) and never reads secret contents; it only tests
-# for the existence of well-known credential locations. On hosts that store
+# present, 1 (unauthed) otherwise, and leaves a short reason in
+# EXECUTOR_AUTH_NOTE when the answer is qualified. It never reads secret
+# contents and, except for claude below, never runs the CLI; it tests for the
+# existence of well-known credential locations.
+#
+# claude is the exception (CC-710): a credentials file outlives the login it
+# held, so a logged-out WSL install still passed. `claude auth status --json` is
+# a local query; only its "loggedIn" field is read, the account fields are never
+# shown. When the CLI cannot answer (too old, no `timeout`, no answer within
+# about 12 seconds) the file check stands and the note says the login was not
+# verified. On hosts that store
 # credentials elsewhere (e.g. macOS Keychain) this can false-negative; the
 # supported platform (Linux/WSL2) uses files, and the dispatch-time semantic
 # terminal-event check is the authoritative backstop (an unauthed run emits no
 # terminal event → post-verify fails). See docs/executor-contract.md.
+EXECUTOR_AUTH_NOTE=""
+
+# Prints in, out or unknown: what `claude auth status` says about the login.
+# Bounded to about 12 seconds: SIGTERM at 10, SIGKILL 2 later for a CLI that
+# ignores TERM. The answer goes to a file, not a pipe, so a child the CLI leaves
+# behind cannot hold doctor open; the brace group keeps the shell's "Killed"
+# notice off doctor's output.
+_doctor_claude_login_state() {
+  local out="" answer
+  command -v timeout >/dev/null 2>&1 || { printf 'unknown'; return 0; }
+  answer="$(mktemp 2>/dev/null)" || { printf 'unknown'; return 0; }
+  { timeout -k 2 10 claude auth status --json </dev/null >"$answer"; } 2>/dev/null || true
+  out="$(cat "$answer" 2>/dev/null)" || true
+  rm -f "$answer"
+  if [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]; then
+    printf 'in'
+  elif [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*false ]]; then
+    printf 'out'
+  else
+    printf 'unknown'
+  fi
+}
+
 executor_authed() {
   local executor="$1"
+  EXECUTOR_AUTH_NOTE=""
   case "$executor" in
     codex)
       [[ -n "${OPENAI_API_KEY:-}" ]] && return 0
@@ -372,7 +404,17 @@ executor_authed() {
     claude)
       [[ -n "${ANTHROPIC_API_KEY:-}" ]] && return 0
       [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]] && return 0
-      [[ -s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]] && return 0
+      case "$(_doctor_claude_login_state)" in
+        in) return 0 ;;
+        out)
+          EXECUTOR_AUTH_NOTE="claude auth status reports logged out"
+          return 1
+          ;;
+      esac
+      if [[ -s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]]; then
+        EXECUTOR_AUTH_NOTE="credentials file found; login not verified because claude auth status gave no answer"
+        return 0
+      fi
       ;;
     grok)
       [[ -n "${XAI_API_KEY:-}" ]] && return 0
@@ -389,9 +431,9 @@ doctor_check_executor_auth() {
   if ! command -v "$binary" >/dev/null 2>&1; then
     emit_check "$host" warn "$missing_message" "$missing_fix"
   elif executor_authed "$host"; then
-    emit_check "$host" ok "$host available and authenticated"
+    emit_check "$host" ok "$host available and authenticated${EXECUTOR_AUTH_NOTE:+ ($EXECUTOR_AUTH_NOTE)}"
   else
-    emit_check "$host" fail "$unauth_message" "$unauth_fix"
+    emit_check "$host" fail "$unauth_message${EXECUTOR_AUTH_NOTE:+ ($EXECUTOR_AUTH_NOTE)}" "$unauth_fix"
   fi
 }
 

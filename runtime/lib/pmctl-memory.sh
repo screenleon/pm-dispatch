@@ -402,6 +402,12 @@ pmctl_memory_append_episode() {
 # that is neither safe nor well-formed. As in _mem_human_safe, the scan decodes
 # UTF-8 rather than working bytewise: 0x80-0x9F is also the continuation-byte
 # range, so blanket byte escaping would corrupt every CJK card name.
+#
+# Byte values in this awk program and in _mem_human_safe are written in
+# decimal on purpose: mawk (Debian/Ubuntu's default awk) reads 0x20 as 0, so
+# hex constants silently turn every byte into an escape there (CC-708).
+# Reference: 32=0x20 127=0x7F 128=0x80 159=0x9F 160=0xA0 191=0xBF 194=0xC2
+# 223=0xDF 224=0xE0 237=0xED 239=0xEF 240=0xF0 143=0x8F 144=0x90 244=0xF4.
 _mem_json_esc() {
   LC_ALL=C awk '
     function esc(b) { printf "\\u%04x", b }
@@ -416,37 +422,37 @@ _mem_json_esc() {
         b = ord[c]
         if (c == "\\") { printf "\\\\"; continue }
         if (c == "\"") { printf "\\\""; continue }
-        if (b == 0x08) { printf "\\b"; continue }
-        if (b == 0x09) { printf "\\t"; continue }
-        if (b == 0x0a) { printf "\\n"; continue }
-        if (b == 0x0c) { printf "\\f"; continue }
-        if (b == 0x0d) { printf "\\r"; continue }
-        if (b < 0x20 || b == 0x7f) { esc(b); continue }
-        if (b < 0x80) { printf "%c", b; continue }
-        len = (b >= 0xf0 && b <= 0xf4) ? 4 : \
-              (b >= 0xe0 && b <= 0xef) ? 3 : \
-              (b >= 0xc2 && b <= 0xdf) ? 2 : 0
+        if (b == 8) { printf "\\b"; continue }
+        if (b == 9) { printf "\\t"; continue }
+        if (b == 10) { printf "\\n"; continue }
+        if (b == 12) { printf "\\f"; continue }
+        if (b == 13) { printf "\\r"; continue }
+        if (b < 32 || b == 127) { esc(b); continue }
+        if (b < 128) { printf "%c", b; continue }
+        len = (b >= 240 && b <= 244) ? 4 : \
+              (b >= 224 && b <= 239) ? 3 : \
+              (b >= 194 && b <= 223) ? 2 : 0
         if (len == 0) { esc(b); continue }          # stray continuation / invalid lead
         # Constrain the SECOND byte per lead so non-shortest forms, UTF-8-encoded
         # surrogates, and scalars above U+10FFFF are rejected rather than emitted
         # raw. Accepting "any lead plus continuation bytes" would let an illegal
         # sequence through in a document that claims to be JSON.
-        lo = 0x80; hi = 0xbf
-        if (b == 0xe0) lo = 0xa0
-        else if (b == 0xed) hi = 0x9f
-        else if (b == 0xf0) lo = 0x90
-        else if (b == 0xf4) hi = 0x8f
+        lo = 128; hi = 191
+        if (b == 224) lo = 160
+        else if (b == 237) hi = 159
+        else if (b == 240) lo = 144
+        else if (b == 244) hi = 143
         ok = (i + len - 1 <= n)
         if (ok) {
           for (j = 1; j < len; j++) {
             cc = ord[substr($0, i + j, 1)]
             if (j == 1) { if (cc < lo || cc > hi) { ok = 0; break } }
-            else if (cc < 0x80 || cc > 0xbf) { ok = 0; break }
+            else if (cc < 128 || cc > 191) { ok = 0; break }
           }
         }
         if (!ok) { esc(b); continue }
         # 0xC2 0x80-0x9F decodes to exactly the C1 range.
-        if (len == 2 && b == 0xc2) { esc(ord[substr($0, i + 1, 1)]); i++; continue }
+        if (len == 2 && b == 194) { esc(ord[substr($0, i + 1, 1)]); i++; continue }
         printf "%s", substr($0, i, len)
         i += len - 1
       }
@@ -478,33 +484,33 @@ _mem_human_safe() {
       n = length($0)
       for (i = 1; i <= n; i++) {
         b = ord[substr($0, i, 1)]
-        if (b < 0x20 || b == 0x7f) { esc(b); continue }
-        if (b < 0x80) { printf "%c", b; continue }
+        if (b < 32 || b == 127) { esc(b); continue }
+        if (b < 128) { printf "%c", b; continue }
         # Determine the expected length of a UTF-8 sequence from its lead byte.
-        len = (b >= 0xf0 && b <= 0xf4) ? 4 : \
-              (b >= 0xe0 && b <= 0xef) ? 3 : \
-              (b >= 0xc2 && b <= 0xdf) ? 2 : 0
+        len = (b >= 240 && b <= 244) ? 4 : \
+              (b >= 224 && b <= 239) ? 3 : \
+              (b >= 194 && b <= 223) ? 2 : 0
         if (len == 0) { esc(b); continue }          # stray continuation / invalid lead
         # Constrain the SECOND byte per lead so non-shortest forms, UTF-8-encoded
         # surrogates, and scalars above U+10FFFF are rejected rather than emitted
         # raw. Accepting "any lead plus continuation bytes" would let an illegal
         # sequence through in a document that claims to be JSON.
-        lo = 0x80; hi = 0xbf
-        if (b == 0xe0) lo = 0xa0
-        else if (b == 0xed) hi = 0x9f
-        else if (b == 0xf0) lo = 0x90
-        else if (b == 0xf4) hi = 0x8f
+        lo = 128; hi = 191
+        if (b == 224) lo = 160
+        else if (b == 237) hi = 159
+        else if (b == 240) lo = 144
+        else if (b == 244) hi = 143
         ok = (i + len - 1 <= n)
         if (ok) {
           for (j = 1; j < len; j++) {
             c = ord[substr($0, i + j, 1)]
             if (j == 1) { if (c < lo || c > hi) { ok = 0; break } }
-            else if (c < 0x80 || c > 0xbf) { ok = 0; break }
+            else if (c < 128 || c > 191) { ok = 0; break }
           }
         }
         if (!ok) { esc(b); continue }
         # 0xC2 0x80-0x9F is exactly the C1 range: escape it rather than emit it.
-        if (len == 2 && b == 0xc2) {
+        if (len == 2 && b == 194) {
           esc(b); esc(ord[substr($0, i + 1, 1)]); i++; continue
         }
         printf "%s", substr($0, i, len)
@@ -1606,10 +1612,20 @@ pmctl_memory_shard() {
   # Accepts both compact ("date":"YYYY-MM") and spaced ("date": "YYYY-MM") JSON.
   local archived
   archived="$(awk -v mem_dir="$mem_dir" -v cur="$current_ym" '
+    # Portable string-field read: POSIX awk and mawk have no three-argument
+    # match() capture (gawk only, CC-708), so take the whole match and strip
+    # the key and quotes. nonempty=1 mirrors the old "[^"]+" capture.
+    function jstr(line, key, nonempty,   re, v) {
+      re = "\"" key "\"[[:space:]]*:[[:space:]]*\"[^\"]" (nonempty ? "+" : "*") "\""
+      if (!match(line, re)) return ""
+      v = substr(line, RSTART, RLENGTH)
+      sub(/^"[^"]*"[[:space:]]*:[[:space:]]*"/, "", v)
+      return substr(v, 1, length(v) - 1)
+    }
     {
-      match($0, /"date"[[:space:]]*:[[:space:]]*"([^"]+)"/, d)
-      if (!d[1]) next
-      ym = substr(d[1], 1, 7)
+      date = jstr($0, "date", 1)
+      if (date == "") next
+      ym = substr(date, 1, 7)
       if (ym == cur || ym == "") next
       print > (mem_dir "/episodes." ym ".jsonl")
       count++
@@ -1659,18 +1675,26 @@ pmctl_memory_rebuild_summary() {
   # Build summary grouped by year-month using awk.
   # Each group: "## YYYY-MM (N entries)\n- YYYY-MM-DD: <first line of summary>\n..."
   awk '
+    # Portable string-field read: POSIX awk and mawk have no three-argument
+    # match() capture (gawk only, CC-708), so take the whole match and strip
+    # the key and quotes. nonempty=1 mirrors the old "[^"]+" capture.
+    function jstr(line, key, nonempty,   re, v) {
+      re = "\"" key "\"[[:space:]]*:[[:space:]]*\"[^\"]" (nonempty ? "+" : "*") "\""
+      if (!match(line, re)) return ""
+      v = substr(line, RSTART, RLENGTH)
+      sub(/^"[^"]*"[[:space:]]*:[[:space:]]*"/, "", v)
+      return substr(v, 1, length(v) - 1)
+    }
     BEGIN { ORS="" }
     {
       # Extract date field (handles compact and spaced JSON)
-      match($0, /"date"[[:space:]]*:[[:space:]]*"([^"]+)"/, d)
-      if (!d[1]) next
-      date = d[1]
+      date = jstr($0, "date", 1)
+      if (date == "") next
       ym = substr(date, 1, 7)
 
       # Extract summary field (first line only; handles compact and spaced JSON)
-      match($0, /"summary"[[:space:]]*:[[:space:]]*"([^"]*)"/, s)
-      summary = s[1]
-      if (!summary || summary == "") next
+      summary = jstr($0, "summary", 0)
+      if (summary == "") next
 
       # Truncate to first logical line
       n = split(summary, lines, "\\\\n")

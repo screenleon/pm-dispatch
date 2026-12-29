@@ -212,13 +212,26 @@ _pra_check_12_body_residuals() {
     # Extract body section (from ## CC-NNN line to next ## or EOF), skip code fences
     local hits
     hits="$(awk -v tid="$ticket" '
+      # Drop each 「...」 span with index()/substr(), not gsub(/「[^」]*」/):
+      # mawk matches bytes, so [^」] excludes every byte of 」 and the span
+      # never matches across CJK text (CC-708). index() and substr() agree on
+      # units in any awk and locale, so this is the same rule everywhere.
+      function strip_jquotes(s,   out, a, b, lo, lc) {
+        out = ""; lo = length("「"); lc = length("」")
+        while ((a = index(s, "「")) > 0) {
+          b = index(substr(s, a + lo), "」")
+          if (b == 0) break
+          out = out substr(s, 1, a - 1)
+          s = substr(s, a + lo + b - 1 + lc)
+        }
+        return out s
+      }
       /^## / && found { exit }
       /^## / && $0 ~ ("^## " tid "[[:space:]]") { found = 1; next }
       found && /^```/ { fence = !fence; next }
       found && !fence {
         if (/仍待辦|待辦|TODO|pr:#TBD/ || /\bTBD\b/) {
-          line = $0
-          gsub(/「[^」]*」/, "", line)
+          line = strip_jquotes($0)
           if (line ~ /仍待辦|待辦|TODO|pr:#TBD/ || line ~ /\bTBD\b/) {
             printf NR ": " $0 "\n"
           }

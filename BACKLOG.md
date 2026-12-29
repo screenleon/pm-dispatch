@@ -150,15 +150,16 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-705 | ✅ closed 2026-12-28 | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
-| CC-708 | 🟢 someday | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-708 | ✅ closed 2026-12-29 | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
 | CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
-| CC-710 | 🟢 someday | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
-| CC-711 | 🟢 someday | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
+| CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-716 | 🟢 someday | **[gate 的 reviewer 發現沒有回流成確定性檢查，也不知道哪個 reviewer 值得派]** `gate stats` 已有每個 reviewer 的參與次數與「有發現的比例」；下一步是讓重複出現的發現能被歸類並提案成 lint／型別／測試，以及用比例資料檢討 tier 預設的 reviewer 名單。 | ops/gate | 2026-11-19 | — | P3 | design |
+| CC-717 | 🟢 someday | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 | P2 | hygiene |
 
 ---
 
@@ -2866,13 +2867,17 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: issue #720；[[CC-695]]。
 
-## CC-708 — mawk 下 memory 輸出與 README lint 不正確 🟢 someday
+## CC-708 — mawk 下 memory 輸出與 README lint 不正確 ✅ 2026-12-29
 
 **Problem**：Ubuntu 24.04 預設 mawk 下 test-pmctl-memory 8 案例、test-pre-release 1 案例失敗，README lint 報 21 個假問題；gawk 全過。CI 有 gawk 所以沒抓到。mawk 下 `BEGIN{print (0x20+0)}` 印 `0`，`a{2,3}` 不匹配 `aaa`。
 
 **Requirement**：常數改十進位；lint 改 `/^###? /`；加 lint 擋 awk 十六進位常數與 m≥2 的 `{m,n}`；CI 用 mawk 跑這些案例。
 
 **Done-when**：mawk 下三者全過且 CI 驗證。
+
+**進度（2026-12-29，pr:#808）**：三者在 mawk 下全過；另修 `memory shard`／`rebuild-summary` 的三參數 `match()`、pre-release 的「」位元組類別、`pmctl deliver` 的 `[:：]` 與 mawk 對 `\*{0,2}(` 的 panic；新增 `lint-awk-portability`。CI job 以另一個 commit（de10ad4）補上，CI 98 項全過；`/pr-gate`（codex）GO，三個不擋的 finding 轉 [[CC-717]]。
+
+**See**: PR #808；[[CC-717]]。
 
 ## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
 
@@ -2882,7 +2887,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
 
-## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 🟢 someday
+## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 ✅ 2026-12-29
 
 **Problem**：`runtime/bin/doctor.sh` 的 `executor_authed` 對 claude 只檢查 `.credentials.json` 非空（codex、grok 的 auth.json 同樣做法）。2026-12-27 在 WSL2 實測：`claude auth status` rc=1、`loggedIn: false`，憑證檔 291 bytes，doctor 報 OK。使用者要到 dispatch 失敗才會發現。
 
@@ -2890,13 +2895,21 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：有憑證檔但未登入時 doctor 不報 authenticated，並有回歸測試。
 
-## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 🟢 someday
+**結果（pr:#809）**：先問 `claude auth status --json`（10 秒送 TERM、再 2 秒強制結束，輸出寫到暫存檔），只讀 `loggedIn`；登出就 FAIL，確認登入時沒有憑證檔也通過，沒有回答時沿用檔案檢查並註明 login not verified。codex 與 grok 仍只看檔案與環境變數（這個環境沒有 codex CLI 可驗證 `codex login status`）。Codex gate 第一次 NO-GO（沒有逾時測試），修正後 GO。
+
+**See**: PR #809。
+
+## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 ✅ 2026-12-29
 
 **Problem**：`hosts/codex/bin/uninstall.sh` 用 `codex_memory_contract_strip` 移除標記區塊，沒有比對區塊裡的 checkout 路徑；同一支程式對 hooks.json 則保證不碰其他 checkout 的項目。2026-12-27 在 WSL2 實測：從 release checkout 解除安裝後，另一個 checkout 的 hook 還在，但 `~/.codex/AGENTS.md` 被移除（留有 `.bak`）。
 
 **Requirement**：移除前確認區塊指向的是本 checkout；屬於其他 checkout 時保留並印出說明。既有的本 checkout 區塊仍要能移除。
 
 **Done-when**：兩個 checkout 的測試：解除安裝其中一個，另一個的 hook 與記憶說明都保留。
+
+**結果（pr:#809）**：`codex_memory_contract_owner` 從區塊讀出寫入它的 checkout；屬於另一個仍存在的 checkout 時保留並印出說明，屬於本 checkout、沒寫 checkout 或 checkout 已不在時照舊移除。單一區塊的限制仍在：後安裝的 checkout 會蓋掉先前的區塊。
+
+**See**: PR #809。
 
 ## CC-712 — RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋 🟢 someday
 
@@ -2949,3 +2962,16 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：有一份真實資料的比例報告；`rule_candidate` 能被 reviewer 填寫並在 stats 聚合；至少一個重複類別被轉成確定性檢查並記錄來源。
 
 **See**: [[CC-685]]（gate 耗時）、`docs/review-model.md`、`docs/CONCEPTS.md`（把反覆出現的「不該那樣做」寫成 hook）。
+
+## CC-717 — CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間 🟢 someday
+
+**Problem**：PR #808 的 `/pr-gate`（codex，`gate-20261229-105450-756099`）判 GO，留下三個 medium、不擋的 finding：
+1. critic-F001：`lint-awk-portability` 把字串內容也當成程式掃描，`print "0x20"`、`print "use gensub here"` 會被擋。
+2. qa-tester-F001：`match ($0, /x/, c)`（括號前有空格）與在第一個逗號後換行的三參數 `match()` 抓不到。
+3. qa-tester-F002（main 上也重現）：Ubuntu 22.04 內附的 mawk 1.3.4-20200120 完全不支援區間，`{3}`、`{1,3}`、`{0,3}` 都不匹配。`runtime/lib/pmctl-memory-config.sh` 的 `[0-9a-f]{40}` 因此把合法的 project key 判成 malformed，也不回報 `duplicate-project-key`。lint 開頭說 `{m}`、`{0,n}`、`{1,n}` 可用，在這一版不成立。CI 用 Ubuntu 24.04 的 mawk 1.3.4-20240123，抓不到。
+
+**Requirement**：lint 先去掉字串再檢查；`match` 與 `(` 之間允許空白，跨行呼叫至少偵測到第一個逗號後換行的形式。決定 awk 程式是否全面不用區間（建議：是，lint 擋所有區間，現有用法改寫成重複的字元類別或長度檢查），或在文件寫明最低 mawk 版本。
+
+**Done-when**：三個 finding 各有 fixture；`pmctl-memory-config.sh` 在 mawk 1.3.4-20200120 下通過 `test-pmctl-memory` 的 config lint 案例。
+
+**See**: PR #808 的 gate 留言；[[CC-708]]。
