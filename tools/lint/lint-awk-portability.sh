@@ -6,13 +6,19 @@
 # Checks, applied to the text between the quotes of `awk '...'` (comments
 # stripped):
 #   hex        a hex constant such as 0x20: mawk reads it as 0
-#   interval   {m,n} or {m,} with m >= 2: mawk 1.3.4 fails to match (a{2,3}
-#              does not match "aaa"); {m}, {0,n} and {1,n} work
+#   interval   any interval, {m}, {m,n} or {m,}: mawk 1.3.4-20200120 (Ubuntu
+#              22.04) matches none of them, and 1.3.4-20240123 (Ubuntu 24.04)
+#              still fails {m,n} with m >= 2 (CC-717). Repeat the class, or
+#              check length() instead
 #   interval-group  any interval directly before "(", such as a{0,2}(b|c):
-#              mawk 1.3.4 aborts with "REcompile() - panic"
-#   match3     match() with a third (capture array) argument: gawk only
+#              mawk 1.3.4-20240123 aborts with "REcompile() - panic"
+#   match3     match() with a third (capture array) argument: gawk only, also
+#              with a space before "(" or the call split over lines
 #   gawk-fn    gensub, asort, asorti, strtonum, patsplit, isarray, typeof,
 #              PROCINFO, IGNORECASE, BEGINFILE, ENDFILE, FPAT: gawk only
+#
+# hex and gawk-fn ignore the inside of "..." strings, which are text, not code.
+# interval and mb-class still read strings, because a string can be a regex.
 #   mb-class   a bracket expression holding a non-ASCII character, such as
 #              [^」]: mawk matches bytes, so the class means something else
 #
@@ -76,36 +82,62 @@ findings="$(LC_ALL=C awk '
       else if (c == "," && depth == 1) n++
       if (c != " " && c != "\t") last = c
     }
-    return n
+    return -1
   }
-  function report(kind, text) {
-    t = text; gsub(/^[[:space:]]+/, "", t)
-    printf "%s:%d: %s: %s\n", FILENAME, FNR, kind, t
-  }
-  function check(code,   rest, p, m) {
-    code = strip_comment(code)
-    if (code ~ /(^|[^0-9A-Za-z_.])0[xX][0-9A-Fa-f]+/) report("hex", code)
-    if (code ~ /\{[2-9][0-9]*,[0-9]*\}/ || code ~ /\{[1-9][0-9]+,[0-9]*\}/) report("interval", code)
-    if (code ~ /\{[0-9]+\}\(/ || code ~ /\{[0-9]+,[0-9]*\}\(/) report("interval-group", code)
-    rest = code; m = 0
-    while ((p = index(rest, "match(")) > 0) {
-      if ((p == 1 || substr(rest, p - 1, 1) !~ /[A-Za-z0-9_]/) && arg_commas(rest, p + 5) >= 2) m = 1
-      rest = substr(rest, p + 6)
+  # The text with the inside of every "..." string removed.
+  function strip_strings(s,   out, i, c, instr) {
+    out = ""; instr = 0
+    for (i = 1; i <= length(s); i++) {
+      c = substr(s, i, 1)
+      if (instr) { if (c == "\\") i++; else if (c == "\"") { instr = 0; out = out c }; continue }
+      if (c == "\"") instr = 1
+      out = out c
     }
-    if (m) report("match3", code)
-    if (code ~ gawkfn) report("gawk-fn", code)
+    return out
+  }
+  function report(kind, text, ln) {
+    t = text; gsub(/^[[:space:]]+/, "", t)
+    printf "%s:%d: %s: %s\n", FILENAME, (ln ? ln : FNR), kind, t
+  }
+  # match3 across lines: a match( call whose parentheses do not close on its
+  # line is carried (mcarry, from line mline) and joined with the next lines.
+  function check_match3(code,   text, rest, p, n, start, off) {
+    text = (mcarry != "") ? mcarry " " code : code
+    start = (mcarry != "") ? mline : FNR
+    mcarry = ""
+    rest = text; off = 0
+    while (match(rest, /(^|[^A-Za-z0-9_])match[[:space:]]*\(/)) {
+      p = RSTART + RLENGTH - 1
+      n = arg_commas(rest, p)
+      if (n >= 2) { report("match3", text, start); return }
+      if (n < 0) {
+        if (mspan < 10) { mcarry = substr(rest, p - 6); mline = start; mspan++ } else mspan = 0
+        return
+      }
+      rest = substr(rest, p + 1)
+    }
+    mspan = 0
+  }
+  function check(code,   bare) {
+    code = strip_comment(code)
+    bare = strip_strings(code)
+    if (bare ~ /(^|[^0-9A-Za-z_.])0[xX][0-9A-Fa-f]+/) report("hex", code)
+    if (code ~ /\{[0-9]+(,[0-9]*)?\}/) report("interval", code)
+    if (code ~ /\{[0-9]+\}\(/ || code ~ /\{[0-9]+,[0-9]*\}\(/) report("interval-group", code)
+    check_match3(code)
+    if (bare ~ gawkfn) report("gawk-fn", code)
     if (code ~ mbclass) report("mb-class", code)
   }
   BEGIN {
     gawkfn = "(^|[^A-Za-z0-9_])(gensub|asorti?|strtonum|patsplit|isarray|typeof|PROCINFO|IGNORECASE|BEGINFILE|ENDFILE|FPAT)([^A-Za-z0-9_]|$)"
     mbclass = "\\[\\^?[^]]*[" sprintf("%c", 128) "-" sprintf("%c", 255) "]"
   }
-  FNR == 1 { inside = 0; pending = 0 }
+  FNR == 1 { inside = 0; pending = 0; mcarry = ""; mspan = 0 }
   {
     line = $0
     if (inside) {
       q = index(line, "'"'"'")
-      if (q > 0) { check(substr(line, 1, q - 1)); inside = 0; line = substr(line, q + 1) }
+      if (q > 0) { check(substr(line, 1, q - 1)); inside = 0; mcarry = ""; mspan = 0; line = substr(line, q + 1) }
       else { check(line); next }
     }
     if (line ~ /^[[:space:]]*#/) { pending = 0; next }
@@ -121,7 +153,7 @@ findings="$(LC_ALL=C awk '
     pending = 0
     s = substr(s, q + 1)
     q = index(s, "'"'"'")
-    if (q > 0) check(substr(s, 1, q - 1))
+    if (q > 0) { check(substr(s, 1, q - 1)); mcarry = ""; mspan = 0 }
     else { check(s); inside = 1 }
   }
 ' "${files[@]}")" || { printf 'lint-awk-portability: checker failed\n' >&2; exit 2; }
