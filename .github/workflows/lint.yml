@@ -246,6 +246,28 @@ jobs:
       - name: Repository-path portability regression suite
         run: bash tests/shell/test-lint-portable-repo-paths.sh
 
+  lint-awk-portability:
+    # CC-708: Debian/Ubuntu default awk is mawk; the runner uses gawk.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install mawk, gawk and sqlite3
+        run: sudo apt-get update -q && sudo apt-get install -y -q mawk gawk sqlite3
+      - name: Reject gawk-only awk in shell files
+        run: bash tools/lint/lint-awk-portability.sh
+      - name: Awk portability regression suite
+        run: bash tests/shell/test-lint-awk-portability.sh
+      - name: Memory, pre-release, deliver and README checks under mawk
+        run: |
+          mkdir -p "$RUNNER_TEMP/m" && ln -s "$(command -v mawk)" "$RUNNER_TEMP/m/awk"
+          export PATH="$RUNNER_TEMP/m:$PATH"
+          awk -W version 2>&1 | head -n 1 | grep -q '^mawk'
+          bash tools/lint/lint-readme-surface-lists.sh
+          bash tests/shell/test-pmctl-memory.sh
+          bash tests/shell/test-pre-release.sh
+          bash tests/shell/test-pmctl-deliver.sh --filter full-width
+
   lint-pmctl-commands:
     runs-on: ubuntu-latest
     steps:
