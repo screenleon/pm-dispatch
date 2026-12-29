@@ -152,8 +152,8 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-708 | ✅ closed 2026-12-29 | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
 | CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
-| CC-710 | 🔵 active | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
-| CC-711 | 🔵 active | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
+| CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
+| CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
@@ -2886,7 +2886,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
 
-## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 🔵 active
+## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 ✅ 2026-12-29
 
 **Problem**：`runtime/bin/doctor.sh` 的 `executor_authed` 對 claude 只檢查 `.credentials.json` 非空（codex、grok 的 auth.json 同樣做法）。2026-12-27 在 WSL2 實測：`claude auth status` rc=1、`loggedIn: false`，憑證檔 291 bytes，doctor 報 OK。使用者要到 dispatch 失敗才會發現。
 
@@ -2894,13 +2894,21 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：有憑證檔但未登入時 doctor 不報 authenticated，並有回歸測試。
 
-## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 🔵 active
+**結果（pr:#809）**：先問 `claude auth status --json`（10 秒送 TERM、再 2 秒強制結束，輸出寫到暫存檔），只讀 `loggedIn`；登出就 FAIL，確認登入時沒有憑證檔也通過，沒有回答時沿用檔案檢查並註明 login not verified。codex 與 grok 仍只看檔案與環境變數（這個環境沒有 codex CLI 可驗證 `codex login status`）。Codex gate 第一次 NO-GO（沒有逾時測試），修正後 GO。
+
+**See**: PR #809。
+
+## CC-711 — `uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明 ✅ 2026-12-29
 
 **Problem**：`hosts/codex/bin/uninstall.sh` 用 `codex_memory_contract_strip` 移除標記區塊，沒有比對區塊裡的 checkout 路徑；同一支程式對 hooks.json 則保證不碰其他 checkout 的項目。2026-12-27 在 WSL2 實測：從 release checkout 解除安裝後，另一個 checkout 的 hook 還在，但 `~/.codex/AGENTS.md` 被移除（留有 `.bak`）。
 
 **Requirement**：移除前確認區塊指向的是本 checkout；屬於其他 checkout 時保留並印出說明。既有的本 checkout 區塊仍要能移除。
 
 **Done-when**：兩個 checkout 的測試：解除安裝其中一個，另一個的 hook 與記憶說明都保留。
+
+**結果（pr:#809）**：`codex_memory_contract_owner` 從區塊讀出寫入它的 checkout；屬於另一個仍存在的 checkout 時保留並印出說明，屬於本 checkout、沒寫 checkout 或 checkout 已不在時照舊移除。單一區塊的限制仍在：後安裝的 checkout 會蓋掉先前的區塊。
+
+**See**: PR #809。
 
 ## CC-712 — RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋 🟢 someday
 
