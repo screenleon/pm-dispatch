@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for the awk portability lint (CC-708): gawk-only forms in
 # embedded awk programs fail; their portable spellings and non-awk text pass.
+# shellcheck disable=SC2154,SC2016  # tmp_root from th_init; fixtures are literal awk text
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,6 +9,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LINTER="$REPO_ROOT/tools/lint/lint-awk-portability.sh"
 
 # shellcheck source=tests/lib/test-harness.sh
+# shellcheck disable=SC1091
 . "$SCRIPT_DIR/../lib/test-harness.sh"
 th_init "$@"
 

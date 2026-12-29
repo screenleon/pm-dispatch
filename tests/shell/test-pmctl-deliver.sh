@@ -1999,8 +1999,10 @@ case_deliver_requirement_body_reads_bold_fullwidth_labels() {
   should_run "$name" || return 0
   local work="$tmp_root/work-fullwidth-label" out expected
   mkdir -p "$work"
+  # shellcheck disable=SC2016  # literal backticks are markdown fixture content
   printf '## CC-9003 — fixture\n\n**Problem**：context `docs/not-scope.md`\n**Requirement**：\n1. change `runtime/lib/a.sh`\nKeep（a full-width parenthesis is not a colon） this line\n**Done-when**：`docs/also-not.md`\n' > "$work/BACKLOG.md"
   out="$(bash -c '. "$1/runtime/lib/pmctl-deliver.sh"; _pmctl_deliver_ticket_requirement_body "$2" CC-9003' _ "$REPO_ROOT" "$work/BACKLOG.md" 2>&1)"
+  # shellcheck disable=SC2016  # literal backticks are markdown fixture content
   expected="$(printf '**Requirement**：\n1. change `runtime/lib/a.sh`\nKeep（a full-width parenthesis is not a colon） this line')"
   if [[ "$out" == "$expected" ]]; then
     pass "$name"
