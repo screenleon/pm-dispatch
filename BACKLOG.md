@@ -159,6 +159,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-717 | 🔵 active | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
+| CC-718 | ⚠️ partial 2026-12-29 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
 
 ---
 
@@ -2960,3 +2961,15 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：三個 finding 各有 fixture；`pmctl-memory-config.sh` 在 mawk 1.3.4-20200120 下通過 `test-pmctl-memory` 的 config lint 案例。
 
 **See**: PR #808 的 gate 留言；[[CC-708]]。
+
+## CC-718 — Codex 沙盒裡 worktree 的兩個權限問題：文件分開說明，pmctl 直接提示 ⚠️ partial 2026-12-29
+
+**Problem**：#720 在原生 Windows 11 上有兩組實測。維護者 2026-12-14 用 `codex exec --sandbox workspace-write` 跑 `pmctl worktree create`：state root 檢查通過，先卡在 git 的 `dubious ownership`（加 `safe.directory` 後通過，見 [[CC-707]]），再卡在 `cannot lock ref`（`.git` 唯讀）。回報者 2026-12-15（codex-cli 0.177.4）：(1) `[windows] sandbox = "elevated"` 時預設 state root 繼承 `CodexSandboxUsers` 的寫入權，`pmctl worktree create` 在**一般終端機**被擋，`install.sh --fix-state-root` 只解這一個；(2) `codex sandbox` 裡 `git worktree add` 卡在 `refs/heads/<branch>.lock`，worktree 裡的 `git add`／`commit` 卡在 `.git/worktrees/<name>/index.lock`；用 `-P :workspace` 時檔案可寫，沒有跑完整的 `codex exec`。pmctl 只回 `git worktree add failed`，看不出是哪一個。
+
+**已做（文件）**：`docs/platform-support.md` 並列兩個原因與各自的解法；`docs/sandbox-limitations.md` Pattern 4 註明 worktree 也適用。順便更新「Evidence boundary」表中 #720 已由回報者確認的部分。
+
+**待做（提示）**：`pmctl worktree create` 在 git 因 `.git` 不可寫而失敗時（例如 `cannot lock ref`／`Permission denied`，或偵測到在 Codex 沙盒內），在 git 的錯誤之後印出「請在沙盒外建立 worktree」與文件連結。與 [[CC-707]] 一起做：兩者都是 git 拒絕時要把原因說清楚。
+
+**Done-when**：模擬 `.git` 不可寫的回歸測試看到提示；不影響其他失敗的訊息。
+
+**See**: #720；[[CC-707]]。
