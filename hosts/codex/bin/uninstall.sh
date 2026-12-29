@@ -146,6 +146,15 @@ if [[ -n "$instructions_file" && -f "$instructions_file" ]]; then
     echo "uninstall-guards-codex: malformed managed markers in $instructions_file — preserving file" >&2
     cp "$instructions_file" "$tmp_instructions_new"
   fi
+  # The block names the checkout that wrote it. Keep a block that another
+  # checkout still owns, as the hooks above keep its entries; a block whose
+  # checkout is gone, or that names none, is removed as before (CC-711).
+  instructions_owner="$(codex_memory_contract_owner "$instructions_file")"
+  if [[ -n "$instructions_owner" && "$instructions_owner" != "$REPO_ROOT" \
+        && -f "$instructions_owner/hosts/codex/host.yaml" ]]; then
+    echo "uninstall-guards-codex: keeping the pm-dispatch notes in $instructions_file: they belong to the checkout at $instructions_owner"
+    cp "$instructions_file" "$tmp_instructions_new"
+  fi
   cmp -s "$instructions_file" "$tmp_instructions_new" || instructions_changed=1
   [[ "$instructions_changed" -eq 1 && ! -s "$tmp_instructions_new" ]] && instructions_remove=1
 fi

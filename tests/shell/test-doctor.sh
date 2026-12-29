@@ -371,6 +371,126 @@ case_doctor_executor_authed_via_credfile_ok() {
   fi
 }
 
+# _td_claude_auth_stub <bin> <exit> <json-or-text|hang>: a claude stub whose `auth status` prints
+# the given text with the given exit; any other call exits 0. With hang, `auth status` ignores
+# SIGTERM, writes a started marker beside itself, and sleeps.
+_td_claude_auth_stub() {
+  local bin="$1" rc="$2" body="$3"
+  mkdir -p "$bin"
+  if [[ "$body" == hang ]]; then
+    # shellcheck disable=SC2016  # the stub's own $1/$2/$0 expand when the stub runs
+    printf '%s\n' '#!/usr/bin/env bash' \
+      'if [[ "$1 $2" == "auth status" ]]; then trap "" TERM; : > "$(dirname "$0")/auth-status.started"; sleep 60; exit 0; fi' \
+      'exit 0' > "$bin/claude"
+  else
+    # shellcheck disable=SC2016  # the stub's own $1/$2/$0 expand when the stub runs
+    printf '%s\n' '#!/usr/bin/env bash' \
+      'if [[ "$1 $2" == "auth status" ]]; then cat "$(dirname "$0")/auth-status.out"; exit '"$rc"'; fi' \
+      'exit 0' > "$bin/claude"
+    printf '%s\n' "$body" > "$bin/auth-status.out"
+  fi
+  chmod +x "$bin/claude"
+}
+
+# _td_run_doctor_with_claude_stub <slug> <exit> <body|hang> [keep-claude-credfile]: run doctor
+# (bounded to 60 s) with a claude auth-status stub, codex/grok stubs and every auth env var
+# cleared; prints doctor's output, then a last line "status=<exit> elapsed=<seconds>".
+_td_run_doctor_with_claude_stub() {
+  local slug="$1" rc="$2" body="$3" keep="${4:-1}" home bin path status=0 start
+  home="$tmp_root/home-$slug"
+  bin="$tmp_root/bin-$slug"
+  write_full_settings "$home"
+  create_memory_dir_for_pwd "$home"
+  write_manifest "$home"
+  write_executor_creds "$home"
+  [[ "$keep" == 1 ]] || rm -f "$home/.claude/.credentials.json"
+  path="$(make_stub_bin "$bin" codex grok)"
+  _td_claude_auth_stub "$bin" "$rc" "$body"
+  ln -sf "$REPO_ROOT/cli/pmctl" "$bin/pmctl"
+  start=$SECONDS
+  HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" PATH="$path" \
+    OPENAI_API_KEY='' ANTHROPIC_API_KEY='' CLAUDE_CODE_OAUTH_TOKEN='' \
+    XAI_API_KEY='' GROK_API_KEY='' GROK_HOME='' \
+    timeout -k 5 60 bash "$DOCTOR" --no-color --repo "$REPO_ROOT" 2>&1 || status=$?
+  printf '\nstatus=%s elapsed=%s\n' "$status" "$((SECONDS - start))"
+}
+
+# Behavior: a claude credentials file does not count as a login when claude itself reports logged
+# out (CC-710: WSL2 had a 291-byte file and loggedIn false, and doctor said authenticated).
+# Steps: keep the credentials file, make `claude auth status` print loggedIn false with exit 1;
+# assert doctor exits 1 and fails claude with the logged-out reason.
+case_doctor_claude_logged_out_despite_credfile_fails() {
+  local name="doctor-claude-logged-out-despite-credfile-fails" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-out 1 '{"loggedIn": false, "authMethod": "none"}')"
+  if [[ "$out" == *$'\nstatus=1 '* \
+     && "$out" == *"claude present but not authenticated"*"(claude auth status reports logged out)"* \
+     && "$out" != *"claude available and authenticated"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: claude's own login answer is enough without a credentials file (e.g. a keychain login),
+# and the account fields it prints never reach doctor's output.
+# Steps: remove the credentials file, make `claude auth status` print loggedIn true with an email;
+# assert doctor exits 0, claude is authenticated, and the email is absent.
+case_doctor_claude_logged_in_without_credfile_ok() {
+  local name="doctor-claude-logged-in-without-credfile-ok" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-in 0 '{"loggedIn": true, "email": "person@example.invalid"}' 0)"
+  if [[ "$out" == *$'\nstatus=0 '* \
+     && "$out" == *"claude available and authenticated"* \
+     && "$out" != *"person@example.invalid"* \
+     && "$out" != *"claude present but not authenticated"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: when claude cannot answer (an older CLI without `auth status`), the credentials file
+# check stands and doctor says the login was not verified.
+# Steps: keep the credentials file, make `claude auth status` print an unknown-command error;
+# assert doctor exits 0 and claude is authenticated with the not-verified note.
+case_doctor_claude_no_auth_status_falls_back_to_credfile() {
+  local name="doctor-claude-no-auth-status-falls-back-to-credfile" out
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  out="$(_td_run_doctor_with_claude_stub claude-old 1 "error: unknown command 'auth'")"
+  if [[ "$out" == *$'\nstatus=0 '* \
+     && "$out" == *"claude available and authenticated (credentials file found; login not verified"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "out=$out"
+  fi
+}
+
+# Behavior: a `claude auth status` that never answers, and ignores SIGTERM, holds doctor for at
+# most about 12 seconds; doctor then keeps the file check and says the login was not verified.
+# Steps: keep the credentials file, make `auth status` mark that it started, ignore TERM and sleep
+# 60 s; run doctor under a 60 s bound; assert the stub started, doctor exits 0 within 20 s, and
+# claude is authenticated with the not-verified note.
+case_doctor_claude_auth_status_hang_is_bounded() {
+  local name="doctor-claude-auth-status-hang-is-bounded" out elapsed
+  should_run "$name" || return 0
+  if ! _td_needs_symlink "$name"; then return 0; fi
+  th_require_cmd "$name" timeout || return 0
+  out="$(_td_run_doctor_with_claude_stub claude-hang 0 hang)"
+  elapsed="${out##*elapsed=}"
+  elapsed="${elapsed%%[!0-9]*}"
+  if [[ -e "$tmp_root/bin-claude-hang/auth-status.started" \
+     && "$out" == *$'\nstatus=0 '* && "${elapsed:-99}" -lt 20 \
+     && "$out" == *"claude available and authenticated (credentials file found; login not verified"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "elapsed=$elapsed out=$out"
+  fi
+}
+
 # Behavior: explicit executor config roots determine credential lookup, including
 # a missing credential there when HOME still contains a credential. API keys
 # cannot conceal a wrong root, and unset overrides retain the HOME defaults.
@@ -3370,6 +3490,10 @@ case_doctor_all_ok_exits_0
 case_doctor_executor_unauthed_fails
 case_doctor_executor_authed_via_credfile_ok
 case_doctor_executor_auth_config_roots
+case_doctor_claude_logged_out_despite_credfile_fails
+case_doctor_claude_logged_in_without_credfile_ok
+case_doctor_claude_no_auth_status_falls_back_to_credfile
+case_doctor_claude_auth_status_hang_is_bounded
 case_doctor_grok_authed_via_xai_env
 case_doctor_grok_authed_via_grok_api_env
 case_doctor_grok_authed_via_grok_home_credfile
