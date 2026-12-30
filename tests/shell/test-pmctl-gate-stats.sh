@@ -541,23 +541,27 @@ case_by_reviewer_participation_yield() {
 # block: a reviewer that found something and one that found nothing in the
 # same gate get different runs_with_findings, and a reviewer the gate skipped
 # is not counted as having sat in it, even when a stray block of its own with
-# findings is in the result.
+# findings is in the result. A listed reviewer with no block of its own gets
+# no evidence run from the others' blocks, and a block from a reviewer the
+# gate does not list counts for nothing.
 # Steps: two complete gates, critic with findings and qa-tester with an empty
 # block in both, security-reviewer skipped in both but with a block that has
-# a finding; assert critic 2/2 with findings, qa-tester 0/2, and
-# security-reviewer 0 runs, 0 evidence runs, 0 with findings, in --json and text.
+# a finding, architecture-reviewer listed with no block, risk-reviewer not
+# listed but with a block that has a finding; assert critic 2/2 with
+# findings, qa-tester 0/2, architecture-reviewer 2 runs and 0 evidence runs,
+# and security-reviewer and risk-reviewer all 0, in --json and text.
 case_by_reviewer_participation_attribution() {
   local name="pmctl gate stats: participation follows each reviewer's own block and leaves out skipped reviewers"
   should_run "$name" || return 0
   local store proj out err tout terr status=0 map
   store="$tmp_root/attr-store"
   proj="$(gs_project_dir "$store")"
-  map='{"critic":[{"id":"critic-F001","severity":"high"}],"qa-tester":[],"security-reviewer":[{"id":"security-reviewer-F001","severity":"medium"}]}'
+  map='{"critic":[{"id":"critic-F001","severity":"high"}],"qa-tester":[],"security-reviewer":[{"id":"security-reviewer-F001","severity":"medium"}],"risk-reviewer":[{"id":"risk-reviewer-F001","severity":"medium"}]}'
   gs_make_gate_run "$proj" gate-20260812-000100-a1 NO-GO full sequential \
-    "critic=block,qa-tester=pass,security-reviewer=skipped" \
+    "critic=block,qa-tester=pass,security-reviewer=skipped,architecture-reviewer=pass" \
     2026-08-12T00:00:00Z 2026-08-12T00:10:00Z a1 "" "" "" "$map"
   gs_make_gate_run "$proj" gate-20260812-000200-a2 NO-GO full sequential \
-    "critic=block,qa-tester=pass,security-reviewer=skipped" \
+    "critic=block,qa-tester=pass,security-reviewer=skipped,architecture-reviewer=pass" \
     2026-08-12T01:00:00Z 2026-08-12T01:10:00Z a2 "" "" "" "$map"
   out="$tmp_root/attr.out"; err="$tmp_root/attr.err"
   tout="$tmp_root/attr.tout"; terr="$tmp_root/attr.terr"
@@ -567,6 +571,8 @@ case_by_reviewer_participation_attribution() {
     && [[ "$(jq -c '.by_reviewer.critic.participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":2}' ]] \
     && [[ "$(jq -c '.by_reviewer."qa-tester".participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":0}' ]] \
     && [[ "$(jq -c '.by_reviewer."security-reviewer".participation' "$out")" == '{"runs":0,"finding_evidence_runs":0,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c '.by_reviewer."architecture-reviewer".participation' "$out")" == '{"runs":2,"finding_evidence_runs":0,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c '.by_reviewer."risk-reviewer".participation // {"runs":0,"finding_evidence_runs":0,"runs_with_findings":0}' "$out")" == '{"runs":0,"finding_evidence_runs":0,"runs_with_findings":0}' ]] \
     && grep -q 'critic  runs=2  with-findings=2/2  ' "$tout" \
     && grep -q 'qa-tester  runs=2  with-findings=0/2  ' "$tout"; then
     pass "$name"
