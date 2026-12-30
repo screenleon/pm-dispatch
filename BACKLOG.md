@@ -2889,7 +2889,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
 
-**結果（2026-12-30）**：`lint-test-suite-registry` 要求登記的 suite 在 git 是 100755（不在 git 時看檔案的執行位元），並擋下 suite 自己印的 `SKIP` 行（整個 suite 略過的行標 `# suite-level skip`）。盤點時找到 30 處自己印 `SKIP` 的案例，harness 沒有計數，`test-guards` 缺 perl 時三個 rate-limit 案例甚至是直接回傳、看起來像通過；全部改用 `skip`／`skip_platform`。`th_summary` 在 GitHub Actions 的 Linux runner 上遇到未分類的 `skip` 會失敗並列出案例（`PM_TEST_STRICT_SKIPS=1`／`0` 可覆寫）。改動前一次 CI 的 Linux job 共 30 個略過，除了 `test-test-harness` 自己的測試，都是 `skip_platform` 或這次改寫的 Windows 專用案例。
+**結果（2026-12-30）**：`lint-test-suite-registry` 要求登記的 suite 在 git 是 100755（不在 git 時看檔案的執行位元），並擋下 suite 自己印的 `SKIP` 行（整個 suite 略過的行標 `# suite-level skip`）。盤點時找到 30 處自己印 `SKIP` 的案例，harness 沒有計數，`test-guards` 缺 perl 時三個 rate-limit 案例甚至是直接回傳、看起來像通過；全部改用 harness：`skip_platform` 只給平台刻意不同的行為（Windows ACL、Windows 不連結 pmctl、POSIX 專用的安裝結果），主機無法準備的案例（缺 symlink、MSYS 用不了 stub PATH、太慢、缺工具）用 `skip`，避免 Windows 完整測試漏跑卻算合格（#813 gate `gate-20261230-064913-84e72b` 的 qa-tester-F001）。寫在案例外的略過改走 `should_run`，`--filter` 沒有符合時仍會失敗；`test-pmctl-context` 缺 sqlite3 時記一筆略過，不再無聲 exit 0。`th_summary` 在 GitHub Actions 的 Linux runner 上遇到未分類的 `skip` 會失敗並列出案例（`PM_TEST_STRICT_SKIPS=1`／`0` 可覆寫）。改動前一次 CI 的 Linux job 共 30 個略過，除了 `test-test-harness` 自己的測試，都是 `skip_platform` 或這次改寫的 Windows 專用案例。
 
 **See**: `docs/test-runner-contract.md`；[[CC-641]]。
 

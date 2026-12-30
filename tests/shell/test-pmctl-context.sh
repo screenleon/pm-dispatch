@@ -21,9 +21,10 @@ export PM_DISPATCH_CONFIG_FILE="$tmp_root/no-operator-config"
 unset PM_MEMORY_DIR PM_CFG_MEMORY_DIR PM_CFG_MEMORY_DIR_INVALID PM_CFG_MEMORY_CONFIG_STATUS
 
 # Skip all tests if sqlite3 is not available (rare but possible on stripped envs)
+# Recorded as one skip, so the runner and the strict CI mode see a suite that did not run (CC-709).
 if ! command -v sqlite3 >/dev/null 2>&1; then
-  printf 'SKIP test-pmctl-context: sqlite3 not on PATH\n'  # suite-level skip
-  exit 0
+  skip test-pmctl-context "sqlite3 not on PATH; every case needs it"
+  th_summary
 fi
 
 # Isolate ALL state writes — including the context usage telemetry that query /

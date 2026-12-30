@@ -479,6 +479,13 @@ run_case "pm: Write /tmp/brief-abc/../secret.md → deny (Rule A traversal)" 2 "
   '{"agent_type":"project-pm","tool_name":"Write","tool_input":{"file_path":"/tmp/brief-abc/../secret.md"}}' \
   "outside direct-write handoff zones"
 
+# _tg_skip_case <case name> <reason>: a top-level case that cannot be staged on this host. It goes through
+# should_run like run_case does, so --filter, --shard and --list see the same case whether it runs or skips.
+_tg_skip_case() {
+  should_run "$1" && skip "$1" "$2"
+  return 0
+}
+
 # --- Rule C: symlinked memory dir (lexical path dual-normalization) ---
 # Use a fake HOME under the sandboxed log dir so tests are isolated from the
 # live ~/.claude/projects tree.
@@ -504,7 +511,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "HOME=$_pm_sym_fake_home" "$PMHOOK" \
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_sym_fake_home/.claude/projects/test-proj/memory/escape.md\"}}"
   else
-    $LIST || skip "pm: file-symlink escape test" "symlink creation unsupported"
+    _tg_skip_case "pm: Write file symlink inside memory pointing outside → deny (Rule C escape)" "symlink creation unsupported"
   fi
   rm -f "$_pm_file_sym_target" "$_pm_file_sym_link"
   unset _pm_file_sym_target _pm_file_sym_link
@@ -519,7 +526,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "HOME=$_pm_sym_fake_home" "$PMHOOK" \
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_sym_fake_home/.claude/projects/test-proj/memory/linkdir/escape.md\"}}"
   else
-    $LIST || skip "pm: nested dir symlink escape test" "symlink creation unsupported"
+    _tg_skip_case "pm: Write nested dir symlink inside memory pointing outside → deny (Rule C)" "symlink creation unsupported"
   fi
   rm -rf "$_pm_nest_outside" "$_pm_nest_linkdir"
   unset _pm_nest_outside _pm_nest_linkdir
@@ -537,7 +544,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_cross_ruleA_home/.claude/projects/test-proj/memory/escape.md\"}}" \
       "outside direct-write handoff zones"
   else
-    $LIST || skip "pm: cross-rule Rule A escape test" "symlink creation unsupported"
+    _tg_skip_case "pm: memory symlink into /tmp/<slug>/ → deny (cross-rule Rule A escape)" "symlink creation unsupported"
   fi
   rm -rf "$_pm_cross_ruleA_dir" "$_pm_cross_ruleA_home"
   unset _pm_cross_ruleA_dir _pm_cross_ruleA_home
@@ -554,12 +561,22 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_cross_ruleB_home/.claude/projects/test-proj/memory/CC-99999-test.md\"}}" \
       "outside direct-write handoff zones"
   else
-    $LIST || skip "pm: cross-rule Rule B escape test" "symlink creation unsupported"
+    _tg_skip_case "pm: memory symlink into docs/spikes/ → deny (cross-rule Rule B escape)" "symlink creation unsupported"
   fi
   rm -rf "$_pm_cross_ruleB_home"
   unset _pm_cross_ruleB_home
 else
-  $LIST || skip "pm: symlink tests" "symlink creation unsupported"
+  for _pm_sym_case in \
+    "pm: Write symlinked direct memory dir → deny" \
+    "pm: Write symlinked memory/../../../etc/passwd → deny (Rule C traversal)" \
+    "pm: Write file symlink inside memory pointing outside → deny (Rule C escape)" \
+    "pm: Write nested dir symlink inside memory pointing outside → deny (Rule C)" \
+    "pm: memory symlink into /tmp/<slug>/ → deny (cross-rule Rule A escape)" \
+    "pm: memory symlink into docs/spikes/ → deny (cross-rule Rule B escape)" \
+    ; do
+    _tg_skip_case "$_pm_sym_case" "symlink creation unsupported"
+  done
+  unset _pm_sym_case
 fi
 rm -rf "$_pm_sym_fake_home" "$_pm_sym_real"
 unset _pm_sym_fake_home _pm_sym_real
@@ -707,7 +724,7 @@ if [[ -L "$_exw_symlink_brief" ]]; then
   run_case_env "exw: Write to existing symlink /tmp/brief-*.md → deny" 2 "PM_GUARD_CHECK_CLI=1" "$EXWHOOK" \
     "{\"agent_type\":\"codex-executor\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_exw_symlink_brief\"}}"
 else
-  $LIST || skip "exw: Write to existing symlink /tmp/brief-*.md → deny" "no real symlink support"
+  _tg_skip_case "exw: Write to existing symlink /tmp/brief-*.md → deny" "no real symlink support"
 fi
 rm -f "$_exw_symlink_brief" "$_exw_symlink_target"
 unset _exw_symlink_target _exw_symlink_brief
@@ -849,7 +866,7 @@ if [[ -L "$_rw_symlink_out" ]]; then
   run_case "rw: Write to existing symlink in .gate-results/ → deny" 2 "$RWHOOK" \
     "{\"agent_type\":\"critic\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_rw_symlink_out\"}}"
 else
-  $LIST || skip "rw: Write to existing symlink in .gate-results/ → deny" "no real symlink support"
+  _tg_skip_case "rw: Write to existing symlink in .gate-results/ → deny" "no real symlink support"
 fi
 rm -f "$_rw_symlink_out" "$_rw_symlink_target"
 unset _rw_symlink_target _rw_symlink_out

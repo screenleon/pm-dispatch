@@ -116,7 +116,7 @@ done < "$paths"
 while IFS= read -r hit; do
   fail "hand-written SKIP line (use skip, skip_platform or th_require_*; a whole-suite skip carries '# suite-level skip'): ${hit%%:*}:$(cut -d: -f2 <<<"$hit")"
 done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.sh' -print0 | LC_ALL=C sort -z \
-  | xargs -0 -r grep -nHE "(printf|echo)[^#]*[\"'][[:space:]]*SKIP[: ]" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# suite-level skip' || true)
+  | xargs -0 -r grep -nHE '(printf|echo)[^#]*(\\n|[^A-Za-z0-9_$({])SKIP([^A-Za-z0-9_]|$)' 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# suite-level skip' || true)
 
 for path in "${!excluded[@]}"; do
   [[ -f "$repo_root/$path" ]] || fail "excluded test file does not exist: $path"

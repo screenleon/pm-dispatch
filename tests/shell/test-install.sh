@@ -73,12 +73,22 @@ _TI_RETIRED_CODEX_WRITE="hook-codex-write-""guard.sh"
 # standard path (Linux/macOS).
 _TI_JQ_DIR="$(dirname "$(type -P jq 2>/dev/null)" 2>/dev/null || true)"
 
-# Skip a test on Windows with a visible note. Used for tests that assert
-# POSIX-only semantics the Windows install path intentionally omits (e.g. pmctl
-# copy/symlink behavior, or real-symlink fixtures that MSYS `ln -s` cannot
-# create). Usage:
+# Skip a test on Windows with a visible note. _ti_skip_win is for a case that
+# Windows could run but this host cannot set up (a real-symlink fixture MSYS
+# `ln -s` cannot create, a stub PATH MSYS cannot use, a run too slow there): it
+# is an ordinary skip, so a full Windows run that missed it is not a clean pass.
+# _ti_skip_win_platform is for behaviour the Windows install path intentionally
+# lacks (pmctl is never copied or linked there), a host exclusion (CC-709).
+# Usage:
 #   if _ti_skip_win "$name" "reason"; then return 0; fi
 _ti_skip_win() {
+  local name="$1" reason="$2"
+  _ti_is_windows || return 1
+  $LIST || skip "$name" "$reason"
+  return 0
+}
+
+_ti_skip_win_platform() {
   local name="$1" reason="$2"
   _ti_is_windows || return 1
   $LIST || skip_platform "$name" "$reason"
@@ -374,10 +384,10 @@ run_install_case "scripts-absent-real-run" script-absent 0
 # platform does not implement; junction/copy paths are exercised by the
 # absent/correct/real-dir cases above and the manifest mode tests below.
 if _ti_is_windows; then
-  $LIST || skip_platform pm-wrong-symlink-real-run "POSIX symlink semantics; Windows uses junctions"
-  $LIST || skip_platform pm-real-dir-dry-run "POSIX detects real-dir conflict in dry-run; Windows junction dry-run does not"
-  $LIST || skip_platform scripts-correct-symlink-idempotent "POSIX symlink semantics; Windows uses copy"
-  $LIST || skip_platform scripts-wrong-symlink-real-run "POSIX symlink semantics; Windows uses copy"
+  should_run pm-wrong-symlink-real-run && skip_platform pm-wrong-symlink-real-run "POSIX symlink semantics; Windows uses junctions"
+  should_run pm-real-dir-dry-run && skip_platform pm-real-dir-dry-run "POSIX detects real-dir conflict in dry-run; Windows junction dry-run does not"
+  should_run scripts-correct-symlink-idempotent && skip_platform scripts-correct-symlink-idempotent "POSIX symlink semantics; Windows uses copy"
+  should_run scripts-wrong-symlink-real-run && skip_platform scripts-wrong-symlink-real-run "POSIX symlink semantics; Windows uses copy"
 else
   run_install_case "pm-wrong-symlink-real-run" wrong-symlink 1
   run_install_case "pm-real-dir-dry-run" real-dir 1 --dry-run
@@ -855,7 +865,7 @@ test_pmctl_symlink_install_idempotent() {
   #      + the PATH-remediation note, second run prints "ok" (no clobber).
   local name="pmctl-symlink-install-idempotent"
   should_run "$name" || return 0
-  if _ti_skip_win "$name" "Windows uses manual PATH for pmctl, never copy/symlink"; then return 0; fi
+  if _ti_skip_win_platform "$name" "Windows uses manual PATH for pmctl, never copy/symlink"; then return 0; fi
 
   local home="$tmp_root/$name"
   local out1="$tmp_root/$name-1.out"
@@ -899,7 +909,7 @@ test_pmctl_install_preserves_foreign_file() {
   #      is reported (install remains non-fatal).
   local name="pmctl-install-preserves-foreign-file"
   should_run "$name" || return 0
-  if _ti_skip_win "$name" "Windows uses manual PATH for pmctl, never copy/symlink"; then return 0; fi
+  if _ti_skip_win_platform "$name" "Windows uses manual PATH for pmctl, never copy/symlink"; then return 0; fi
 
   local home="$tmp_root/$name"
   local out="$tmp_root/$name.out"
