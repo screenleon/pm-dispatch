@@ -540,17 +540,19 @@ case_by_reviewer_participation_yield() {
 # Behavior: participation is counted per reviewer from that reviewer's own
 # block: a reviewer that found something and one that found nothing in the
 # same gate get different runs_with_findings, and a reviewer the gate skipped
-# is not counted as having sat in it.
+# is not counted as having sat in it, even when a stray block of its own with
+# findings is in the result.
 # Steps: two complete gates, critic with findings and qa-tester with an empty
-# block in both, security-reviewer skipped in both; assert critic 2/2 with
-# findings, qa-tester 0/2, and security-reviewer 0 runs, in --json and text.
+# block in both, security-reviewer skipped in both but with a block that has
+# a finding; assert critic 2/2 with findings, qa-tester 0/2, and
+# security-reviewer 0 runs, 0 evidence runs, 0 with findings, in --json and text.
 case_by_reviewer_participation_attribution() {
   local name="pmctl gate stats: participation follows each reviewer's own block and leaves out skipped reviewers"
   should_run "$name" || return 0
   local store proj out err tout terr status=0 map
   store="$tmp_root/attr-store"
   proj="$(gs_project_dir "$store")"
-  map='{"critic":[{"id":"critic-F001","severity":"high"}],"qa-tester":[]}'
+  map='{"critic":[{"id":"critic-F001","severity":"high"}],"qa-tester":[],"security-reviewer":[{"id":"security-reviewer-F001","severity":"medium"}]}'
   gs_make_gate_run "$proj" gate-20260812-000100-a1 NO-GO full sequential \
     "critic=block,qa-tester=pass,security-reviewer=skipped" \
     2026-08-12T00:00:00Z 2026-08-12T00:10:00Z a1 "" "" "" "$map"

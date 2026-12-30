@@ -340,12 +340,15 @@ pmctl_gate_stats_aggregate_program() {
                           | group_by(.reviewer)[]
                           | {reviewer: .[0].reviewer,
                              n: (map((.counts // {}) | [.[]] | add // 0) | add)}) as $p (.;
+                    # A skipped reviewer's stray report does not count
+                    # either, so evidence runs never outnumber runs.
+                    if ($r.reviewers[$p.reviewer] // null) == "skipped" then . else
                     .[$p.reviewer].participation.finding_evidence_runs =
                       ((.[$p.reviewer].participation.finding_evidence_runs // 0) + 1)
                     | if $p.n > 0
                       then .[$p.reviewer].participation.runs_with_findings =
                         ((.[$p.reviewer].participation.runs_with_findings // 0) + 1)
-                      else . end)
+                      else . end end)
               else . end)
           | map_values(.participation =
               ({runs: 0, finding_evidence_runs: 0, runs_with_findings: 0} + (.participation // {})))),
