@@ -8,6 +8,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`pmctl gate stats` reports each reviewer's participation per tier (CC-716).** `--json` gains `by_tier_reviewer.<tier>.<reviewer>`, with the same `verdicts`, `findings` and `participation` fields as `by_reviewer`, and the text report lists one `reviewers by tier` line per tier and reviewer. The tier reviewer lists in `core/policy/gate-tiers.tsv` can then be judged against what each reviewer finds in the tiers that dispatch it. A gate with no tier is counted under `unknown`.
+- **`pmctl gate stats` reports why each reviewer was dispatched (CC-716).** `--json` gains `by_reviewer_source.<reviewer>.<source>`, with the same fields as `by_reviewer`, where the source is `consumer:<policy pass>` or `signal:<id>` for the policy rule that required the reviewer, `explicit` when the caller named the reviewers, or `tier-default`. A reviewer two signals require counts under both. Only gates whose result sidecar records the resolved reviewers count; `reviewer_sources_recorded` gives how many do and do not. The text report lists one `reviewers by dispatch reason` line per reviewer and source.
+
 ### Fixed
 
 - **Prompts arriving together start one background refresh on Ubuntu 26.04 as well (CC-705).** The refresh lock was a directory taken with `mkdir`. The uutils `mkdir` that Ubuntu 26.04 ships checks the path first and, when another process creates the directory between that check and its mkdir(2), still exits 0, so two prompts could both take the lock and start two refreshes. The lock and its reclaim fence are now won by a `claim` file created inside them with noclobber (`O_EXCL`); only the prompt that creates it starts the refresh.

@@ -29,10 +29,12 @@ gs_project_dir() {
 # protocol-lines: "accepted|ok;retryable-failure|invalid reviewer protocol" or ""
 # malformed: "1" appends one extra reviewer_result_v1 block whose body is not
 #            valid JSON (to exercise the degraded-data contract)
+# policy_extra (14th): a JSON object merged into the sidecar's policy, for
+#            resolved reviewers, the request and matched signals
 gs_make_gate_run() {
   local proj_dir="$1" run_id="$2" final="$3" tier="$4" mode="$5" reviewers="$6"
   local created="${7:-}" finished="${8:-}" base="${9:-}" findings="${10:-}" protocol="${11:-}"
-  local malformed="${12:-}" findings_by_reviewer="${13:-}"
+  local malformed="${12:-}" findings_by_reviewer="${13:-}" policy_extra="${14:-}"
   local dir="$proj_dir/runs/$run_id/.gate-results"
   mkdir -p "$dir"
   local ts="${run_id#gate-}"; ts="${ts%%-*}"
@@ -86,6 +88,7 @@ gs_make_gate_run() {
   local assurance="$md.assurance.json"
   jq -n \
     --arg created "$created" --arg finished "$finished" --arg base "$base" \
+    --argjson policy_extra "${policy_extra:-null}" \
     '{
       subject: {
         repository: {key: "fixturekey"},
@@ -93,7 +96,7 @@ gs_make_gate_run() {
         created_at: (if $created == "" then null else $created end),
         finished_at: (if $finished == "" then null else $finished end)
       },
-      policy: {classification: {line_changes: 42}}
+      policy: ({classification: {line_changes: 42}} + ($policy_extra // {}))
     }' > "$assurance"
 
   if [[ -n "$protocol" ]]; then
@@ -537,6 +540,104 @@ case_by_reviewer_participation_yield() {
   fi
 }
 
+# Behavior: by_tier_reviewer holds the same participation per tier, so a
+# reviewer's yield can be read for each tier that dispatches it (CC-716); a
+# gate with no tier lands under "unknown", and the text report lists one line
+# per tier and reviewer, dividing by the gates whose findings were readable.
+# Steps: two full gates (critic finds something in one), one express gate
+# (critic finds nothing) and two gates with no tier (one with a finding, one
+# with a malformed block); assert full critic 2 runs 1/2, express 1 run 0/1,
+# unknown 2 runs 1/1, by_reviewer 5 runs 2/4, and the text line for each tier.
+case_by_tier_reviewer_participation() {
+  local name="pmctl gate stats: by_tier_reviewer splits each reviewer's participation by tier"
+  should_run "$name" || return 0
+  local store proj out err tout terr status=0
+  store="$tmp_root/tier-store"
+  proj="$(gs_project_dir "$store")"
+  gs_make_gate_run "$proj" gate-20260813-000100-t1 NO-GO full sequential "critic=advise,qa-tester=pass" \
+    2026-08-13T00:00:00Z 2026-08-13T00:10:00Z t1 '[{"id":"x-F001","severity":"medium"}]'
+  gs_make_gate_run "$proj" gate-20260813-000200-t2 GO full sequential "critic=approve,qa-tester=pass" \
+    2026-08-13T01:00:00Z 2026-08-13T01:05:00Z t2 '[]'
+  gs_make_gate_run "$proj" gate-20260813-000300-t3 GO express sequential "critic=approve" \
+    2026-08-13T02:00:00Z 2026-08-13T02:05:00Z t3 '[]'
+  # No tier: counted under "unknown". The second one has a malformed block, so it adds a run but no
+  # evidence run, and the text line must divide by evidence runs, not runs.
+  gs_make_gate_run "$proj" gate-20260813-000400-t4 NO-GO "" sequential "critic=advise" \
+    2026-08-13T03:00:00Z 2026-08-13T03:05:00Z t4 '[{"id":"x-F001","severity":"low"}]'
+  gs_make_gate_run "$proj" gate-20260813-000500-t5 GO "" sequential "critic=approve" \
+    2026-08-13T04:00:00Z 2026-08-13T04:05:00Z t5 '[{"id":"x-F001","severity":"low"}]' "" 1
+  out="$tmp_root/tier.out"; err="$tmp_root/tier.err"
+  tout="$tmp_root/tier.tout"; terr="$tmp_root/tier.terr"
+  gs_run "$store" "$out" "$err" --json || status=$?
+  gs_run "$store" "$tout" "$terr" || status=$?
+  if [[ "$status" -eq 0 ]] \
+    && [[ "$(jq -c '.by_tier_reviewer.full.critic.participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":1}' ]] \
+    && [[ "$(jq -c '.by_tier_reviewer.express.critic.participation' "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -r '.by_tier_reviewer.express | has("qa-tester")' "$out")" == false ]] \
+    && [[ "$(jq -c '.by_tier_reviewer.unknown.critic.participation' "$out")" == '{"runs":2,"finding_evidence_runs":1,"runs_with_findings":1}' ]] \
+    && [[ "$(jq -c '.by_reviewer.critic.participation' "$out")" == '{"runs":5,"finding_evidence_runs":4,"runs_with_findings":2}' ]] \
+    && grep -q '^  full  critic  runs=2  with-findings=1/2$' "$tout" \
+    && grep -q '^  express  critic  runs=1  with-findings=0/1$' "$tout" \
+    && grep -q '^  unknown  critic  runs=2  with-findings=1/1$' "$tout"; then
+    pass "$name"
+  else
+    fail "$name" "status=$status by_tier_reviewer=$(jq -c '.by_tier_reviewer' "$out") text=$(<"$tout") err=$(<"$err")"
+  fi
+}
+
+# Behavior: by_reviewer_source splits participation by why the reviewer was
+# dispatched: "consumer:<policy pass>" or "signal:<id>" when a matched signal
+# required it, "explicit" when the caller named the reviewers, otherwise
+# "tier-default". A reviewer two signals require counts under both. A gate
+# whose sidecar has no resolved reviewer list counts in
+# reviewer_sources_recorded.missing and nowhere in by_reviewer_source (CC-716).
+# Steps: gate 1 resolves critic (consumer generic:initial) and
+# architecture-reviewer (signals medium-change and public-contract-path), with
+# a finding for architecture-reviewer only; gate 2 resolves critic and
+# architecture-reviewer with neither required (tier default), no findings;
+# gate 3 names its reviewers explicitly; gate 4 has no resolved list; assert
+# each source's participation, the counts recorded/missing, and two text lines.
+case_by_reviewer_source_participation() {
+  local name="pmctl gate stats: by_reviewer_source splits participation by dispatch reason"
+  should_run "$name" || return 0
+  local store proj out err tout terr status=0 sig1 sig2 sig3
+  store="$tmp_root/source-store"
+  proj="$(gs_project_dir "$store")"
+  sig1='{"request":{"reviewers":null},"resolved":{"reviewers":["critic","architecture-reviewer"]},"matched_signals":[{"id":"consumer-policy","matches":["generic:initial"],"required_reviewers":["critic"]},{"id":"medium-change","matches":["medium-change"],"required_reviewers":["architecture-reviewer"]},{"id":"public-contract-path","matches":["cli/x"],"required_reviewers":["architecture-reviewer"]}]}'
+  sig2='{"request":{"reviewers":null},"resolved":{"reviewers":["critic","architecture-reviewer"]},"matched_signals":[{"id":"consumer-policy","matches":["generic:initial"],"required_reviewers":[]}]}'
+  sig3='{"request":{"reviewers":["critic"]},"resolved":{"reviewers":["critic"]},"matched_signals":[]}'
+  gs_make_gate_run "$proj" gate-20260814-000100-s1 NO-GO standard parallel "critic=pass,architecture-reviewer=advise" \
+    2026-08-14T00:00:00Z 2026-08-14T00:10:00Z s1 "" "" "" \
+    '{"critic":[],"architecture-reviewer":[{"id":"a-F001","severity":"medium"}]}' "$sig1"
+  gs_make_gate_run "$proj" gate-20260814-000200-s2 GO standard parallel "critic=pass,architecture-reviewer=approve" \
+    2026-08-14T01:00:00Z 2026-08-14T01:10:00Z s2 "" "" "" \
+    '{"critic":[],"architecture-reviewer":[]}' "$sig2"
+  gs_make_gate_run "$proj" gate-20260814-000300-s3 GO express sequential "critic=pass" \
+    2026-08-14T02:00:00Z 2026-08-14T02:10:00Z s3 '[]' "" "" "" "$sig3"
+  gs_make_gate_run "$proj" gate-20260814-000400-s4 GO express sequential "critic=pass" \
+    2026-08-14T03:00:00Z 2026-08-14T03:10:00Z s4 '[]'
+  out="$tmp_root/source.out"; err="$tmp_root/source.err"
+  tout="$tmp_root/source.tout"; terr="$tmp_root/source.terr"
+  gs_run "$store" "$out" "$err" --json || status=$?
+  gs_run "$store" "$tout" "$terr" || status=$?
+  local a='.by_reviewer_source."architecture-reviewer"' c='.by_reviewer_source.critic'
+  if [[ "$status" -eq 0 ]] \
+    && [[ "$(jq -c "$a.\"signal:medium-change\".participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":1}' ]] \
+    && [[ "$(jq -c "$a.\"signal:public-contract-path\".participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":1}' ]] \
+    && [[ "$(jq -c "$a.\"tier-default\".participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c "$c.\"consumer:generic:initial\".participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c "$c.\"tier-default\".participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c "$c.explicit.participation" "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -c "$a | keys" "$out")" == '["signal:medium-change","signal:public-contract-path","tier-default"]' ]] \
+    && [[ "$(jq -c '.reviewer_sources_recorded' "$out")" == '{"gates":3,"missing":1}' ]] \
+    && grep -q '^reviewers by dispatch reason  (3 gates record it, 1 do not)$' "$tout" \
+    && grep -q '^  architecture-reviewer  signal:medium-change  runs=1  with-findings=1/1$' "$tout"; then
+    pass "$name"
+  else
+    fail "$name" "status=$status by_reviewer_source=$(jq -c '.by_reviewer_source, .reviewer_sources_recorded' "$out") text=$(<"$tout") err=$(<"$err")"
+  fi
+}
+
 # Behavior: participation is counted per reviewer from that reviewer's own
 # block: a reviewer that found something and one that found nothing in the
 # same gate get different runs_with_findings, and a reviewer the gate skipped
@@ -827,6 +928,8 @@ case_wall_time_from_assurance_and_mtime
 case_by_reviewer_merges_verdicts_and_findings
 case_malformed_reviewer_block_forces_unavailable
 case_by_reviewer_participation_yield
+case_by_tier_reviewer_participation
+case_by_reviewer_source_participation
 case_by_reviewer_participation_attribution
 case_protocol_failures_tally
 case_since_filters_by_run_id_date_for_frozen
