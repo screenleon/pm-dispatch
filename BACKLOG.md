@@ -149,7 +149,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-704 | ✅ closed 2026-12-13 | **[reviewer 沒留下可用報告時，理由只有「truncated／missing reviewer result」，看不出是報告被截斷、檔案是空的、dispatch 被殺，還是 context refresh 用完時限；重試也失敗時只印第一次的理由（issue #752）]** 這三種理由後面加上這次 attempt 留下的事實（輸出檔大小、dispatch 的結束行、context refresh 是否超時、executor trace 大小）；兩次都失敗時同時印出兩次的理由與重試回合的耗時。stem 不變，重試資格不變，仍只重試一次。 | ops/gate | 2026-12-13 | feedback:2026-12-13 pr:#802 | P2 | hygiene |
 | CC-705 | ✅ closed 2026-12-28 | **[`test-guards` 的 `ctx-inject-hook/concurrent-prompts-start-one-refresh` 在 CI 上偶爾失敗：三個同時進來的 prompt 啟動了 2～3 個背景 refresh]** 原因：`ubuntu-26.04` 的 uutils `mkdir` 在目錄於檢查與 mkdir(2) 之間被別人建立時仍 exit 0，背景 refresh 的鎖因此不是原子的。鎖與 reclaim fence 改為 `mkdir` 後再以 noclobber 建立 `claim` 檔，只有建立成功的一方拿到；加上模擬 uutils 的回歸測試。 | test/hook | 2026-12-13 | feedback:2026-12-13 pr:#803 | P2 | hygiene |
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
-| CC-707 | 🟢 someday | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
+| CC-707 | ✅ closed 2026-12-30 | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-708 | ✅ closed 2026-12-29 | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
 | CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
@@ -159,7 +159,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-717 | ✅ closed 2026-12-30 | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
-| CC-718 | ⚠️ partial 2026-12-29 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
+| CC-718 | ✅ closed 2026-12-30 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
 
 ---
 
@@ -2857,7 +2857,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: [[CC-705]]。
 
-## CC-707 — git 拒絕 repo 時，pmctl 默默改用 `global` 分區 🟢 someday
+## CC-707 — git 拒絕 repo 時，pmctl 默默改用 `global` 分區 ✅ 2026-12-30
 
 **Problem**：issue #720 的 2026-12-14 驗證。在 Codex 沙盒裡（帳號 `CodexSandboxOnline`，repo 擁有者是使用者自己）執行 `pmctl worktree create`，git 回 `fatal: detected dubious ownership`。`runtime/lib/state-paths.sh` 的 `_sw_project_key` 用 `2>/dev/null` 吞掉 `git rev-parse --show-toplevel` 的錯誤，回傳 `global`；worktree create 因此印出 `.../projects/global/worktrees/checkouts/diag-codex-acl` 的路徑警告，最後只說 `git worktree add failed`，看不出是 repo 認不出來。state-writer 對需要持久化的寫入會拒絕 `global`（`cannot determine project partition`），但 checkout 路徑在那之前就算好了。
 
@@ -2865,7 +2865,9 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **相關**：同一次驗證確認在 Codex `workspace-write` 沙盒裡 `.git` 是唯讀的（`cannot lock ref ... Permission denied`），worktree 本來就要在沙盒外建立；那是 Codex 的設計，不屬本單。
 
-**See**: issue #720；[[CC-695]]。
+**結果（2026-12-30）**：`pmctl worktree create` 在算 partition 之前先跑 `git rev-parse --git-common-dir`；git 不接受時停下，印出 git 的完整訊息，`dubious ownership` 再加上 `safe.directory` 與「在沙盒外建立」兩個解法。範圍只到 `worktree create`；其他仍用 `_sw_project_key` 的 `global` 退路的指令沒有改。測試：`case_create_stops_when_git_refuses_the_repository`（一般目錄與模擬 `dubious ownership` 兩種，都不會建立 `projects/global`）。
+
+**See**: issue #720；[[CC-695]]；[[CC-718]]。
 
 ## CC-708 — mawk 下 memory 輸出與 README lint 不正確 ✅ 2026-12-29
 
@@ -2964,7 +2966,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: PR #808 的 gate 留言；PR #811；[[CC-708]]。
 
-## CC-718 — Codex 沙盒裡 worktree 的兩個權限問題：文件分開說明，pmctl 直接提示 ⚠️ partial 2026-12-29
+## CC-718 — Codex 沙盒裡 worktree 的兩個權限問題：文件分開說明，pmctl 直接提示 ✅ 2026-12-30
 
 **Problem**：#720 在原生 Windows 11 上有兩組實測。維護者 2026-12-14 用 `codex exec --sandbox workspace-write` 跑 `pmctl worktree create`：state root 檢查通過，先卡在 git 的 `dubious ownership`（加 `safe.directory` 後通過，見 [[CC-707]]），再卡在 `cannot lock ref`（`.git` 唯讀）。回報者 2026-12-15（codex-cli 0.177.4）：(1) `[windows] sandbox = "elevated"` 時預設 state root 繼承 `CodexSandboxUsers` 的寫入權，`pmctl worktree create` 在**一般終端機**被擋，`install.sh --fix-state-root` 只解這一個；(2) `codex sandbox` 裡 `git worktree add` 卡在 `refs/heads/<branch>.lock`，worktree 裡的 `git add`／`commit` 卡在 `.git/worktrees/<name>/index.lock`；用 `-P :workspace` 時檔案可寫，沒有跑完整的 `codex exec`。pmctl 只回 `git worktree add failed`，看不出是哪一個。
 
@@ -2973,5 +2975,7 @@ symlink 或改名的 adapter 仍被拒絕。
 **待做（提示）**：`pmctl worktree create` 在 git 因 `.git` 不可寫而失敗時（例如 `cannot lock ref`／`Permission denied`，或偵測到在 Codex 沙盒內），在 git 的錯誤之後印出「請在沙盒外建立 worktree」與文件連結。與 [[CC-707]] 一起做：兩者都是 git 拒絕時要把原因說清楚。
 
 **Done-when**：模擬 `.git` 不可寫的回歸測試看到提示；不影響其他失敗的訊息。
+
+**結果（2026-12-30）**：`git worktree add` 失敗、訊息提到 repo 的 git 目錄（含 `.git/` 或其絕對路徑），而且含 `Permission denied`、`Read-only file system`、`Operation not permitted`、`Access is denied` 或 git 不附原因的 `unable to create directory for`（新的分支前綴）時，`create` 在 git 的訊息之後印出 repo 的 git 目錄路徑、「在沙盒外建立 worktree」與 Pattern 4。權限錯誤落在其他路徑（例如 `--path` 不可寫）時改為提示檢查 checkout 位置；其他失敗只印 git 的訊息。#812 的 gate（`gate-20261230-044824-92cff4`）在 WSL 用真實 git 驗證 dubious ownership 的訊息，並找出新前綴與 `--path` 兩種情況，已補上。沒有偵測「是否在 Codex 沙盒內」，只看 git 的錯誤。測試：`case_create_names_a_read_only_git_directory`（模擬 `cannot lock ref ... Permission denied` 與 `invalid reference` 兩種）。兩份文件同步提到這個提示。
 
 **See**: #720；[[CC-707]]。
