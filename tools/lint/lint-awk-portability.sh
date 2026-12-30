@@ -84,14 +84,23 @@ findings="$(LC_ALL=C awk '
     }
     return -1
   }
-  # The text with the inside of every "..." string removed.
-  function strip_strings(s,   out, i, c, instr) {
-    out = ""; instr = 0
+  # The text with the inside of every "..." string removed. A regex literal is
+  # kept whole, so a quote inside /.../ does not start a string; a "/" starts a
+  # regex when the last character before it cannot end an operand.
+  function strip_strings(s,   out, i, c, instr, inre, last) {
+    out = ""; instr = 0; inre = 0; last = ""
     for (i = 1; i <= length(s); i++) {
       c = substr(s, i, 1)
-      if (instr) { if (c == "\\") i++; else if (c == "\"") { instr = 0; out = out c }; continue }
+      if (instr) { if (c == "\\") i++; else if (c == "\"") { instr = 0; out = out c; last = c }; continue }
+      if (inre) {
+        out = out c
+        if (c == "\\") { i++; out = out substr(s, i, 1) } else if (c == "/") { inre = 0; last = c }
+        continue
+      }
       if (c == "\"") instr = 1
+      else if (c == "/" && (last == "" || index("(,!~{};&|?:=+-*%<>", last) > 0)) inre = 1
       out = out c
+      if (c != " " && c != "\t") last = c
     }
     return out
   }
@@ -99,19 +108,20 @@ findings="$(LC_ALL=C awk '
     t = text; gsub(/^[[:space:]]+/, "", t)
     printf "%s:%d: %s: %s\n", FILENAME, (ln ? ln : FNR), kind, t
   }
-  # match3 across lines: a match( call whose parentheses do not close on its
-  # line is carried (mcarry, from line mline) and joined with the next lines.
-  function check_match3(code,   text, rest, p, n, start, off) {
+  # match3 on the text without strings. A match( call whose parentheses do not
+  # close on its line is carried (mcarry, from line mline) and joined with the
+  # next lines.
+  function check_match3(code,   text, rest, p, n, start, off, ms) {
     text = (mcarry != "") ? mcarry " " code : code
     start = (mcarry != "") ? mline : FNR
     mcarry = ""
     rest = text; off = 0
     while (match(rest, /(^|[^A-Za-z0-9_])match[[:space:]]*\(/)) {
-      p = RSTART + RLENGTH - 1
+      ms = RSTART; p = RSTART + RLENGTH - 1
       n = arg_commas(rest, p)
       if (n >= 2) { report("match3", text, start); return }
       if (n < 0) {
-        if (mspan < 10) { mcarry = substr(rest, p - 6); mline = start; mspan++ } else mspan = 0
+        if (mspan < 10) { mcarry = substr(rest, ms); mline = start; mspan++ } else mspan = 0
         return
       }
       rest = substr(rest, p + 1)
@@ -124,7 +134,7 @@ findings="$(LC_ALL=C awk '
     if (bare ~ /(^|[^0-9A-Za-z_.])0[xX][0-9A-Fa-f]+/) report("hex", code)
     if (code ~ /\{[0-9]+(,[0-9]*)?\}/) report("interval", code)
     if (code ~ /\{[0-9]+\}\(/ || code ~ /\{[0-9]+,[0-9]*\}\(/) report("interval-group", code)
-    check_match3(code)
+    check_match3(bare)
     if (bare ~ gawkfn) report("gawk-fn", code)
     if (code ~ mbclass) report("mb-class", code)
   }
