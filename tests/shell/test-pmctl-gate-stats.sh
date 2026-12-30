@@ -537,6 +537,42 @@ case_by_reviewer_participation_yield() {
   fi
 }
 
+# Behavior: by_tier_reviewer holds the same participation per tier, so a
+# reviewer's yield can be read for each tier that dispatches it (CC-716); a
+# gate with no tier lands under "unknown", and the text report lists one line
+# per tier and reviewer.
+# Steps: two full gates (critic finds something in one) and one express gate
+# (critic finds nothing); assert full critic 2 runs 1/2, express critic 1 run
+# 0/1, by_reviewer still totals 3 runs 1/3, and the text lines for both tiers.
+case_by_tier_reviewer_participation() {
+  local name="pmctl gate stats: by_tier_reviewer splits each reviewer's participation by tier"
+  should_run "$name" || return 0
+  local store proj out err tout terr status=0
+  store="$tmp_root/tier-store"
+  proj="$(gs_project_dir "$store")"
+  gs_make_gate_run "$proj" gate-20260813-000100-t1 NO-GO full sequential "critic=advise,qa-tester=pass" \
+    2026-08-13T00:00:00Z 2026-08-13T00:10:00Z t1 '[{"id":"x-F001","severity":"medium"}]'
+  gs_make_gate_run "$proj" gate-20260813-000200-t2 GO full sequential "critic=approve,qa-tester=pass" \
+    2026-08-13T01:00:00Z 2026-08-13T01:05:00Z t2 '[]'
+  gs_make_gate_run "$proj" gate-20260813-000300-t3 GO express sequential "critic=approve" \
+    2026-08-13T02:00:00Z 2026-08-13T02:05:00Z t3 '[]'
+  out="$tmp_root/tier.out"; err="$tmp_root/tier.err"
+  tout="$tmp_root/tier.tout"; terr="$tmp_root/tier.terr"
+  gs_run "$store" "$out" "$err" --json || status=$?
+  gs_run "$store" "$tout" "$terr" || status=$?
+  if [[ "$status" -eq 0 ]] \
+    && [[ "$(jq -c '.by_tier_reviewer.full.critic.participation' "$out")" == '{"runs":2,"finding_evidence_runs":2,"runs_with_findings":1}' ]] \
+    && [[ "$(jq -c '.by_tier_reviewer.express.critic.participation' "$out")" == '{"runs":1,"finding_evidence_runs":1,"runs_with_findings":0}' ]] \
+    && [[ "$(jq -r '.by_tier_reviewer.express | has("qa-tester")' "$out")" == false ]] \
+    && [[ "$(jq -c '.by_reviewer.critic.participation' "$out")" == '{"runs":3,"finding_evidence_runs":3,"runs_with_findings":1}' ]] \
+    && grep -q '^  full  critic  runs=2  with-findings=1/2$' "$tout" \
+    && grep -q '^  express  critic  runs=1  with-findings=0/1$' "$tout"; then
+    pass "$name"
+  else
+    fail "$name" "status=$status by_tier_reviewer=$(jq -c '.by_tier_reviewer' "$out") text=$(<"$tout") err=$(<"$err")"
+  fi
+}
+
 # Behavior: participation is counted per reviewer from that reviewer's own
 # block: a reviewer that found something and one that found nothing in the
 # same gate get different runs_with_findings, and a reviewer the gate skipped
@@ -827,6 +863,7 @@ case_wall_time_from_assurance_and_mtime
 case_by_reviewer_merges_verdicts_and_findings
 case_malformed_reviewer_block_forces_unavailable
 case_by_reviewer_participation_yield
+case_by_tier_reviewer_participation
 case_by_reviewer_participation_attribution
 case_protocol_failures_tally
 case_since_filters_by_run_id_date_for_frozen

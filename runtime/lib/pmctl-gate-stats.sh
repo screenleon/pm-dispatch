@@ -275,6 +275,39 @@ pmctl_gate_stats_aggregate_program() {
           else true end
       end;
 
+    # by_reviewer's body for a list of complete gate rows; see the comment at
+    # by_reviewer below for what participation counts.
+    def reviewer_stats:
+      reduce .[] as $r ({};
+        reduce ($r.reviewers | to_entries[]) as $rv (.;
+          .[$rv.key].verdicts[$rv.value] = ((.[$rv.key].verdicts[$rv.value] // 0) + 1)
+          # A reviewer the gate skipped did not sit in it.
+          | if $rv.value == "skipped" then .
+            else .[$rv.key].participation.runs = ((.[$rv.key].participation.runs // 0) + 1) end)
+        | if ($r.findings_by_severity | type) == "array"
+          then reduce $r.findings_by_severity[] as $f (.;
+            reduce ($f.counts // {} | to_entries[]) as $c (.;
+              .[$f.reviewer].findings[$c.key] = ((.[$f.reviewer].findings[$c.key] // 0) + $c.value)))
+            # One evidence run per reviewer per gate, even if a gate
+            # somehow carries two blocks for the same reviewer.
+            | reduce ($r.findings_by_severity
+                      | group_by(.reviewer)[]
+                      | {reviewer: .[0].reviewer,
+                         n: (map((.counts // {}) | [.[]] | add // 0) | add)}) as $p (.;
+                # A report from a reviewer the gate skipped, or did not
+                # list at all, does not count either, so evidence runs
+                # never outnumber runs.
+                if ($r.reviewers[$p.reviewer] // "skipped") == "skipped" then . else
+                .[$p.reviewer].participation.finding_evidence_runs =
+                  ((.[$p.reviewer].participation.finding_evidence_runs // 0) + 1)
+                | if $p.n > 0
+                  then .[$p.reviewer].participation.runs_with_findings =
+                    ((.[$p.reviewer].participation.runs_with_findings // 0) + 1)
+                  else . end end)
+          else . end)
+      | map_values(.participation =
+          ({runs: 0, finding_evidence_runs: 0, runs_with_findings: 0} + (.participation // {})));
+
     ( . | map(select(keep_row($since))) ) as $rows
     | ($rows | map(select(.status == "complete"))) as $ok
     | {
@@ -323,36 +356,13 @@ pmctl_gate_stats_aggregate_program() {
         #   runs_with_findings     of those, gates where it reported >= 1
         # The yield denominator is finding_evidence_runs, never runs: a gate
         # whose findings degraded to "unavailable" is unknown, not silent.
-        by_reviewer: (
-          reduce $ok[] as $r ({};
-            reduce ($r.reviewers | to_entries[]) as $rv (.;
-              .[$rv.key].verdicts[$rv.value] = ((.[$rv.key].verdicts[$rv.value] // 0) + 1)
-              # A reviewer the gate skipped did not sit in it.
-              | if $rv.value == "skipped" then .
-                else .[$rv.key].participation.runs = ((.[$rv.key].participation.runs // 0) + 1) end)
-            | if ($r.findings_by_severity | type) == "array"
-              then reduce $r.findings_by_severity[] as $f (.;
-                reduce ($f.counts // {} | to_entries[]) as $c (.;
-                  .[$f.reviewer].findings[$c.key] = ((.[$f.reviewer].findings[$c.key] // 0) + $c.value)))
-                # One evidence run per reviewer per gate, even if a gate
-                # somehow carries two blocks for the same reviewer.
-                | reduce ($r.findings_by_severity
-                          | group_by(.reviewer)[]
-                          | {reviewer: .[0].reviewer,
-                             n: (map((.counts // {}) | [.[]] | add // 0) | add)}) as $p (.;
-                    # A report from a reviewer the gate skipped, or did not
-                    # list at all, does not count either, so evidence runs
-                    # never outnumber runs.
-                    if ($r.reviewers[$p.reviewer] // "skipped") == "skipped" then . else
-                    .[$p.reviewer].participation.finding_evidence_runs =
-                      ((.[$p.reviewer].participation.finding_evidence_runs // 0) + 1)
-                    | if $p.n > 0
-                      then .[$p.reviewer].participation.runs_with_findings =
-                        ((.[$p.reviewer].participation.runs_with_findings // 0) + 1)
-                      else . end end)
-              else . end)
-          | map_values(.participation =
-              ({runs: 0, finding_evidence_runs: 0, runs_with_findings: 0} + (.participation // {})))),
+        by_reviewer: ($ok | reviewer_stats),
+        # The same, per tier, so a reviewer's yield can be read for the tiers
+        # that actually dispatch it (CC-716). A gate with no tier is "unknown".
+        by_tier_reviewer: (
+          $ok | group_by(.tier // "unknown")
+          | map({key: (.[0].tier // "unknown"), value: reviewer_stats})
+          | from_entries),
         protocol_failures: (
           reduce ($rows[] | select(.protocol != null and (.protocol | length) > 0)) as $r
             ({accepted: 0, "retryable-failure": 0, other: 0, reasons: {}};
@@ -406,6 +416,12 @@ pmctl_gate_stats_render_text() {
       | (.value.participation // {}) as $p
       | "  \(.key)  runs=\($p.runs // 0)  with-findings=\($p.runs_with_findings // 0)/\($p.finding_evidence_runs // 0)  verdicts=\($v)  findings=\(if $f == "" then "-" else $f end)"]
       | join("\n")),
+    "",
+    "reviewers by tier  (with-findings = gates with >= 1 finding / gates whose findings were readable)",
+    ([.by_tier_reviewer // {} | to_entries[] | .key as $t | .value | to_entries[]
+      | (.value.participation // {}) as $p
+      | "  \($t)  \(.key)  runs=\($p.runs // 0)  with-findings=\($p.runs_with_findings // 0)/\($p.finding_evidence_runs // 0)"]
+      | if length == 0 then "  (none)" else join("\n") end),
     "",
     # Text mode caps the protocol-reason list to the five most common; --json
     # carries the full map.
