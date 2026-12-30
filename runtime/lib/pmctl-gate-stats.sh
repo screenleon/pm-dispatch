@@ -131,8 +131,10 @@ pmctl_gate_stats_live_row_program() {
         # Why each dispatched reviewer sat in the gate (CC-716): the consumer
         # policy or the signals that required it, else "explicit" when the
         # caller named the reviewers, else "tier-default". null when the
-        # sidecar holds no resolved reviewer list (frozen rows, older runs).
-        reviewer_sources: (
+        # sidecar holds no resolved reviewer list (frozen rows, older runs),
+        # and null too when the policy block is malformed: a bad block must
+        # not drop the gate from every other count.
+        reviewer_sources: (try (
           if ($a | type) == "object" and ($a.policy | type) == "object"
              and ($a.policy.resolved.reviewers | type) == "array"
           then ($a.policy) as $p
@@ -146,7 +148,7 @@ pmctl_gate_stats_live_row_program() {
                 | .[$rev] = (if ($l | length) > 0 then $l
                              elif $p.request.reviewers != null then ["explicit"]
                              else ["tier-default"] end))
-          else null end)
+          else null end) catch null)
       }
 JQ
 }
