@@ -34,7 +34,9 @@ case_current_tree_passes() {
   fi
 }
 
-# Behavior: each gawk-only form inside an embedded awk program is reported with its file, line and kind.
+# Behavior: each gawk-only form inside an embedded awk program is reported with its file, line and kind,
+# including a single interval such as {40}, `match (` with one or more spaces, a match() split after
+# its first comma, and code after a regex that holds a double quote (CC-717).
 # Steps: write one fixture per form (multi-line and one-line programs); run the lint; assert exit 1
 # and the exact file:line: kind for each.
 case_each_form_is_reported() {
@@ -50,9 +52,23 @@ case_each_form_is_reported() {
   printf '%s\n' '#!/usr/bin/env bash' 'awk -v k="$k" '"'" '  { match($0, /"date":"([^"]+)"/, d); print d[1] }' "' f" > "$dir/match3.sh"
   printf '%s\n' '#!/usr/bin/env bash' "awk '{ print gen""sub(/a/, \"b\", \"g\") }' f" > "$dir/gawk-fn.sh"
   printf '%s\n' '#!/usr/bin/env bash' "awk '{ gsub(/「[^」]*」/, \"\") ; print }' f" > "$dir/mb-class.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '\$0 ~ /^[0-9a-f]{40}\$/' f" > "$dir/interval-single.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '{ if (match (\$0, /x/, c)) print c[0] }' f" > "$dir/match3-space.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '{ if (match(\$0," '    /x/, c)) print c[0] }'"' f" > "$dir/match3-split.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '{ if (match  (\$0," '    /x/, c)) print c[0] }'"' f" > "$dir/match3-split-spaces.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '/\"/ { print gen""sub(/x/, \"y\", \"g\") }' f" > "$dir/quote-regex-fn.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "awk '/\"/ { print 0x20 }' f" > "$dir/quote-regex-hex.sh"
   status="$(run_lint "$dir/out" "$dir"/*.sh)"
   out="$(cat "$dir/out")"
-  for kind in hex:3 interval:2 interval-group:2 match3:3 gawk-fn:2 mb-class:2; do
+  for kind in hex:3 interval:2 interval-group:2 match3:3 gawk-fn:2 mb-class:2 \
+      interval-single:2:interval match3-space:2:match3 match3-split:2:match3 \
+      match3-split-spaces:2:match3 quote-regex-fn:2:gawk-fn quote-regex-hex:2:hex; do
+    if [[ "$kind" == *:*:* ]]; then
+      if ! grep -qF "${kind%%:*}.sh:$(cut -d: -f2 <<<"$kind"): ${kind##*:}:" "$dir/out"; then
+        ok=0; missing+=" $kind"
+      fi
+      continue
+    fi
     if ! grep -qF "${kind%%:*}.sh:${kind##*:}: ${kind%%:*}:" "$dir/out"; then
       ok=0; missing+=" $kind"
     fi
@@ -65,9 +81,10 @@ case_each_form_is_reported() {
 }
 
 # Behavior: portable spellings, awk comments, and text outside awk programs are not reported.
-# Steps: write a fixture with decimal constants, {m}/{0,n} intervals, a two-argument match(),
-# (:|：) alternation, -F'..' and -v '..' operands, an awk comment naming 0x20, and bash/jq lines
-# with hex and strftime; run the lint; assert exit 0.
+# Steps: write a fixture with decimal constants, strings that mention 0x20, gensub and a three-argument
+# match(), a division followed by a string, two-argument
+# match() calls on one line and split over two, (:|：) alternation, -F'..' and -v '..' operands, an
+# awk comment naming 0x20, and bash/jq lines with hex and strftime; run the lint; assert exit 0.
 case_portable_forms_pass() {
   local name="lint-awk-portability/portable forms and non-awk text pass" dir status
   should_run "$name" || return 0
@@ -81,7 +98,10 @@ case_portable_forms_pass() {
     '  # bytes below 0x20 are escaped; a{2,3} would fail under mawk' \
     '  { if (b < 32 || b == 127) next }' \
     '  /^###? / { exit }' \
-    '  /^[0-9]{4}-[0-9]{2}/ && /x{0,2}y/ { n++ }' \
+    '  { print "0x20 is a space"; print "use gensub here"; print "match(a, b, c)" }' \
+    '  { half = n / 2; print "0x20" }' \
+    '  { if (match($0,' \
+    '      /"d":"[^"]+"/)) n++ }' \
     '  /^\*?\*?Requirement\*?\*?(:|：)/ { r = 1 }' \
     '  { if (match($0, /"d":"[^"]+"/)) print substr($0, RSTART, RLENGTH) }' \
     "' file" > "$dir/ok.sh"
