@@ -113,10 +113,12 @@ done < "$paths"
 # A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode
 # never see it (CC-709). Cases skip with skip, skip_platform or a th_require_* probe; a whole-suite skip
 # before any case runs carries the marker "# suite-level skip" on its line.
+# shellcheck disable=SC2016  # $ and ( in the pattern are regex characters, not expansions
+skip_print_re='(printf|echo)[^#]*(\\n|[^A-Za-z0-9_$({])SKIP([^A-Za-z0-9_]|$)'
 while IFS= read -r hit; do
   fail "hand-written SKIP line (use skip, skip_platform or th_require_*; a whole-suite skip carries '# suite-level skip'): ${hit%%:*}:$(cut -d: -f2 <<<"$hit")"
 done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.sh' -print0 | LC_ALL=C sort -z \
-  | xargs -0 -r grep -nHE '(printf|echo)[^#]*(\\n|[^A-Za-z0-9_$({])SKIP([^A-Za-z0-9_]|$)' 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# suite-level skip' || true)
+  | xargs -0 -r grep -nHE "$skip_print_re" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# suite-level skip' || true)
 
 for path in "${!excluded[@]}"; do
   [[ -f "$repo_root/$path" ]] || fail "excluded test file does not exist: $path"
