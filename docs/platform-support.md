@@ -399,11 +399,13 @@ things to know:
      maintainer's run inside the sandbox (`codex exec --sandbox workspace-write`, 2026-12-14) this check passed.
   2. The repository's `.git` is read-only inside the sandbox. `git worktree add` fails with `cannot lock ref
      'refs/heads/<branch>': ... Permission denied` (seen by both; the maintainer's run first hit git's `dubious
-     ownership`, see CC-707), and inside an existing worktree `git add` and `git commit` fail on
+     ownership`; `pmctl worktree create` now stops there with git's message and the `safe.directory` line), and
+     inside an existing worktree `git add` and `git commit` fail on
      `<repo>/.git/worktrees/<name>/index.lock`, because a worktree's git directory lives under the main
      repository's `.git`. The reporter could still write files in the worktree with a writable profile
      (`codex sandbox -P :workspace`, codex-cli 0.177.4); without it `codex sandbox` is read-only, and this was not
-     checked with a full `codex exec` run. Create the worktree outside the sandbox and commit from the main
+     checked with a full `codex exec` run. When git reports that it cannot write, `pmctl worktree create` prints
+     git's message and says to create the worktree outside the sandbox. Do that and commit from the main
      thread, as
      [Pattern 4 in `sandbox-limitations.md`](sandbox-limitations.md#pattern-4-git-commit-blocked-in-executor-sandbox)
      describes.

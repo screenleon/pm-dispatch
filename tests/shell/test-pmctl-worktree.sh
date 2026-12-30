@@ -707,6 +707,95 @@ case_remove_failure_reports_gits_reason() {
   fi
 }
 
+# _make_refusing_git <bin>: a git that answers `rev-parse --git-common-dir` with the "dubious ownership"
+# refusal (SHIM_DUBIOUS=1), or fails `worktree add` with SHIM_ADD_ERR; everything else runs the real git.
+_make_refusing_git() {
+  local bin="$1"
+  mkdir -p "$bin"
+  cat > "$bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${SHIM_DUBIOUS:-}" && " $* " == *" rev-parse --git-common-dir "* ]]; then
+  printf "fatal: detected dubious ownership in repository at '%s'\n" "${2:-.}" >&2
+  printf "To add an exception for this directory, call:\n\n\tgit config --global --add safe.directory %s\n" "${2:-.}" >&2
+  exit 128
+fi
+if [[ -n "${SHIM_ADD_ERR:-}" && " $* " == *" worktree add "* ]]; then
+  printf '%s\n' "$SHIM_ADD_ERR" >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$bin/git"
+}
+
+case_create_stops_when_git_refuses_the_repository() {
+  # behavior: when git refuses the directory (not a repository, or "dubious ownership" as for the Codex
+  #   sandbox account on Windows), create stops with git's own message before touching the state store,
+  #   instead of filing it under the "global" partition and failing with only "git worktree add failed";
+  #   the ownership refusal also gets the safe.directory / outside-the-sandbox hint (CC-707)
+  # Steps: run create in a plain directory (exit 1, "not a git repository", no hint, no projects/global);
+  #   run it in a repository with a shim that refuses with "dubious ownership" (exit 1, git's text, the
+  #   hint, no projects/global, no branch)
+  local name="worktree create: a repository git refuses stops with git's reason, not a global partition"
+  should_run "$name" || return 0
+  local store plain work bin err real_git status=0
+  store="$tmp_root/state-create-refused"; plain="$tmp_root/plain-create-refused"
+  work="$tmp_root/work-create-refused"; bin="$tmp_root/bin-create-refused"; err="$tmp_root/err-create-refused"
+  real_git="$(command -v git)"
+  mkdir -p "$plain"
+  _make_refusing_git "$bin"
+  make_work_repo "$work"
+  GIT_CEILING_DIRECTORIES="$tmp_root" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/r --cd "$plain" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -ne 1 ]] || ! grep -q 'does not accept' "$err" || ! grep -qi 'not a git repository' "$err" \
+      || grep -q 'safe.directory' "$err" || [[ -e "$store/projects/global" ]]; then
+    fail "$name" "plain dir: status=$status global=$([[ -e "$store/projects/global" ]] && echo yes || echo no) err=$(<"$err")"
+    return
+  fi
+  status=0
+  SHIM_DUBIOUS=1 REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/r --cd "$work" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -eq 1 ]] && grep -q 'dubious ownership' "$err" && grep -q 'owned by another account' "$err" \
+      && grep -q 'outside the sandbox' "$err" && [[ ! -e "$store/projects/global" ]] \
+      && [[ -z "$(git -C "$work" branch --list feat/r)" ]]; then
+    pass "$name"
+  else
+    fail "$name" "dubious: status=$status global=$([[ -e "$store/projects/global" ]] && echo yes || echo no) err=$(<"$err")"
+  fi
+}
+
+case_create_names_a_read_only_git_directory() {
+  # behavior: when `git worktree add` fails because git cannot write the repository's .git (a sandbox that
+  #   keeps .git read-only, #720), create prints git's message, then says the worktree has to be created
+  #   outside the sandbox and points at Pattern 4; any other failure gets git's message without that hint
+  #   (CC-718)
+  # Steps: with a shim failing `worktree add` with git's "cannot lock ref ... Permission denied", run create
+  #   (exit 1, git's text, the hint with the repository's .git path); with "invalid reference", run it again
+  #   (exit 1, git's text, no hint); neither leaves a manifest entry
+  local name="worktree create: a git directory git cannot write gets the outside-the-sandbox hint"
+  should_run "$name" || return 0
+  local store work bin err real_git status=0
+  store="$tmp_root/state-create-ro"; work="$tmp_root/work-create-ro"
+  bin="$tmp_root/bin-create-ro"; err="$tmp_root/err-create-ro"
+  real_git="$(command -v git)"
+  _make_refusing_git "$bin"
+  make_work_repo "$work"
+  SHIM_ADD_ERR="fatal: cannot lock ref 'refs/heads/feat/ro': Unable to create '$work/.git/refs/heads/feat/ro.lock': Permission denied" \
+    REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/ro --cd "$work" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -ne 1 ]] || ! grep -q 'Permission denied' "$err" || ! grep -q 'git worktree add failed' "$err" \
+      || ! grep -q 'outside the sandbox' "$err" || ! grep -q 'Pattern 4' "$err" || ! grep -qF "($work/.git)" "$err"; then
+    fail "$name" "read-only: status=$status err=$(<"$err")"
+    return
+  fi
+  status=0
+  SHIM_ADD_ERR="fatal: invalid reference: nope" \
+    REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/ro --cd "$work" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -eq 1 ]] && grep -q 'invalid reference' "$err" && ! grep -q 'outside the sandbox' "$err" \
+      && [[ "$(wt_list_json "$store" "$work" | jq 'length')" -eq 0 ]]; then
+    pass "$name"
+  else
+    fail "$name" "other failure: status=$status err=$(<"$err")"
+  fi
+}
+
 case_gc_reports_gits_reason_when_removal_fails() {
   # behavior: gc --merged, when git fails to remove a live worktree for a reason other than uncommitted
   #   changes, shows git's error and keeps the directory and the manifest entry, instead of claiming
@@ -1318,6 +1407,8 @@ case_create_rejects_unsafe_symlinked_state_root
 case_create_unsafe_slug_rejected
 case_create_help
 case_create_missing_cd_value
+case_create_stops_when_git_refuses_the_repository
+case_create_names_a_read_only_git_directory
 case_list_empty
 case_list_missing_cd_value
 case_list_json_valid
