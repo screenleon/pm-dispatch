@@ -182,6 +182,16 @@ _pm_memory_config_lint() {
   issues_file="$(mktemp)" || return 1
   if [[ -r "$config" ]]; then
     awk '
+      # A project key is memory.projects.<40 lowercase hex>.dir. Checked with
+      # length() instead of [0-9a-f]{40}: mawk 1.3.4-20200120 (Ubuntu 22.04)
+      # has no regex intervals at all and called every valid key malformed
+      # (CC-717).
+      function project_key_ok(k,   mid) {
+        if (k !~ /^memory\.projects\.[0-9a-f]+\.dir$/) return 0
+        mid = substr(k, length("memory.projects.") + 1)
+        mid = substr(mid, 1, length(mid) - length(".dir"))
+        return length(mid) == 40
+      }
       {
         line=$0; parsed=line
         sub(/[[:space:]]*#.*/, "", parsed)
@@ -191,8 +201,8 @@ _pm_memory_config_lint() {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
         if (key == "dispatch.memory_dir") print NR "\tunsafe-legacy-global\t" key
-        else if (key ~ /^memory\.projects\./ && key !~ /^memory\.projects\.[0-9a-f]{40}\.dir$/) print NR "\tmalformed-project-key\t" key
-        else if (key ~ /^memory\.projects\.[0-9a-f]{40}\.dir$/) {
+        else if (key ~ /^memory\.projects\./ && !project_key_ok(key)) print NR "\tmalformed-project-key\t" key
+        else if (project_key_ok(key)) {
           if (seen[key]++) print NR "\tduplicate-project-key\t" key
           if (value !~ /^\//) print NR "\tnon-absolute-memory-dir\t" key
         }

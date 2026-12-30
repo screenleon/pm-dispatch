@@ -214,6 +214,14 @@ a hook policy toggle — executors MUST NOT include a commit step in briefs, `se
 `constraints`, or `acceptance` (see `docs/dispatch-brief.md` §Commit delegation rule).
 Commit is always the main thread's job, after reviewing the diff.
 
+**Worktrees too**: a git worktree keeps its git directory under the main repository's
+`.git` (`.git/worktrees/<name>/`), so in a sandbox that keeps `.git` read-only, `git add` and
+`git commit` fail inside the worktree as well, on `index.lock` (reported in #720 with codex-cli
+0.177.4 on native Windows). Creating the worktree (`git worktree add`, `pmctl worktree create`) fails
+for the same reason. Create it outside the sandbox. The #720 reporter could still write files in
+the worktree with a writable profile (`codex sandbox -P :workspace`; without it `codex sandbox` is
+read-only); this was not checked with a full `codex exec` run.
+
 **Standard workflow**: After `pmctl dispatch run` finishes:
 1. Review the executor's diff with `git diff` / `git status`
 2. Stage and commit from the main thread: `git add <files> && git commit`

@@ -188,7 +188,7 @@ check_production_no_direct_state_writes() {
       }
       function load_bearing_target(s) {
         return s ~ /(runs[.]jsonl|events[.]jsonl|children[.](jsonl|lock|lockdir)|repo[.]json|runs[.]lock|events[.]lock)/ \
-          || s ~ /(op-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{6}|[$]operation_id|[$][{]operation_id[}])[.]json/ \
+          || s ~ /(op-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z-[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]|[$]operation_id|[$][{]operation_id[}])[.]json/ \
           || s ~ /(^|[\/"'\''[:space:]])(tasks|reviews|decisions|operations|context-packs|archive)(\/|["'\''${}[:space:]])/ \
           || s ~ /\/VERSION(["'\''${}[:space:]]|$)/
       }
