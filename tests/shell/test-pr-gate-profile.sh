@@ -696,7 +696,9 @@ run_case() {
 
 _PGP_PLATFORM="$(detect_platform)"
 if [[ "$_PGP_PLATFORM" == "windows" ]]; then
-  skip_platform test-pr-gate-profile "Windows: ln -sf system binary stubs not supported on MSYS"
+  # The host cannot stage the stubs; the behaviour is not Windows-specific, so an ordinary skip (CC-709).
+  # Through should_run, so --filter and --list treat the suite like a case of that name.
+  should_run test-pr-gate-profile && skip test-pr-gate-profile "Windows: ln -sf system binary stubs not supported on MSYS"
   th_summary
 fi
 

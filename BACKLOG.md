@@ -160,6 +160,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-717 | ✅ closed 2026-12-30 | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
 | CC-718 | ✅ closed 2026-12-30 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
+| CC-719 | 🟢 someday | **[main 上還有幾處「主機準備不了」的略過用了 `skip_platform`]** `test-memory-hook` 建不出 FIFO、`test-pmctl-memory` 建不出 linked worktree 或 separate git directory 時記成平台限制，Windows 完整測試漏跑也算合格。改成 `skip`，或在 Windows 上讓案例能跑。 | ops/test | 2026-12-30 | feedback:2026-12-30 pr:#813 | P3 | hygiene |
 
 ---
 
@@ -2983,3 +2984,13 @@ symlink 或改名的 adapter 仍被拒絕。
 **結果（2026-12-30）**：`git worktree add` 失敗、訊息提到 repo 的 git 目錄（含 `.git/` 或其絕對路徑），而且含 `Permission denied`、`Read-only file system`、`Operation not permitted`、`Access is denied` 或 git 不附原因的 `unable to create directory for`（新的分支前綴）時，`create` 在 git 的訊息之後印出 repo 的 git 目錄路徑、「在沙盒外建立 worktree」與 Pattern 4。權限錯誤落在其他路徑（例如 `--path` 不可寫）時改為提示檢查 checkout 位置；其他失敗只印 git 的訊息。#812 的 gate（`gate-20261230-044824-92cff4`）在 WSL 用真實 git 驗證 dubious ownership 的訊息，並找出新前綴與 `--path` 兩種情況，已補上。沒有偵測「是否在 Codex 沙盒內」，只看 git 的錯誤。測試：`case_create_names_a_read_only_git_directory`（模擬 `cannot lock ref ... Permission denied` 與 `invalid reference` 兩種）。兩份文件同步提到這個提示。
 
 **See**: #720；[[CC-707]]。
+
+## CC-719 — 主機準備不了的略過仍用 skip_platform 🟢 someday
+
+**Problem**：#813 的重跑 gate（`gate-20261230-121603-ed456f`）在人工檢查時指出，main 上原本就有幾處把「這台主機準備不了測試環境」記成平台限制：`tests/shell/test-memory-hook.sh` 建不出 FIFO（約第 236 行）、`tests/shell/test-pmctl-memory.sh` 建不出 linked worktree 或 separate git directory（約第 217、219、258 行）。`skip_platform` 會被完整測試的簽核接受，所以 Windows 上漏跑也算合格。
+
+**Requirement**：逐一判斷，主機準備不了的改用 `skip`；若 Windows 其實能準備（例如換個建立方式），讓案例在 Windows 上跑。
+
+**Done-when**：這幾處不再用 `skip_platform`，或寫明它們是平台刻意不同的行為。
+
+**See**: [[CC-709]]。

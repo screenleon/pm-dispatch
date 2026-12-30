@@ -23,7 +23,8 @@ unset PM_MEMORY_DIR PM_CFG_MEMORY_DIR PM_CFG_MEMORY_DIR_INVALID PM_CFG_MEMORY_CO
 # Skip all tests if sqlite3 is not available (rare but possible on stripped envs)
 # Recorded as one skip, so the runner and the strict CI mode see a suite that did not run (CC-709).
 if ! command -v sqlite3 >/dev/null 2>&1; then
-  skip test-pmctl-context "sqlite3 not on PATH; every case needs it"
+  # Through should_run, so --filter and --list treat the suite like a case of that name.
+  should_run test-pmctl-context && skip test-pmctl-context "sqlite3 not on PATH; every case needs it"
   th_summary
 fi
 
