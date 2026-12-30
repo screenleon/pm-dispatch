@@ -31,6 +31,9 @@ if ! declare -F test_env_scrub_fixture_inputs >/dev/null 2>&1; then
   . "${BASH_SOURCE[0]%/*}/test-env-isolation.sh"
 fi
 
+# Suites that source this module without th_init still call skip() and th_summary.
+declare -p UNCLASSIFIED_SKIPS >/dev/null 2>&1 || UNCLASSIFIED_SKIPS=()
+
 th_init() {
   test_env_scrub_fixture_inputs "$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)" || return 1
   # CC-594: on native Windows make jq write LF, as the code under test expects.
@@ -115,6 +118,7 @@ th_init() {
   PLATFORM_SKIP=0
   FAILED_CASES=()
   SKIPPED_CASES=()
+  UNCLASSIFIED_SKIPS=()
   ALL_CASES=()
 }
 
@@ -220,6 +224,7 @@ skip() {
   esac
   SKIP=$((SKIP + 1))
   SKIPPED_CASES+=("$name: $reason")
+  UNCLASSIFIED_SKIPS+=("$name: $reason")
 }
 
 # Explicit host-platform exclusion. Missing dependencies on a supported host
@@ -228,6 +233,20 @@ skip_platform() {
   skip "$@"
   [[ -n "${2:-}" ]] || return 0
   PLATFORM_SKIP=$(( ${PLATFORM_SKIP:-0} + 1 ))
+  # The skip just recorded is a host exclusion, not a missing dependency.
+  unset 'UNCLASSIFIED_SKIPS[${#UNCLASSIFIED_SKIPS[@]}-1]'
+}
+
+# Whether an unclassified skip fails the suite (CC-709). On a Linux CI runner every dependency is
+# installed, so a skip() there means a case that should have run did not; only skip_platform is an
+# expected exclusion. PM_TEST_STRICT_SKIPS=1 turns this on anywhere and =0 turns it off; without it,
+# GitHub Actions on Linux turns it on.
+_th_strict_skips() {
+  case "${PM_TEST_STRICT_SKIPS:-}" in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux ]]
 }
 
 # Capability probes for cases that need a POSIX feature native Git Bash lacks
@@ -406,6 +425,11 @@ th_summary() {
     fi
   fi
 
+  if [[ "${#UNCLASSIFIED_SKIPS[@]}" -gt 0 ]] && _th_strict_skips; then
+    printf 'unclassified skips: this host is expected to run these cases (a host exclusion uses skip_platform):\n'
+    printf '  %s\n' "${UNCLASSIFIED_SKIPS[@]}"
+    exit 1
+  fi
   if [[ "$FAIL" -gt 0 ]]; then
     exit 1
   fi

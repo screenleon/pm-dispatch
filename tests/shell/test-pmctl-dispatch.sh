@@ -464,7 +464,7 @@ case_symlinked_adapter_rejected() {
   # MSYS/Git-Bash without Developer Mode copies on `ln -s`; with no symlink to
   # reject this case has nothing to assert, so skip rather than fail.
   if [[ ! -L "$fixture/adapters/evil/dispatch.sh" ]]; then
-    printf 'SKIP: %s (ln -s did not create a symlink on this platform)\n' "$name"
+    skip "$name" "ln -s did not create a symlink on this platform"
     rm -rf "$fixture"; rm -f "$target"
     return 0
   fi

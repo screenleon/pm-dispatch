@@ -223,7 +223,7 @@ case_state_store_init_store_root_mode() {
   probe="$tmp_root/.perm-probe"
   mkdir -p "$probe" 2>/dev/null && chmod 0700 "$probe" 2>/dev/null
   if [[ "$(state_store_mode "$probe" 2>/dev/null || true)" != "700" ]]; then
-    printf 'SKIP: %s (filesystem cannot enforce Unix permissions)\n' "$name"
+    skip "$name" "filesystem cannot enforce Unix permissions"
     rm -rf "$probe" 2>/dev/null || true
     return 0
   fi

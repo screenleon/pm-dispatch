@@ -161,6 +161,16 @@ platform counts exceeding total skips, and inconsistent aggregate counts are
 rejected. Any edit after the full run invalidates the evidence and requires
 another full run.
 
+A case skips only through the harness (`skip`, `skip_platform` or a
+`th_require_*` probe); a `SKIP` line a suite prints itself is not counted, and
+`tools/lint/lint-test-suite-registry.sh` rejects one unless its line carries
+`# suite-level skip` (a whole-suite skip before any case runs). The same lint
+requires every registered suite to be executable (git mode 100755). On GitHub
+Actions Linux runners, where every dependency is installed, `th_summary` fails a
+suite that recorded an unclassified `skip` and lists those cases;
+`PM_TEST_STRICT_SKIPS=1` turns this on elsewhere and `PM_TEST_STRICT_SKIPS=0`
+turns it off (CC-709).
+
 These three steps end at PR creation. They are not a release workflow and
 affected-suite feedback is not a fixed release phase.
 

@@ -151,7 +151,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-707 | ✅ closed 2026-12-30 | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-708 | ✅ closed 2026-12-29 | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
-| CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-709 | ✅ closed 2026-12-30 | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
@@ -161,6 +161,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-716 | 🟢 someday | **[gate 的 reviewer 發現沒有回流成確定性檢查，也不知道哪個 reviewer 值得派]** `gate stats` 已有每個 reviewer 的參與次數與「有發現的比例」；下一步是讓重複出現的發現能被歸類並提案成 lint／型別／測試，以及用比例資料檢討 tier 預設的 reviewer 名單。 | ops/gate | 2026-11-19 | — | P3 | design |
 | CC-717 | ✅ closed 2026-12-30 | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
 | CC-718 | ✅ closed 2026-12-30 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
+| CC-719 | 🟢 someday | **[main 上還有幾處「主機準備不了」的略過用了 `skip_platform`]** `test-memory-hook` 建不出 FIFO、`test-pmctl-memory` 建不出 linked worktree 或 separate git directory 時記成平台限制，Windows 完整測試漏跑也算合格。改成 `skip`，或在 Windows 上讓案例能跑。 | ops/test | 2026-12-30 | feedback:2026-12-30 pr:#813 | P3 | hygiene |
 
 ---
 
@@ -2882,13 +2883,17 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: PR #808；[[CC-717]]。
 
-## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
+## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 ✅ 2026-12-30
 
 **Problem**：test-context-index-plan、test-context-query-batch、test-pmctl-time、test-state-hot-path 是 100644；test-guards、test-run-tests-in-wsl、test-pmctl-memory 共 4 處 Windows 專用略過沒用 skip_platform。release 分支已修，本單防再發生。
 
 **Requirement**：registry lint 檢查 100755；Linux CI 遇未分類略過即失敗。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
+
+**結果（2026-12-30）**：`lint-test-suite-registry` 要求登記的 suite 在 git 是 100755（不在 git 時看檔案的執行位元），並擋下 suite 自己印的 `SKIP` 行（整個 suite 略過的行標 `# suite-level skip`）。盤點時找到 30 處自己印 `SKIP` 的案例，harness 沒有計數，`test-guards` 缺 perl 時三個 rate-limit 案例甚至是直接回傳、看起來像通過；全部改用 harness：`skip_platform` 只給平台刻意不同的行為（Windows ACL、Windows 不連結 pmctl、POSIX 專用的安裝結果），主機無法準備的案例（缺 symlink、MSYS 用不了 stub PATH、太慢、缺工具）用 `skip`，避免 Windows 完整測試漏跑卻算合格（#813 gate `gate-20261230-064913-84e72b` 的 qa-tester-F001）。寫在案例外的略過改走 `should_run`，`--filter` 沒有符合時仍會失敗；`test-pmctl-context` 缺 sqlite3 時記一筆略過，不再無聲 exit 0。`th_summary` 在 GitHub Actions 的 Linux runner 上遇到未分類的 `skip` 會失敗並列出案例（`PM_TEST_STRICT_SKIPS=1`／`0` 可覆寫）。改動前一次 CI 的 Linux job 共 30 個略過，除了 `test-test-harness` 自己的測試，都是 `skip_platform` 或這次改寫的 Windows 專用案例。
+
+**See**: `docs/test-runner-contract.md`；[[CC-641]]。
 
 ## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 ✅ 2026-12-29
 
@@ -2994,3 +2999,13 @@ symlink 或改名的 adapter 仍被拒絕。
 **結果（2026-12-30）**：`git worktree add` 失敗、訊息提到 repo 的 git 目錄（含 `.git/` 或其絕對路徑），而且含 `Permission denied`、`Read-only file system`、`Operation not permitted`、`Access is denied` 或 git 不附原因的 `unable to create directory for`（新的分支前綴）時，`create` 在 git 的訊息之後印出 repo 的 git 目錄路徑、「在沙盒外建立 worktree」與 Pattern 4。權限錯誤落在其他路徑（例如 `--path` 不可寫）時改為提示檢查 checkout 位置；其他失敗只印 git 的訊息。#812 的 gate（`gate-20261230-044824-92cff4`）在 WSL 用真實 git 驗證 dubious ownership 的訊息，並找出新前綴與 `--path` 兩種情況，已補上。沒有偵測「是否在 Codex 沙盒內」，只看 git 的錯誤。測試：`case_create_names_a_read_only_git_directory`（模擬 `cannot lock ref ... Permission denied` 與 `invalid reference` 兩種）。兩份文件同步提到這個提示。
 
 **See**: #720；[[CC-707]]。
+
+## CC-719 — 主機準備不了的略過仍用 skip_platform 🟢 someday
+
+**Problem**：#813 的重跑 gate（`gate-20261230-121603-ed456f`）在人工檢查時指出，main 上原本就有幾處把「這台主機準備不了測試環境」記成平台限制：`tests/shell/test-memory-hook.sh` 建不出 FIFO（約第 236 行）、`tests/shell/test-pmctl-memory.sh` 建不出 linked worktree 或 separate git directory（約第 217、219、258 行）。`skip_platform` 會被完整測試的簽核接受，所以 Windows 上漏跑也算合格。
+
+**Requirement**：逐一判斷，主機準備不了的改用 `skip`；若 Windows 其實能準備（例如換個建立方式），讓案例在 Windows 上跑。
+
+**Done-when**：這幾處不再用 `skip_platform`，或寫明它們是平台刻意不同的行為。
+
+**See**: [[CC-709]]。

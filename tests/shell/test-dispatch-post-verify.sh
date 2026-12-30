@@ -16,7 +16,8 @@ _DPV_PLATFORM="$(detect_platform)"
 _dpv_skip_win() {
   local name="$1" reason="$2"
   [[ "$_DPV_PLATFORM" == "windows" ]] || return 1
-  $LIST || printf 'SKIP: %s (%s)\n' "$name" "$reason"
+  # A host that cannot make the symlink fixture: an ordinary skip, not a host exclusion (CC-709).
+  $LIST || skip "$name" "$reason"
   return 0
 }
 

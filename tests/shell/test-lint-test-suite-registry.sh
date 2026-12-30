@@ -28,6 +28,7 @@ declare -A SUITE_PATHS=(
 )
 EOF
   printf '#!/usr/bin/env bash\nexit 0\n' > "$root/tests/shell/test-alpha.sh"
+  chmod +x "$root/tests/shell/test-alpha.sh"
   printf '%s\n' 'name: test' 'run: bash tests/shell/test-alpha.sh' > "$root/.github/workflows/lint.yml"
   printf '%s\n' '# test path\treason' > "$root/tests/test-suite-exclusions.tsv"
   printf '%s\n' '# suite\treason' > "$root/tests/ci-suite-exemptions.tsv"
@@ -40,6 +41,69 @@ run_linter() {
 has_output_line() {
   local output="$1" expected="$2"
   grep -Fqx "$expected" <<< "$output"
+}
+
+# Behavior: outside git, a registered suite without the executable bit fails (CC-709).
+# Steps: chmod -x the fixture suite (skip where chmod -x has no effect, as in native Git Bash); assert the
+# lint fails and names chmod +x.
+test_non_executable_suite_fails() {
+  local name="lint-test-suite-registry/non-executable-suite-fails" root output status
+  should_run "$name" || return 0
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; make_fixture "$root"
+  chmod -x "$root/tests/shell/test-alpha.sh"
+  if [[ -x "$root/tests/shell/test-alpha.sh" ]]; then
+    skip "$name" "chmod -x has no effect on this filesystem"; return 0
+  fi
+  output="$(run_linter "$root")"; status=$?
+  if [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable (chmod +x tests/shell/test-alpha.sh): test-alpha'; then
+    pass "$name"
+  else
+    fail "$name" "status=$status output=$output"
+  fi
+}
+
+# Behavior: in a git checkout the index mode decides, even when the file on disk is executable (a Windows
+# checkout does not keep the bit), so mode 100644 fails (CC-709).
+# Steps: commit the fixture suite in a git fixture, set its index mode to 100644 with the file left as it
+# is on disk; assert the lint fails and names mode 100644.
+test_non_executable_suite_in_git_fails() {
+  local name="lint-test-suite-registry/non-executable-suite-in-git-fails" root output status
+  should_run "$name" || return 0
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; make_fixture "$root"
+  if ! { git -C "$root" init -q && git -C "$root" add -A \
+      && git -C "$root" -c user.email=t@e -c user.name=t commit -q -m f \
+      && git -C "$root" update-index --chmod=-x tests/shell/test-alpha.sh; }; then
+    fail "$name" "git fixture failed"; return 0
+  fi
+  output="$(run_linter "$root")"; status=$?
+  if [[ "$status" -ne 0 ]] \
+      && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable in git (mode 100644; git update-index --chmod=+x tests/shell/test-alpha.sh): test-alpha'; then
+    pass "$name"
+  else
+    fail "$name" "status=$status output=$output"
+  fi
+}
+
+# Behavior: a SKIP line a suite prints by hand fails (the harness never counts it, CC-709); the same
+# line marked "# suite-level skip" passes.
+# Steps: add a printf and an echo of a SKIP line, and a printf of $((SKIP - n)), to the fixture suite (the
+# first two fail, named by file:line; the variable does not); mark the two (passes).
+test_hand_written_skip_fails() {
+  local name="lint-test-suite-registry/hand-written-skip-fails" root output status
+  should_run "$name" || return 0
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; make_fixture "$root"
+  # Spelled S""KIP so this file does not hold the line it plants.
+  printf '%s\n' "printf '  S""KIP  case-a (no symlinks)\\n'" "echo '[S""KIP] case-b'" "printf '%s|%s' \"\$((S""KIP - n))\"" \
+    >> "$root/tests/shell/test-alpha.sh"
+  output="$(run_linter "$root")"; status=$?
+  if [[ "$status" -eq 0 ]] || ! grep -q "hand-written SKIP line .*: tests/shell/test-alpha.sh:3\$" <<<"$output" \
+      || ! grep -q "hand-written SKIP line .*: tests/shell/test-alpha.sh:4\$" <<<"$output" \
+      || grep -q "test-alpha.sh:5\$" <<<"$output"; then
+    fail "$name" "unmarked: status=$status output=$output"; return 0
+  fi
+  sed -i '3,4s/$/  # suite-level skip/' "$root/tests/shell/test-alpha.sh"
+  output="$(run_linter "$root")"; status=$?
+  if [[ "$status" -eq 0 ]]; then pass "$name"; else fail "$name" "marked: status=$status output=$output"; fi
 }
 
 test_real_registry_passes() {
@@ -228,6 +292,9 @@ test_unknown_ci_exemption_fails() {
 }
 
 test_real_registry_passes
+test_non_executable_suite_fails
+test_non_executable_suite_in_git_fails
+test_hand_written_skip_fails
 test_unregistered_test_file_fails
 test_missing_ci_coverage_fails_without_exemption
 test_ci_comment_does_not_count_as_coverage

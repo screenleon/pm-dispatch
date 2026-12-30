@@ -7,6 +7,10 @@ export LC_ALL=C.UTF-8
 # shellcheck source=tests/lib/test-harness.sh
 . "$SCRIPT_DIR/../lib/test-harness.sh"
 
+# These cases record skips on purpose and check th_summary's default behaviour, so the strict mode that
+# GitHub Actions on Linux turns on (CC-709) stays off here; case_harness_strict_skips sets it per probe.
+export PM_TEST_STRICT_SKIPS=0
+
 PASS_COUNT=0
 FAIL_COUNT=0
 TMP_ROOT="$(mktemp -d)"
@@ -325,6 +329,42 @@ case_harness_summary_counts_skips_exit_zero() {
   else
     fail_case "$name" "rc=$rc out=$(cat "$out")"
   fi
+}
+
+# Behavior: in strict mode (PM_TEST_STRICT_SKIPS=1, or GitHub Actions on Linux with it unset) an
+# unclassified skip() fails the suite and is listed, while a skip_platform host exclusion does not; outside
+# strict mode (unset off CI, GitHub Actions on Windows, or PM_TEST_STRICT_SKIPS=0 on Linux CI) a skip
+# alone still exits 0 (CC-709).
+# Steps: run a probe that records one skip_platform and one skip() under each setting; assert exit 1 and
+# the "unclassified skips" list naming only the skip() case when strict, exit 0 otherwise; a probe with
+# only skip_platform exits 0 even when strict.
+case_harness_strict_skips() {
+  local name="test-harness-strict-skips" out="$TMP_ROOT/strict.out" bad="" rc setting
+  _strict_probe() {
+    (
+      unset PM_TEST_CASE_SKIPS_FILE PM_TEST_STRICT_SKIPS GITHUB_ACTIONS RUNNER_OS
+      for setting in "$@"; do export "${setting?}"; done
+      th_init
+      pass "st-p"
+      skip_platform "st-w" "native Windows only"
+      [[ -n "${ONLY_PLATFORM:-}" ]] || skip "st-d" "dep absent"
+      th_summary
+    ) > "$out" 2>&1
+  }
+  rc=0; _strict_probe PM_TEST_STRICT_SKIPS=1 || rc=$?
+  { [[ "$rc" -eq 1 ]] && grep -q '^unclassified skips' "$out" && grep -qx '  st-d: dep absent' "$out" \
+      && ! grep -q '^  st-w' <(sed -n '/^unclassified skips/,$p' "$out"); } || bad+="explicit rc=$rc; "
+  rc=0; _strict_probe GITHUB_ACTIONS=true RUNNER_OS=Linux || rc=$?
+  { [[ "$rc" -eq 1 ]] && grep -q '^unclassified skips' "$out"; } || bad+="linux-ci rc=$rc; "
+  rc=0; ONLY_PLATFORM=1 _strict_probe PM_TEST_STRICT_SKIPS=1 || rc=$?
+  { [[ "$rc" -eq 0 ]] && ! grep -q 'unclassified skips' "$out"; } || bad+="platform-only rc=$rc; "
+  for setting in "" "GITHUB_ACTIONS=true RUNNER_OS=Windows" "GITHUB_ACTIONS=true RUNNER_OS=Linux PM_TEST_STRICT_SKIPS=0"; do
+    rc=0
+    # shellcheck disable=SC2086  # the setting is a list of NAME=value words
+    _strict_probe $setting || rc=$?
+    { [[ "$rc" -eq 0 ]] && ! grep -q 'unclassified skips' "$out"; } || bad+="off[$setting] rc=$rc; "
+  done
+  if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad out=$(cat "$out")"; fi
 }
 
 # Behavior: a skip does not mask a real failure -- exit stays 1.
@@ -887,6 +927,7 @@ case_harness_skip_without_reason_fails
 case_harness_capability_probes_match_the_platform
 case_harness_fail_with_one_argument_under_set_u
 case_harness_summary_counts_skips_exit_zero
+case_harness_strict_skips
 case_harness_skip_does_not_mask_failure
 case_harness_filter_only_skip_is_not_no_match
 case_harness_case_skips_file_gets_count

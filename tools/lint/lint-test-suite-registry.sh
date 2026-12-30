@@ -95,6 +95,31 @@ while IFS= read -r path; do
   [[ -n "${registered[$path]:-}" || -n "${excluded[$path]:-}" ]] || fail "unregistered test file: $path"
 done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.sh' -printf '%p\n' | LC_ALL=C sort)
 
+# A registered suite the runner cannot execute (CC-709). In a git checkout the index mode is the record,
+# since a Windows checkout does not keep the executable bit on disk; elsewhere the file's own bit is.
+in_git=0
+git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=1
+while IFS=$'\t' read -r name path; do
+  [[ -n "$path" && -f "$repo_root/$path" ]] || continue
+  mode=""
+  [[ "$in_git" -eq 1 ]] && mode="$(git -C "$repo_root" ls-files -s -- "$path" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+  if [[ -n "$mode" ]]; then
+    [[ "$mode" == 100755 ]] || fail "registered suite is not executable in git (mode $mode; git update-index --chmod=+x $path): $name"
+  elif [[ ! -x "$repo_root/$path" ]]; then
+    fail "registered suite is not executable (chmod +x $path): $name"
+  fi
+done < "$paths"
+
+# A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode
+# never see it (CC-709). Cases skip with skip, skip_platform or a th_require_* probe; a whole-suite skip
+# before any case runs carries the marker "# suite-level skip" on its line.
+# shellcheck disable=SC2016  # $ and ( in the pattern are regex characters, not expansions
+skip_print_re='(printf|echo)[^#]*(\\n|[^A-Za-z0-9_$({])SKIP([^A-Za-z0-9_]|$)'
+while IFS= read -r hit; do
+  fail "hand-written SKIP line (use skip, skip_platform or th_require_*; a whole-suite skip carries '# suite-level skip'): ${hit%%:*}:$(cut -d: -f2 <<<"$hit")"
+done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.sh' -print0 | LC_ALL=C sort -z \
+  | xargs -0 -r grep -nHE "$skip_print_re" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v '# suite-level skip' || true)
+
 for path in "${!excluded[@]}"; do
   [[ -f "$repo_root/$path" ]] || fail "excluded test file does not exist: $path"
   [[ -z "${registered[$path]:-}" ]] || fail "test cannot be both registered and excluded: $path"
