@@ -57,8 +57,11 @@ test_non_executable_suite_fails() {
     fail "$name" "file bit: status=$status output=$output"; return 0
   fi
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; make_fixture "$root"
-  git -C "$root" init -q && git -C "$root" add -A && git -C "$root" -c user.email=t@e -c user.name=t commit -q -m f \
-    && git -C "$root" update-index --chmod=-x tests/shell/test-alpha.sh || { fail "$name" "git fixture failed"; return 0; }
+  if ! { git -C "$root" init -q && git -C "$root" add -A \
+      && git -C "$root" -c user.email=t@e -c user.name=t commit -q -m f \
+      && git -C "$root" update-index --chmod=-x tests/shell/test-alpha.sh; }; then
+    fail "$name" "git fixture failed"; return 0
+  fi
   output="$(run_linter "$root")"; status=$?
   if [[ "$status" -ne 0 && -x "$root/tests/shell/test-alpha.sh" ]] \
       && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable in git (mode 100644; git update-index --chmod=+x tests/shell/test-alpha.sh): test-alpha'; then
