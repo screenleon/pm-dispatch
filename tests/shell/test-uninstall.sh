@@ -321,7 +321,7 @@ test_hooks_called() {
   local name="TC-08 hooks-called"
   _tu_needs_symlink "$name" || return 0
   if ! command -v jq >/dev/null 2>&1; then
-    printf 'SKIP: %s (jq not found)\n' "$name"
+    skip "$name" "jq not found"
     return
   fi
 

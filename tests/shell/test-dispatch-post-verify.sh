@@ -16,7 +16,7 @@ _DPV_PLATFORM="$(detect_platform)"
 _dpv_skip_win() {
   local name="$1" reason="$2"
   [[ "$_DPV_PLATFORM" == "windows" ]] || return 1
-  $LIST || printf 'SKIP: %s (%s)\n' "$name" "$reason"
+  $LIST || skip_platform "$name" "$reason"
   return 0
 }
 

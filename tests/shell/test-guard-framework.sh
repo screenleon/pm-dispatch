@@ -380,7 +380,7 @@ test_to_posix_cygpath_unavailable() {
   local name="g_to_posix_path: drive-letter + no cygpath -> rc 2"
   should_run "$name" || return 0
   if command -v cygpath >/dev/null 2>&1; then
-    $LIST || printf '  SKIP  %s (host has cygpath)\n' "$name"
+    $LIST || skip_platform "$name" "host has cygpath"
     return 0
   fi
   local status=0

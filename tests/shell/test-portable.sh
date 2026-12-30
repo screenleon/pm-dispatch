@@ -157,7 +157,7 @@ case_mkdir_lock_contention() {
   local fifo_ready="$tmp_root/lock-contention.ready"
   local fifo_release="$tmp_root/lock-contention.release"
   if ! mkfifo "$fifo_ready" 2>/dev/null || ! mkfifo "$fifo_release" 2>/dev/null; then
-    printf 'SKIP: %s (mkfifo unavailable on this platform)\n' "$name"
+    skip "$name" "mkfifo unavailable on this platform"
     rm -f "$fifo_ready" "$fifo_release"
     return
   fi
@@ -1034,7 +1034,7 @@ case_realpath_m_symlink_resolves() {
   # Windows without Developer Mode). The helper enables the MSYS native-link
   # mode on Windows; Linux/macOS/WSL retain normal ln semantics.
   if [[ ! -L "$root/link" ]]; then
-    printf 'SKIP: %s (ln -s did not create a symlink on this platform)\n' "$name"
+    skip "$name" "ln -s did not create a symlink on this platform"
     return
   fi
   local got
@@ -1816,11 +1816,11 @@ case_link_or_copy_receipt_json_round_trip() {
   # or as a separator), so this fixture cannot exist on native Windows.
   # Skip rather than let file creation fail under `set -e` mid-suite.
   if ! printf 'old\n' > "$src" 2>/dev/null || [[ ! -f "$src" ]]; then
-    printf 'SKIP: %s (host filesystem rejects quote/backslash/newline bytes in a filename)\n' "$name"
+    skip "$name" "host filesystem rejects quote/backslash/newline bytes in a filename"
     return
   fi
   if ! printf 'old\n' > "$dst" 2>/dev/null || [[ ! -f "$dst" ]]; then
-    printf 'SKIP: %s (host filesystem rejects quote/backslash/newline bytes in a filename)\n' "$name"
+    skip "$name" "host filesystem rejects quote/backslash/newline bytes in a filename"
     return
   fi
   old_sha="$(_portable_sha256_path "$dst")"
@@ -2139,12 +2139,12 @@ case_portable_directory_digest_is_canonical() {
   printf 'x\n' > "$exec_probe"
   chmod +x "$exec_probe"
   if [[ ! -x "$exec_probe" ]]; then
-    printf 'SKIP: %s (host filesystem does not track a per-file executable bit)\n' "$name"
+    skip "$name" "host filesystem does not track a per-file executable bit"
     return
   fi
   chmod -x "$exec_probe"
   if [[ -x "$exec_probe" ]]; then
-    printf 'SKIP: %s (host filesystem does not track a per-file executable bit)\n' "$name"
+    skip "$name" "host filesystem does not track a per-file executable bit"
     return
   fi
 

@@ -42,7 +42,7 @@ rm -f "$tmp_root/.symlink-probe" "$tmp_root/.symlink-probe-target" 2>/dev/null |
 _tpg_needs_symlink() {
   local name="$1"
   [[ "$_TPG_CAN_SYMLINK" == "1" ]] && return 0
-  $LIST || printf 'SKIP: %s (no real symlink support on this platform)\n' "$name"
+  $LIST || skip "$name" "no real symlink support on this platform"
   return 1
 }
 

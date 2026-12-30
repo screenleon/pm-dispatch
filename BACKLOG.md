@@ -151,7 +151,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-706 | 🟢 someday | **[`mkdir_lock` 的 reclaimdir 只看 `mkdir` 的回傳值：在 uutils `mkdir`（Ubuntu 26.04 預設）上，兩個同時回收過期鎖的行程可能都進入 fence]** 比照 CC-705，fence 以 `mkdir` 後的 noclobber 檔案決定歸屬。主鎖已有 owner 選舉，不受影響。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-707 | ✅ closed 2026-12-30 | **[git 拒絕這個 repo 時（例如 Codex 沙盒帳號遇到 `detected dubious ownership`），pmctl 默默改用 `projects/global` 分區，不說 git 的錯誤]** `_sw_project_key` 吞掉 `git rev-parse` 的 stderr 並回 `global`；`pmctl worktree create` 用它算出 `.../projects/global/worktrees/checkouts/<slug>`，失敗時只看到後面的 `git worktree add failed`。認不出 repo 時應直接停下並印出 git 的錯誤。 | ops/portability | 2026-12-14 | feedback:2026-12-14 | P3 | hygiene |
 | CC-708 | ✅ closed 2026-12-29 | **[mawk 下 `pmctl memory doctor` 輸出把每個位元組都跳脫，`lint-readme-surface-lists` 報假問題]** `pmctl-memory.sh` 的 `_mem_json_esc`、`_mem_human_safe` 用了 gawk 才有的十六進位常數（mawk 把 `0x20` 讀成 `"0"`）；lint 的 `/^#{2,3} /` 在 mawk 1.3.4-20240123 只認得 `##`。常數改十進位、正則改 `/^###? /`，加 lint 擋這兩種寫法，CI 用 mawk 跑相關案例。 | ops/portability | 2026-12-27 | feedback:2026-12-27 pr:#808 | P2 | hygiene |
-| CC-709 | 🟢 someday | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
+| CC-709 | ✅ closed 2026-12-30 | **[CI 抓不到：suite 以 100644 提交、原生 Windows 專用案例在其他平台用 `skip` 不是 `skip_platform`]** v0.11.0 各碰到 4 處，要到完整 runner 或 release-verify 才看得到。`lint-test-suite-registry.sh` 要求 `tests/shell/test-*.sh` 為 100755；Linux CI 遇到未分類的案例略過就失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
@@ -2881,13 +2881,17 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **See**: PR #808；[[CC-717]]。
 
-## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 🟢 someday
+## CC-709 — CI 擋下沒有執行權限的 suite 與未標平台的略過 ✅ 2026-12-30
 
 **Problem**：test-context-index-plan、test-context-query-batch、test-pmctl-time、test-state-hot-path 是 100644；test-guards、test-run-tests-in-wsl、test-pmctl-memory 共 4 處 Windows 專用略過沒用 skip_platform。release 分支已修，本單防再發生。
 
 **Requirement**：registry lint 檢查 100755；Linux CI 遇未分類略過即失敗。
 
 **Done-when**：改回 100644 或 skip 時 CI 會失敗。
+
+**結果（2026-12-30）**：`lint-test-suite-registry` 要求登記的 suite 在 git 是 100755（不在 git 時看檔案的執行位元），並擋下 suite 自己印的 `SKIP` 行（整個 suite 略過的行標 `# suite-level skip`）。盤點時找到 30 處自己印 `SKIP` 的案例，harness 沒有計數，`test-guards` 缺 perl 時三個 rate-limit 案例甚至是直接回傳、看起來像通過；全部改用 `skip`／`skip_platform`。`th_summary` 在 GitHub Actions 的 Linux runner 上遇到未分類的 `skip` 會失敗並列出案例（`PM_TEST_STRICT_SKIPS=1`／`0` 可覆寫）。改動前一次 CI 的 Linux job 共 30 個略過，除了 `test-test-harness` 自己的測試，都是 `skip_platform` 或這次改寫的 Windows 專用案例。
+
+**See**: `docs/test-runner-contract.md`；[[CC-641]]。
 
 ## CC-710 — `doctor.sh` 在 Claude Code 沒登入時仍報已登入 ✅ 2026-12-29
 

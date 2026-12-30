@@ -81,7 +81,7 @@ _TI_JQ_DIR="$(dirname "$(type -P jq 2>/dev/null)" 2>/dev/null || true)"
 _ti_skip_win() {
   local name="$1" reason="$2"
   _ti_is_windows || return 1
-  $LIST || printf 'SKIP: %s (%s)\n' "$name" "$reason"
+  $LIST || skip_platform "$name" "$reason"
   return 0
 }
 
@@ -374,10 +374,10 @@ run_install_case "scripts-absent-real-run" script-absent 0
 # platform does not implement; junction/copy paths are exercised by the
 # absent/correct/real-dir cases above and the manifest mode tests below.
 if _ti_is_windows; then
-  $LIST || printf 'SKIP: pm-wrong-symlink-real-run (POSIX symlink semantics; Windows uses junctions)\n'
-  $LIST || printf 'SKIP: pm-real-dir-dry-run (POSIX detects real-dir conflict in dry-run; Windows junction dry-run does not)\n'
-  $LIST || printf 'SKIP: scripts-correct-symlink-idempotent (POSIX symlink semantics; Windows uses copy)\n'
-  $LIST || printf 'SKIP: scripts-wrong-symlink-real-run (POSIX symlink semantics; Windows uses copy)\n'
+  $LIST || skip_platform pm-wrong-symlink-real-run "POSIX symlink semantics; Windows uses junctions"
+  $LIST || skip_platform pm-real-dir-dry-run "POSIX detects real-dir conflict in dry-run; Windows junction dry-run does not"
+  $LIST || skip_platform scripts-correct-symlink-idempotent "POSIX symlink semantics; Windows uses copy"
+  $LIST || skip_platform scripts-wrong-symlink-real-run "POSIX symlink semantics; Windows uses copy"
 else
   run_install_case "pm-wrong-symlink-real-run" wrong-symlink 1
   run_install_case "pm-real-dir-dry-run" real-dir 1 --dry-run
@@ -4336,7 +4336,7 @@ test_install_hooks_msys_native_jq_boundary() {
   mkdir -p "$home" "$fake_bin"
   real_jq="$(type -P jq)"
   if ! ln -s "$REPO_ROOT" "$spaced" 2>/dev/null; then
-    printf 'SKIP: %s (no directory symlink support here)\n' "$name"
+    skip "$name" "no directory symlink support here"
     return 0
   fi
   # Fake jq: emulate a native (Windows) jq.exe under MSYS argument path conversion,
@@ -5008,7 +5008,7 @@ STUB
 test_state_root_private_dir_has_no_creation_window() {
   local name="state-root-private-dir-has-no-creation-window"
   should_run "$name" || return 0
-  if ! _ti_is_windows; then $LIST || printf 'SKIP: %s (native Windows ACL semantics only)\n' "$name"; return 0; fi
+  if ! _ti_is_windows; then skip_platform "$name" "native Windows ACL semantics only"; return 0; fi
   local base="$tmp_root/$name" bin="$tmp_root/$name/bin" why="" sys acl acl2 ps
   sys="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32"; ps="$sys/WindowsPowerShell/v1.0/powershell.exe"
   mkdir -p "$bin" "$base/parent" "$base/junction-target"

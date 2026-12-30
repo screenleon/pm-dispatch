@@ -538,7 +538,7 @@ if [[ "$RV_NATIVE_WINDOWS" -eq 1 ]]; then
   # runner's sink by hand, as th_summary does. Without it a run that executed one
   # case of the suite would be recorded as an authoritative pass.
   [[ -z "${PM_TEST_CASE_SKIPS_FILE:-}" ]] || printf '1\n' >> "$PM_TEST_CASE_SKIPS_FILE" || exit 3
-  printf 'SKIP: test-release-verify (the other cases run release-verify.sh, which refuses on native Windows; run them in WSL2)\n'
+  printf 'SKIP: test-release-verify (the other cases run release-verify.sh, which refuses on native Windows; run them in WSL2)\n'  # suite-level skip
   printf '\n%d passed, %d failed, 1 skipped\n' "$PASSED" "$FAILED"
   [[ "$FAILED" -eq 0 ]]
   exit

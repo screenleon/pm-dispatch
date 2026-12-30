@@ -696,7 +696,7 @@ run_case() {
 
 _PGP_PLATFORM="$(detect_platform)"
 if [[ "$_PGP_PLATFORM" == "windows" ]]; then
-  printf 'SKIP: test-pr-gate-profile (Windows: ln -sf system binary stubs not supported on MSYS)\n'
+  printf 'SKIP: test-pr-gate-profile (Windows: ln -sf system binary stubs not supported on MSYS)\n'  # suite-level skip
   th_summary
   exit 0
 fi

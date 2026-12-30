@@ -504,7 +504,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "HOME=$_pm_sym_fake_home" "$PMHOOK" \
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_sym_fake_home/.claude/projects/test-proj/memory/escape.md\"}}"
   else
-    $LIST || printf '  SKIP  pm: file-symlink escape test (symlink creation unsupported)\n'
+    $LIST || skip "pm: file-symlink escape test" "symlink creation unsupported"
   fi
   rm -f "$_pm_file_sym_target" "$_pm_file_sym_link"
   unset _pm_file_sym_target _pm_file_sym_link
@@ -519,7 +519,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "HOME=$_pm_sym_fake_home" "$PMHOOK" \
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_sym_fake_home/.claude/projects/test-proj/memory/linkdir/escape.md\"}}"
   else
-    $LIST || printf '  SKIP  pm: nested dir symlink escape test (symlink creation unsupported)\n'
+    $LIST || skip "pm: nested dir symlink escape test" "symlink creation unsupported"
   fi
   rm -rf "$_pm_nest_outside" "$_pm_nest_linkdir"
   unset _pm_nest_outside _pm_nest_linkdir
@@ -537,7 +537,7 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_cross_ruleA_home/.claude/projects/test-proj/memory/escape.md\"}}" \
       "outside direct-write handoff zones"
   else
-    $LIST || printf '  SKIP  pm: cross-rule Rule A escape test (symlink creation unsupported)\n'
+    $LIST || skip "pm: cross-rule Rule A escape test" "symlink creation unsupported"
   fi
   rm -rf "$_pm_cross_ruleA_dir" "$_pm_cross_ruleA_home"
   unset _pm_cross_ruleA_dir _pm_cross_ruleA_home
@@ -554,12 +554,12 @@ if [[ -L "$_pm_sym_fake_home/.claude/projects/test-proj/memory" ]]; then
       "{\"agent_type\":\"project-pm\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_pm_cross_ruleB_home/.claude/projects/test-proj/memory/CC-99999-test.md\"}}" \
       "outside direct-write handoff zones"
   else
-    $LIST || printf '  SKIP  pm: cross-rule Rule B escape test (symlink creation unsupported)\n'
+    $LIST || skip "pm: cross-rule Rule B escape test" "symlink creation unsupported"
   fi
   rm -rf "$_pm_cross_ruleB_home"
   unset _pm_cross_ruleB_home
 else
-  $LIST || printf '  SKIP  pm: symlink tests (symlink creation unsupported)\n'
+  $LIST || skip "pm: symlink tests" "symlink creation unsupported"
 fi
 rm -rf "$_pm_sym_fake_home" "$_pm_sym_real"
 unset _pm_sym_fake_home _pm_sym_real
@@ -707,7 +707,7 @@ if [[ -L "$_exw_symlink_brief" ]]; then
   run_case_env "exw: Write to existing symlink /tmp/brief-*.md → deny" 2 "PM_GUARD_CHECK_CLI=1" "$EXWHOOK" \
     "{\"agent_type\":\"codex-executor\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_exw_symlink_brief\"}}"
 else
-  $LIST || printf '  SKIP  exw: Write to existing symlink /tmp/brief-*.md → deny (no real symlink support)\n'
+  $LIST || skip "exw: Write to existing symlink /tmp/brief-*.md → deny" "no real symlink support"
 fi
 rm -f "$_exw_symlink_brief" "$_exw_symlink_target"
 unset _exw_symlink_target _exw_symlink_brief
@@ -849,7 +849,7 @@ if [[ -L "$_rw_symlink_out" ]]; then
   run_case "rw: Write to existing symlink in .gate-results/ → deny" 2 "$RWHOOK" \
     "{\"agent_type\":\"critic\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$_rw_symlink_out\"}}"
 else
-  $LIST || printf '  SKIP  rw: Write to existing symlink in .gate-results/ → deny (no real symlink support)\n'
+  $LIST || skip "rw: Write to existing symlink in .gate-results/ → deny" "no real symlink support"
 fi
 rm -f "$_rw_symlink_out" "$_rw_symlink_target"
 unset _rw_symlink_target _rw_symlink_out
@@ -1135,7 +1135,6 @@ _set_mtime_secs_ago() {
   if command -v perl >/dev/null 2>&1; then
     perl -e 'utime(time()-$ARGV[0], time()-$ARGV[0], $ARGV[1])' "$secs" "$file"
   else
-    printf 'SKIP: _set_mtime_secs_ago requires perl\n' >&2
     return 1
   fi
 }
@@ -1368,7 +1367,7 @@ _hook_startup_cleans_stale_rate_tmp() {
   rl_home="$(mktemp -d)"
   stale_file="$rl_home/.rate-limits.json.tmp.STALE"
   touch "$stale_file"
-  _set_mtime_secs_ago "$stale_file" 7200 || { rm -rf "$rl_home"; return 0; }
+  _set_mtime_secs_ago "$stale_file" 7200 || { skip "$name" "perl is not installed (sets the file's mtime)"; rm -rf "$rl_home"; return 0; }
   printf '' | CLAUDE_CONFIG_DIR="$rl_home" "$RL_HOOK" 2>/dev/null
   status=$?
   if [[ "$status" == "0" && ! -e "$stale_file" ]]; then
@@ -1423,7 +1422,7 @@ _hook_startup_cleans_61min_rate_tmp() {
   rl_home="$(mktemp -d)"
   stale_file="$rl_home/.rate-limits.json.tmp.TEST61"
   touch "$stale_file"
-  _set_mtime_secs_ago "$stale_file" 3660 || { rm -rf "$rl_home"; return 0; }
+  _set_mtime_secs_ago "$stale_file" 3660 || { skip "$name" "perl is not installed (sets the file's mtime)"; rm -rf "$rl_home"; return 0; }
   printf '' | CLAUDE_CONFIG_DIR="$rl_home" "$RL_HOOK" 2>/dev/null
   status=$?
   if [[ "$status" == "0" && ! -e "$stale_file" ]]; then
@@ -1451,7 +1450,7 @@ _hook_startup_preserves_59min_rate_tmp() {
   rl_home="$(mktemp -d)"
   fresh_file="$rl_home/.rate-limits.json.tmp.TEST59"
   touch "$fresh_file"
-  _set_mtime_secs_ago "$fresh_file" 3540 || { rm -rf "$rl_home"; return 0; }
+  _set_mtime_secs_ago "$fresh_file" 3540 || { skip "$name" "perl is not installed (sets the file's mtime)"; rm -rf "$rl_home"; return 0; }
   printf '' | CLAUDE_CONFIG_DIR="$rl_home" "$RL_HOOK" 2>/dev/null
   status=$?
   if [[ "$status" == "0" && -e "$fresh_file" ]]; then

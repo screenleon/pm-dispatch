@@ -45,7 +45,7 @@ rm -f "$tmp_root/.symlink-probe" "$tmp_root/.symlink-probe-target" 2>/dev/null |
 _td_needs_symlink() {
   local name="$1"
   [[ "$_TD_CAN_SYMLINK" == "1" ]] && return 0
-  $LIST || printf 'SKIP: %s (no real symlink support; pmctl symlink unavailable)\n' "$name"
+  $LIST || skip "$name" "no real symlink support; pmctl symlink unavailable"
   return 1
 }
 
@@ -62,7 +62,7 @@ rm -f "$tmp_root/.chmodx-probe" 2>/dev/null || true
 _td_needs_chmod_x() {
   local name="$1"
   [[ "$_TD_CHMOD_X_WORKS" == "1" ]] && return 0
-  $LIST || printf 'SKIP: %s (chmod -x not enforced on this platform)\n' "$name"
+  $LIST || skip "$name" "chmod -x not enforced on this platform"
   return 1
 }
 
@@ -3470,7 +3470,7 @@ case_doctor_unsafe_state_root_fails_with_remedy() {
 case_doctor_absent_state_root_inheriting_grant_fails() {
   local name="doctor-absent-state-root-inheriting-grant-fails"
   should_run "$name" || return 0
-  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) $LIST || printf 'SKIP: %s (native Windows inheritance semantics only)\n' "$name"; return 0 ;; esac
+  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) skip_platform "$name" "native Windows inheritance semantics only"; return 0 ;; esac
   local parent="$tmp_root/absent-doctor-parent" store out status=0
   _td_private_state_root "$parent" || { fail "$name" "could not create the parent"; return 0; }
   MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$parent")" /grant '*S-1-1-0:(OI)(CI)M' >/dev/null || { fail "$name" "could not grant the parent"; return 0; }

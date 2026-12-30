@@ -22,7 +22,7 @@ unset PM_MEMORY_DIR PM_CFG_MEMORY_DIR PM_CFG_MEMORY_DIR_INVALID PM_CFG_MEMORY_CO
 
 # Skip all tests if sqlite3 is not available (rare but possible on stripped envs)
 if ! command -v sqlite3 >/dev/null 2>&1; then
-  printf 'SKIP test-pmctl-context: sqlite3 not on PATH\n'
+  printf 'SKIP test-pmctl-context: sqlite3 not on PATH\n'  # suite-level skip
   exit 0
 fi
 
