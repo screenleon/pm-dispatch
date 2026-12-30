@@ -2976,6 +2976,6 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：模擬 `.git` 不可寫的回歸測試看到提示；不影響其他失敗的訊息。
 
-**結果（2026-12-30）**：`git worktree add` 失敗且訊息含 `Permission denied`、`Read-only file system`、`Operation not permitted` 或 `Access is denied` 時，`create` 在 git 的訊息之後印出 repo 的 git 目錄路徑、「在沙盒外建立 worktree」與 Pattern 4；其他失敗只印 git 的訊息。沒有偵測「是否在 Codex 沙盒內」，只看 git 的錯誤。測試：`case_create_names_a_read_only_git_directory`（模擬 `cannot lock ref ... Permission denied` 與 `invalid reference` 兩種）。兩份文件同步提到這個提示。
+**結果（2026-12-30）**：`git worktree add` 失敗、訊息提到 repo 的 git 目錄（含 `.git/` 或其絕對路徑），而且含 `Permission denied`、`Read-only file system`、`Operation not permitted`、`Access is denied` 或 git 不附原因的 `unable to create directory for`（新的分支前綴）時，`create` 在 git 的訊息之後印出 repo 的 git 目錄路徑、「在沙盒外建立 worktree」與 Pattern 4。權限錯誤落在其他路徑（例如 `--path` 不可寫）時改為提示檢查 checkout 位置；其他失敗只印 git 的訊息。#812 的 gate（`gate-20261230-044824-92cff4`）在 WSL 用真實 git 驗證 dubious ownership 的訊息，並找出新前綴與 `--path` 兩種情況，已補上。沒有偵測「是否在 Codex 沙盒內」，只看 git 的錯誤。測試：`case_create_names_a_read_only_git_directory`（模擬 `cannot lock ref ... Permission denied` 與 `invalid reference` 兩種）。兩份文件同步提到這個提示。
 
 **See**: #720；[[CC-707]]。

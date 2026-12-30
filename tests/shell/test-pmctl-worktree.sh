@@ -765,11 +765,15 @@ case_create_stops_when_git_refuses_the_repository() {
 case_create_names_a_read_only_git_directory() {
   # behavior: when `git worktree add` fails because git cannot write the repository's .git (a sandbox that
   #   keeps .git read-only, #720), create prints git's message, then says the worktree has to be created
-  #   outside the sandbox and points at Pattern 4; any other failure gets git's message without that hint
-  #   (CC-718)
-  # Steps: with a shim failing `worktree add` with git's "cannot lock ref ... Permission denied", run create
-  #   (exit 1, git's text, the hint with the repository's .git path); with "invalid reference", run it again
-  #   (exit 1, git's text, no hint); neither leaves a manifest entry
+  #   outside the sandbox and points at Pattern 4. That includes git's reasonless "unable to create directory
+  #   for .git/refs/heads/<prefix>/..." for a new branch prefix. A refusal on another path (an unwritable
+  #   checkout location) points at the checkout location instead, and any other failure gets git's message
+  #   alone (CC-718)
+  # Steps: with a shim failing `worktree add`, run create with git's "cannot lock ref ... Permission denied"
+  #   (exit 1, git's text, the hint with the repository's .git path), with "unable to create directory for
+  #   .git/refs/heads/fix/new" (the hint), with --path and "could not create leading directories of
+  #   '<path>/.git': Permission denied" (the checkout-location line, no sandbox hint) and with "invalid reference" (git's
+  #   text only); none leaves a manifest entry
   local name="worktree create: a git directory git cannot write gets the outside-the-sandbox hint"
   should_run "$name" || return 0
   local store work bin err real_git status=0
@@ -786,9 +790,26 @@ case_create_names_a_read_only_git_directory() {
     return
   fi
   status=0
+  SHIM_ADD_ERR="fatal: unable to create directory for .git/refs/heads/fix/new" \
+    REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create fix/new --cd "$work" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -ne 1 ]] || ! grep -q 'unable to create directory for' "$err" || ! grep -q 'outside the sandbox' "$err"; then
+    fail "$name" "new ref prefix: status=$status err=$(<"$err")"
+    return
+  fi
+  status=0
+  SHIM_ADD_ERR="fatal: could not create leading directories of '$tmp_root/locked/feat-ro/.git': Permission denied" \
+    REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/ro --cd "$work" \
+    --path "$tmp_root/locked/feat-ro" > /dev/null 2> "$err" || status=$?
+  if [[ "$status" -ne 1 ]] || ! grep -q 'could not create leading directories' "$err" || grep -q 'outside the sandbox' "$err" \
+      || ! grep -q 'checkout location' "$err"; then
+    fail "$name" "checkout location: status=$status err=$(<"$err")"
+    return
+  fi
+  status=0
   SHIM_ADD_ERR="fatal: invalid reference: nope" \
     REAL_GIT="$real_git" PATH="$bin:$PATH" PM_DISPATCH_STATE_ROOT="$store" "$PMCTL" worktree create feat/ro --cd "$work" > /dev/null 2> "$err" || status=$?
   if [[ "$status" -eq 1 ]] && grep -q 'invalid reference' "$err" && ! grep -q 'outside the sandbox' "$err" \
+      && ! grep -q 'checkout location' "$err" \
       && [[ "$(wt_list_json "$store" "$work" | jq 'length')" -eq 0 ]]; then
     pass "$name"
   else

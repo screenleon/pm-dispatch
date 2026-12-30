@@ -355,7 +355,7 @@ pmctl_worktree_create() {
   [[ -z "$add_out" ]] || printf '%s\n' "$add_out" >&2
   if [[ "$add_status" -ne 0 ]]; then
     printf 'pmctl worktree create: git worktree add failed\n' >&2
-    _pmctl_worktree_add_failure_hint "$work_dir" "$add_out"
+    _pmctl_worktree_add_failure_hint "$work_dir" "$wt_path" "$add_out"
     return 1
   fi
 
@@ -453,20 +453,32 @@ _pmctl_worktree_check_repo() {
   return 1
 }
 
-# _pmctl_worktree_add_failure_hint <work_dir> <git's message>
+# _pmctl_worktree_add_failure_hint <work_dir> <checkout path> <git's message>
 #
 # git's message was already printed. When git could not write the repository's .git (a sandbox that keeps
 # .git read-only, such as Codex's, #720), say so: a linked worktree keeps its git directory under the main
-# repository's .git, so it can neither be created nor committed to from inside such a sandbox.
+# repository's .git, so it can neither be created nor committed to from inside such a sandbox. The message
+# names the git directory when that is what failed: a lock or ref under it refused, or a ref directory git
+# could not make (git adds no reason to that one). A refusal that names some other path, such as an
+# unwritable checkout location, gets a pointer at the checkout path instead.
 _pmctl_worktree_add_failure_hint() {
-  local work_dir="$1" git_msg="$2" common_dir=""
+  local work_dir="$1" wt_path="$2" git_msg="$3" common_dir="" denied=0 in_git_dir=0
   case "$git_msg" in
-    *"Permission denied"*|*"Read-only file system"*|*"Operation not permitted"*|*"Access is denied"*) ;;
-    *) return 0 ;;
+    *"Permission denied"*|*"Read-only file system"*|*"Operation not permitted"*|*"Access is denied"*) denied=1 ;;
   esac
   common_dir="$(git -C "$work_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
     || git -C "$work_dir" rev-parse --git-common-dir 2>/dev/null || true)"
-  printf "pmctl worktree create: git could not write the repository's git directory%s. Inside a sandbox that keeps .git read-only, such as Codex's, a worktree can be neither created nor committed to, because its git data lives under the main repository's .git. Create the worktree outside the sandbox (an ordinary terminal) and commit from there; see docs/sandbox-limitations.md, Pattern 4.\n" "${common_dir:+ ($common_dir)}" >&2
+  # ".git/" with the slash: git names the checkout's own ".git" file, with none, when it cannot make the
+  # checkout directory.
+  case "$git_msg" in
+    *".git/"*|*".git\\"*) in_git_dir=1 ;;
+  esac
+  [[ -n "$common_dir" && "$git_msg" == *"$common_dir"* ]] && in_git_dir=1
+  if [[ "$in_git_dir" -eq 1 ]] && { [[ "$denied" -eq 1 ]] || [[ "$git_msg" == *"unable to create directory for"* ]]; }; then
+    printf "pmctl worktree create: git could not write the repository's git directory%s. Inside a sandbox that keeps .git read-only, such as Codex's, a worktree can be neither created nor committed to, because its git data lives under the main repository's .git. Create the worktree outside the sandbox (an ordinary terminal) and commit from there; see docs/sandbox-limitations.md, Pattern 4.\n" "${common_dir:+ ($common_dir)}" >&2
+  elif [[ "$denied" -eq 1 ]]; then
+    printf 'pmctl worktree create: git was refused write access to a path outside the repository'"'"'s git directory; check that you can write to the checkout location %s (--path or PMCTL_WORKTREE_ROOT choose it).\n' "$wt_path" >&2
+  fi
 }
 
 # _pmctl_worktree_remove_failure_hint <work_dir> <path> <git's message>
