@@ -2969,7 +2969,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：有一份真實資料的比例報告；`rule_candidate` 能被 reviewer 填寫並在 stats 聚合；至少一個重複類別被轉成確定性檢查並記錄來源。
 
-**進度（2026-12-30）**：(a) 的分組已加：`gate stats --json` 多了 `by_tier_reviewer.<tier>.<reviewer>`，文字報告列出每個 tier、每位 reviewer 的 `with-findings`。真實 state store 的比例報告待在維護者的 WSL 上跑。
+**進度（2026-12-30）**：(a) 的分組已加：`gate stats --json` 多了 `by_tier_reviewer.<tier>.<reviewer>`，文字報告列出每個 tier、每位 reviewer 的 `with-findings`。真實 state store 的比例（#814 留言，380 個完整 gate）：critic、qa-tester 有發現的 gate 約 47% 到 59%，risk-reviewer 在 full 34%，security-reviewer 15% 到 17% 但多為 high，architecture-reviewer 在 standard 11%。移出 standard 預設名單前查到：升到 standard 的 signal（medium-change、binary-change、cross-boundary、public-contract-path、brief-architecture-minor）本身都要求 architecture-reviewer，預設名單幾乎不影響派遣。所以先加 `by_reviewer_source`：依派遣原因（consumer policy、signal、explicit、tier default）分開統計，看是哪個 signal 派了它卻少有發現，再決定要不要改政策。
 
 **See**: [[CC-685]]（gate 耗時）、`docs/review-model.md`、`docs/CONCEPTS.md`（把反覆出現的「不該那樣做」寫成 hook）。
 

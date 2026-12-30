@@ -127,7 +127,26 @@ pmctl_gate_stats_live_row_program() {
         protocol: $protocol_tally,
         repo_key: ($a.subject.repository.key // null),
         base_commit: ($a.subject.base.commit // null),
-        created_at: $created
+        created_at: $created,
+        # Why each dispatched reviewer sat in the gate (CC-716): the consumer
+        # policy or the signals that required it, else "explicit" when the
+        # caller named the reviewers, else "tier-default". null when the
+        # sidecar holds no resolved reviewer list (frozen rows, older runs).
+        reviewer_sources: (
+          if ($a | type) == "object" and ($a.policy | type) == "object"
+             and ($a.policy.resolved.reviewers | type) == "array"
+          then ($a.policy) as $p
+            | ([ ($p.matched_signals // [])[]
+                 | {label: (if .id == "consumer-policy"
+                            then "consumer:" + ((.matches // [])[0] // "unknown")
+                            else "signal:" + (.id // "unknown") end),
+                    revs: (.required_reviewers // [])} ]) as $sig
+            | reduce $p.resolved.reviewers[] as $rev ({};
+                ([ $sig[] | select(.revs | index($rev)) | .label ] | unique) as $l
+                | .[$rev] = (if ($l | length) > 0 then $l
+                             elif $p.request.reviewers != null then ["explicit"]
+                             else ["tier-default"] end))
+          else null end)
       }
 JQ
 }
@@ -363,6 +382,32 @@ pmctl_gate_stats_aggregate_program() {
           $ok | group_by(.tier // "unknown")
           | map({key: (.[0].tier // "unknown"), value: reviewer_stats})
           | from_entries),
+        # Participation split by why the reviewer was dispatched, so a policy
+        # signal that keeps pulling in a reviewer who finds little can be named
+        # (CC-716). A reviewer required by two signals in one gate counts under
+        # both, so the sources of one reviewer can add up to more than its runs.
+        # Only gates whose sidecar records the resolved reviewers count; the
+        # others are in reviewer_sources_recorded.missing.
+        by_reviewer_source: (
+          [ $ok[] | select(.reviewer_sources != null) as $r
+            | $r.reviewer_sources | to_entries[]
+            | select($r.reviewers[.key] != null)
+            | .key as $rev | .value[] as $src
+            | {src: $src,
+               row: ($r
+                 | .reviewers = {($rev): $r.reviewers[$rev]}
+                 | .findings_by_severity = (
+                     if (.findings_by_severity | type) == "array"
+                     then [ .findings_by_severity[] | select(.reviewer == $rev) ]
+                     else .findings_by_severity end))} ]
+          | group_by(.src)
+          | map({key: .[0].src, value: (map(.row) | reviewer_stats)})
+          | reduce .[] as $e ({};
+              reduce ($e.value | to_entries[]) as $rv (.; .[$rv.key][$e.key] = $rv.value))),
+        reviewer_sources_recorded: {
+          gates: ($ok | map(select(.reviewer_sources != null)) | length),
+          missing: ($ok | map(select(.reviewer_sources == null)) | length)
+        },
         protocol_failures: (
           reduce ($rows[] | select(.protocol != null and (.protocol | length) > 0)) as $r
             ({accepted: 0, "retryable-failure": 0, other: 0, reasons: {}};
@@ -421,6 +466,12 @@ pmctl_gate_stats_render_text() {
     ([.by_tier_reviewer // {} | to_entries[] | .key as $t | .value | to_entries[]
       | (.value.participation // {}) as $p
       | "  \($t)  \(.key)  runs=\($p.runs // 0)  with-findings=\($p.runs_with_findings // 0)/\($p.finding_evidence_runs // 0)"]
+      | if length == 0 then "  (none)" else join("\n") end),
+    "",
+    "reviewers by dispatch reason  (\(.reviewer_sources_recorded.gates // 0) gates record it, \(.reviewer_sources_recorded.missing // 0) do not)",
+    ([.by_reviewer_source // {} | to_entries[] | .key as $rev | .value | to_entries[]
+      | (.value.participation // {}) as $p
+      | "  \($rev)  \(.key)  runs=\($p.runs // 0)  with-findings=\($p.runs_with_findings // 0)/\($p.finding_evidence_runs // 0)"]
       | if length == 0 then "  (none)" else join("\n") end),
     "",
     # Text mode caps the protocol-reason list to the five most common; --json
