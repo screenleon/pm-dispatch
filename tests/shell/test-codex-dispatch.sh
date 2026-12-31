@@ -1488,11 +1488,13 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
 #   back to the tier pin instead of an unsafe stale list. A find error while
 #   checking permissions counts as unsafe.
 # Steps: in a fresh cache directory each time, plant a list claiming gpt-50-sol
-#   and run --model sol: (a) directory mode 757 (others, not group, can
-#   write); (b) cache file is a symlink to the planted list; (c) cache file mode 664 in a 755 directory; (d) directory
-#   775, planted list over a day old, and the codex query fails; (e) directory
-#   755 with a find shim that fails whenever asked about permissions. Assert
-#   gpt-50-sol is never picked and the planted list is never changed.
+#   and run --model sol:
+#   (a) directory mode 757 (others, not group, can write);
+#   (b) cache file is a symlink to the planted list;
+#   (c) cache file mode 664 in a 755 directory;
+#   (d) directory 775, planted list over a day old, codex query fails;
+#   (e) directory 755, a find shim fails whenever asked about permissions.
+#   Assert gpt-50-sol is never picked and the planted list never changes.
 case_model_alias_tier_cache_rejects_unsafe_entries() {
   local name="model-alias/codex list cache rejects unsafe files and directories"
   local bin fbin work brief list log root d f out rc bad="" step want real_find
