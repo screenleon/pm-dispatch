@@ -12,14 +12,19 @@ Never silently upgrade to Opus.
 ## Codex named tiers (GPT-6)
 
 The codex CLI lists its models with `codex debug models`; pick by task shape, same
-spirit as the `light`/`default` split above:
+spirit as the `light`/`default` split above. The tier code names resolve to the
+newest model of that tier the installed CLI lists (cached per CLI version for a
+day), so a new release needs no alias edit; each has a `<name>-fallback` pin for
+when the list is unavailable. Name a versioned id (`gpt-6.2-sol`) to pin.
 
-| Alias | Wire id | Use case |
+| Alias | Resolves to | Use case |
 |---|---|---|
-| `default` / `gpt-6.1-sol` | `gpt-6.1-sol` | Workhorse for coding and everyday work — the default for medium/large dispatches (see Implementation tasks table below) |
-| `astra` / `gpt-6-astra` | `gpt-6-astra` | Frontier tier — reach for it only under the same signals as the Opus escalation flow below (novel cross-cutting architecture, high-stakes/hard-to-reverse decisions, deep security design, very large context, ambiguous problems), and only after asking the user per that flow |
-| `luna` / `gpt-6-luna` | `gpt-6-luna` | Fast/affordable for easier tasks — also what `light` resolves to for codex (see below) |
-| `gpt-6-sol` | `gpt-6-sol` | Previous-generation workhorse, kept as the first fallback if `gpt-6.1-sol` is unavailable |
+| `default` | same as `sol`: newest `gpt-*-sol` (fallback `gpt-6.2-sol`), whatever `~/.codex/config.toml` says | The default for medium/large dispatches (see Implementation tasks table below) |
+| `cli` | no `-m`: the `model` in `~/.codex/config.toml`, else codex's own recommended model | Leave the choice to the local codex setup |
+| `sol` | newest `gpt-*-sol` (fallback `gpt-6.2-sol`) | Workhorse for coding and everyday work |
+| `astra` | newest `gpt-*-astra` (fallback `gpt-6.3-astra`) | Frontier tier — reach for it only under the same signals as the Opus escalation flow below (novel cross-cutting architecture, high-stakes/hard-to-reverse decisions, deep security design, very large context, ambiguous problems), and only after asking the user per that flow |
+| `terra` | newest `gpt-*-terra` (fallback `gpt-6.1-terra`) | Balanced tier |
+| `luna` | newest `gpt-*-luna` (fallback `gpt-6-luna`) | Fast/affordable for easier tasks — also what `light` resolves to for codex (see below) |
 
 The `gpt-5.6-*` aliases are the older generation and stay selectable; `gpt-5.5`/`gpt-5.4` are no longer listed by the CLI and remain only so an older `dispatch.default_model` keeps its effort — see `share/codex-model-aliases.tsv` for the full list. `codex-spark` names `gpt-5.3-codex-spark` explicitly (an independent, opt-in usage pool); it is no longer what `light` means.
 
@@ -32,8 +37,8 @@ briefs and dispatch policy docs — never hard-code executor-specific model IDs.
 
 | Executor | `light` resolves to | Context | Use case |
 |---|---|---|---|
-| codex | `gpt-6-luna` | see `codex debug models` | Small codex dispatches |
-| claude | `claude-haiku-5-5` | ~200K | Small claude dispatches |
+| codex | newest `gpt-*-luna` the CLI lists | see `codex debug models` | Small codex dispatches |
+| claude | Claude Code's `haiku` alias (newest Haiku) | ~200K | Small claude dispatches |
 | opencode | `opencode/deepseek-v4.1-flash-free` | varies by model | Small opencode dispatches |
 
 Alias tables: `share/codex-model-aliases.tsv` (codex), `share/claude-model-aliases.tsv` (claude), `share/opencode-model-aliases.tsv` (opencode).
@@ -95,8 +100,8 @@ Wait for user confirmation before spawning any agent.
 `/pr-gate` does not spawn in-session `Agent()` calls — reviewers and the final
 project-pm synthesis hop each dispatch as an independent executor subprocess via
 `pmctl gate run` (`runtime/bin/pr-gate.sh`'s `dispatch_via`), sharing one `--model`
-value for the whole gate run (default: the `default` alias, e.g. `claude-sonnet-5-5`
-for the claude executor). These are bounded, scoped tasks: reviewing a diff and
+value for the whole gate run (default: the `default` alias, e.g. Claude Code's
+`sonnet` alias for the claude executor, or the newest sol for codex). These are bounded, scoped tasks: reviewing a diff and
 synthesising the result does not benefit from a larger model but does incur its
 cost.
 

@@ -41,7 +41,7 @@ See `docs/context-retrieval.md` for full usage.
 ## Rules that actually bite
 
 1. **Prefer the `default` model** — omit `--model` and let the executor adapter
-   resolve its own pinned default. Model identity is executor-specific (the PM
+   resolve its own default (which follows the CLI). Model identity is executor-specific (the PM
    does not name a wire model). Use `--model codex-spark` only for known-small,
    single-location codex changes (diff < 50 lines, ≤ 2 adjacent files, no new
    interfaces) — it draws from a separate usage pool.

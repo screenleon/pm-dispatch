@@ -507,8 +507,8 @@ Each adapter resolves the alias to its own wire format at dispatch time.
 
 | PM-facing alias | codex wire ID | claude wire ID | opencode wire ID | grok wire ID | When to use |
 |---|---|---|---|---|---|
-| `default` | `gpt-6.1-sol` | `claude-sonnet-5-5` | `opencode/nemotron-3-ultra-free` | `grok-4.5` | All medium/large tasks (omit `--model` or write `model: default`) |
-| `light` | `gpt-6-luna` | `claude-haiku-5-5` | `opencode/deepseek-v4.1-flash-free` | `grok-4.5` (low effort) | Small tasks only (see §When to dispatch) |
+| `default` | newest `gpt-*-sol` (`tier:sol`) | `sonnet` (Claude Code alias) | `opencode/nemotron-3-ultra-free` | `grok-4.5` | All medium/large tasks (omit `--model` or write `model: default`) |
+| `light` | newest `gpt-*-luna` (`tier:luna`) | `haiku` (Claude Code alias) | `opencode/deepseek-v4.1-flash-free` | `grok-4.5` (low effort) | Small tasks only (see §When to dispatch) |
 
 See `docs/model-tier-policy.md` §Executor-agnostic `light` alias for routing criteria.
 
@@ -520,14 +520,24 @@ PM short-form model aliases are resolved from the source-of-truth file
 
 | PM-facing alias | Wire-format model ID | reasoning effort |
 |---|---|---|
-| `default` | `gpt-6.1-sol` | `medium` |
+| `default` | `tier:sol` | `medium` |
+| `cli` | `cli-default` | `medium` |
+| `gpt-6.3-astra` | `gpt-6.3-astra` | `medium` |
+| `gpt-6.2-sol` | `gpt-6.2-sol` | `medium` |
 | `gpt-6.1-sol` | `gpt-6.1-sol` | `medium` |
 | `gpt-6-sol` | `gpt-6-sol` | `medium` |
-| `astra` | `gpt-6-astra` | `medium` |
+| `sol` | `tier:sol` | `medium` |
+| `astra` | `tier:astra` | `medium` |
+| `terra` | `tier:terra` | `medium` |
+| `luna` | `tier:luna` | `medium` |
+| `light` | `tier:luna` | `medium` |
+| `sol-fallback` | `gpt-6.2-sol` | `medium` |
+| `astra-fallback` | `gpt-6.3-astra` | `medium` |
+| `terra-fallback` | `gpt-6.1-terra` | `medium` |
+| `luna-fallback` | `gpt-6-luna` | `medium` |
+| `gpt-6.1-terra` | `gpt-6.1-terra` | `medium` |
 | `gpt-6-astra` | `gpt-6-astra` | `medium` |
-| `luna` | `gpt-6-luna` | `medium` |
 | `gpt-6-luna` | `gpt-6-luna` | `medium` |
-| `light` | `gpt-6-luna` | `medium` |
 | `gpt-5.6-terra` | `gpt-5.6-terra` | `medium` |
 | `gpt-5.6-sol` | `gpt-5.6-sol` | `medium` |
 | `gpt-5.6-luna` | `gpt-5.6-luna` | `medium` |
@@ -535,7 +545,7 @@ PM short-form model aliases are resolved from the source-of-truth file
 | `gpt-5.4` | `gpt-5.4` | `medium` |
 | `codex-spark` | `gpt-5.3-codex-spark` | `high` |
 
-The codex CLI lists `gpt-6.1-sol` (workhorse — the `default`), `gpt-6-astra` (frontier), `gpt-6-sol` (previous generation) and `gpt-6-luna` (fast/affordable — what `light` means); the `gpt-5.6-*` names are the older generation. `gpt-5.5`/`gpt-5.4` are no longer listed by the CLI and stay only so an older `dispatch.default_model` keeps its effort. `codex-spark` names `gpt-5.3-codex-spark` explicitly (opt-in, independent usage pool); it is no longer what `light` means. Check the live list with `codex debug models`.
+`default` maps to `tier:sol`, the newest sol model, whatever `~/.codex/config.toml` says. `cli` maps to `cli-default`: the codex adapter passes no `-m`, so codex uses the `model` in `~/.codex/config.toml` when that sets one and otherwise its own recommended model; set `dispatch.default_model = cli` to make that the default. `sol`, `astra`, `terra` and `luna` (and `light`, which means luna) map to `tier:<name>`: the adapter picks the newest `gpt-<version>-<name>` that `codex debug models` lists (cached per CLI version for a day) and falls back to the `<name>-fallback` pin when the list is unavailable or holds no such model. Named ids such as `gpt-6.2-sol` are exact pins. `gpt-5.5`/`gpt-5.4` are no longer listed by the CLI and stay only so an older `dispatch.default_model` keeps its effort. `codex-spark` names `gpt-5.3-codex-spark` explicitly (opt-in, independent usage pool); it is not what `light` means. Each run's footer names the model it used.
 
 ## Claude model aliases
 
@@ -544,11 +554,14 @@ PM short-form model aliases for the claude executor, resolved from `share/claude
 
 | PM-facing alias | Wire-format model ID | reasoning effort |
 |---|---|---|
-| `default` | `claude-sonnet-5-5` | `normal` |
-| `sonnet` | `claude-sonnet-5-5` | `normal` |
-| `light` | `claude-haiku-5-5` | `normal` |
-| `haiku` | `claude-haiku-5-5` | `normal` |
-| `opus` | `claude-opus-5-5` | `high` |
+| `default` | `sonnet` | `normal` |
+| `sonnet` | `sonnet` | `normal` |
+| `light` | `haiku` | `normal` |
+| `haiku` | `haiku` | `normal` |
+| `opus` | `opus` | `high` |
+| `sonnet-5-5` | `claude-sonnet-5-5` | `normal` |
+| `opus-5-5` | `claude-opus-5-5` | `high` |
+| `haiku-5-5` | `claude-haiku-5-5` | `normal` |
 | `sonnet-5` | `claude-sonnet-5` | `normal` |
 | `sonnet-4-6` | `claude-sonnet-4-6` | `normal` |
 | `sonnet-4-5` | `claude-sonnet-4-5-20250929` | `normal` |
@@ -557,9 +570,9 @@ PM short-form model aliases for the claude executor, resolved from `share/claude
 | `opus-4-7` | `claude-opus-4-7` | `high` |
 | `haiku-4-5` | `claude-haiku-4-5-20251001` | `normal` |
 
-`sonnet-5`/`sonnet-4-6`/`sonnet-4-5`/`opus-4-8`/`opus-4-7`/`opus-4-6`/`haiku-4-5` are prior-generation aliases kept selectable for rollback — none is the default.
+`default`, `sonnet`, `opus`, `haiku` and `light` map to Claude Code's own family aliases, which it resolves to the newest model of the family and updates over time; each run's footer names the model Claude Code reported in its init event. `sonnet-5-5`/`opus-5-5`/`haiku-5-5` pin the 5.5 generation, and `sonnet-5`/`sonnet-4-6`/`sonnet-4-5`/`opus-4-8`/`opus-4-7`/`opus-4-6`/`haiku-4-5` are prior-generation aliases kept selectable for rollback — none is the default. Claude Code's `ANTHROPIC_DEFAULT_SONNET_MODEL`/`_OPUS_`/`_HAIKU_` variables also pin what its family aliases resolve to.
 
-Model resolution precedence: `--model` flag > `PM_CFG_DEFAULT_MODEL` (from `~/.pm-dispatch/config` `dispatch.default_model`) > pm-dispatch's own built-in `default` alias (→ `claude-sonnet-5-5` via `share/claude-model-aliases.tsv`), decoupled from the claude CLI's own built-in default. Every alias in these tables is a valid handover `model:` value (`runtime/lib/handover-validate.sh`).
+Model resolution precedence: `--model` flag > `PM_CFG_DEFAULT_MODEL` (from `~/.pm-dispatch/config` `dispatch.default_model`) > pm-dispatch's own built-in `default` alias (→ Claude Code's `sonnet` family alias via `share/claude-model-aliases.tsv`). Every alias in these tables is a valid handover `model:` value (`runtime/lib/handover-validate.sh`).
 
 ## Reasoning effort
 

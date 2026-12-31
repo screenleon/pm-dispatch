@@ -94,6 +94,7 @@ CODEX_GATE_STUB_*	CODEX_GATE_STUB_TAMPER_PREFLIGHT	tests/shell/test-pr-gate.sh	t
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_TAMPER_SCOPE	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_VERDICT	tests/shell/test-pr-gate.sh	test
 CODEX_GATE_STUB_*	CODEX_GATE_STUB_VERDICT_PREFIX_ONLY	tests/shell/test-pr-gate.sh	test
+CODEX_HOME	CODEX_HOME	adapters/codex/dispatch.sh	production
 CODEX_HOME	CODEX_HOME	hosts/codex/bin/install.sh	production
 CODEX_HOME	CODEX_HOME	hosts/codex/bin/uninstall.sh	production
 CODEX_HOME	CODEX_HOME	hosts/codex/hooks/command-guard.sh	production
@@ -124,6 +125,7 @@ GROK_API_KEY	GROK_API_KEY	runtime/bin/doctor.sh	production
 GROK_DISPATCH_TIMEOUT	GROK_DISPATCH_TIMEOUT	adapters/grok/dispatch.sh	production
 GROK_HOME	GROK_HOME	hosts/grok/lib/path-resolver.sh	production
 GROK_HOME	GROK_HOME	runtime/bin/doctor.sh	production
+HOME	HOME	adapters/codex/dispatch.sh	production
 HOME	HOME	hosts/claude/bin/install-guards.sh	production
 HOME	HOME	hosts/claude/bin/uninstall-guards.sh	production
 HOME	HOME	hosts/claude/hooks/log-usage.sh	production
@@ -232,6 +234,7 @@ OSTYPE	OSTYPE	tools/skills/skill-refine.sh	production
 OSTYPE	OSTYPE	uninstall.sh	production
 OUTPUT_OVERRIDE	OUTPUT_OVERRIDE	runtime/bin/pr-gate.sh	production
 OUTPUT_OVERRIDE	OUTPUT_OVERRIDE	runtime/lib/gate-options.sh	production
+PATH	PATH	adapters/codex/dispatch.sh	production
 PATH	PATH	cli/pmctl	production
 PATH	PATH	hosts/claude/bin/install-guards.sh	production
 PATH	PATH	hosts/claude/bin/uninstall-guards.sh	production
@@ -338,7 +341,10 @@ PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	adapters/codex/dispatch.sh	productio
 PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	adapters/grok/dispatch.sh	production
 PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	runtime/lib/pmctl-config.sh	production
 PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	runtime/lib/pmctl-dispatch.sh	production
+PM_CODEX_MODELS_FILE	PM_CODEX_MODELS_FILE	adapters/codex/dispatch.sh	production
+PM_CODEX_MODELS_TIMEOUT	PM_CODEX_MODELS_TIMEOUT	adapters/codex/dispatch.sh	production
 PM_DISPATCH_ALLOW_UNSAFE_STATE_ROOT	PM_DISPATCH_ALLOW_UNSAFE_STATE_ROOT	runtime/lib/state-writer.sh	production
+PM_DISPATCH_CACHE_DIR	PM_DISPATCH_CACHE_DIR	adapters/codex/dispatch.sh	production
 PM_DISPATCH_CONFIG_FILE	PM_DISPATCH_CONFIG_FILE	runtime/lib/pmctl-config.sh	production
 PM_DISPATCH_CONFIG_FILE	PM_DISPATCH_CONFIG_FILE	runtime/lib/pmctl-memory-config.sh	production
 PM_DISPATCH_CONTEXT_AUTOBUILD	PM_DISPATCH_CONTEXT_AUTOBUILD	runtime/lib/pmctl-context.sh	production
@@ -555,6 +561,7 @@ TMPDIR	TMPDIR	tools/eval/gate-test-gap-live-eval.sh	production
 TMPDIR	TMPDIR	tools/generate/gate-structural-validator.sh	production
 XAI_API_KEY	XAI_API_KEY	hosts/grok/lib/doctor.sh	production
 XAI_API_KEY	XAI_API_KEY	runtime/bin/doctor.sh	production
+XDG_CACHE_HOME	XDG_CACHE_HOME	adapters/codex/dispatch.sh	production
 XDG_CACHE_HOME	XDG_CACHE_HOME	tools/lint/bootstrap-shellcheck.sh	production
 XDG_CONFIG_HOME	XDG_CONFIG_HOME	hosts/opencode/lib/path-resolver.sh	production
 XDG_CONFIG_HOME	XDG_CONFIG_HOME	ops/release/clean-install-smoke.sh	production

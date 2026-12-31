@@ -495,16 +495,16 @@ case_unknown_alias_fallback_keeps_raw_model() {
   rm -f "$_brief16"
 }
 
-# ---- 16a: default model (no --model) resolves to gpt-6.1-sol with medium effort ----
-# Behavior: with no --model and no config override, dispatch applies pm-dispatch's
-#   pinned default (the `default` alias → gpt-6.1-sol) instead of inheriting the host
-#   ~/.codex/config.toml model. The default alias's effort column is medium, so a
-#   plain dispatch is medium by default without an explicit --effort flag.
+# ---- 16a: default model (no --model) is the newest sol, medium effort ----
+# Behavior: with no --model and no config override, the `default` alias maps to
+#   `tier:sol`; with the empty model list the harness exports, that is the
+#   sol-fallback pin gpt-6.2-sol, even when ~/.codex/config.toml names an older
+#   model. The default alias's effort column is medium.
 # Steps:
-#   1. Run --print-cmd with an empty HOME (no ~/.pm-dispatch/config) and no --model.
-#   2. Assert the printed CMD carries -m gpt-6.1-sol and model_reasoning_effort="medium".
+#   1. Write a config.toml naming gpt-6-sol; run --print-cmd with no --model.
+#   2. Assert -m gpt-6.2-sol and model_reasoning_effort="medium".
 case_default_model_resolves_gpt61_sol() {
-  local name="default-model/no --model resolves to gpt-6.1-sol + medium effort"
+  local name="default-model/no --model resolves to the newest sol, not config.toml + medium effort"
   local _home _work _brief _out _exit
   should_run "$name" || return 0
 
@@ -513,11 +513,12 @@ case_default_model_resolves_gpt61_sol() {
   _brief="$(mktemp --suffix=.md)"; printf 'goal: default model test\n' > "$_brief"
 
   set +e
-  _out="$(HOME="$_home" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --print-cmd)"
+  mkdir -p "$_home/.codex"; printf 'model = "gpt-6-sol"\n' > "$_home/.codex/config.toml"
+  _out="$(HOME="$_home" CODEX_HOME="$_home/.codex" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --print-cmd 2>&1)"
   _exit=$?
   set -e
   if [[ "$_exit" -eq 0 ]] \
-    && [[ "$_out" == *"-m gpt-6.1-sol"* ]] \
+    && [[ "$_out" == *"-m gpt-6.2-sol "* ]] \
     && [[ "$_out" == *'-c model_reasoning_effort="medium"'* ]]; then
     pass "$name"
   else
@@ -587,15 +588,20 @@ case_explicit_gpt54_resolves_medium_effort() {
   rm -f "$_brief"
 }
 
-# ---- 16e: explicit --model default alias resolves to gpt-6.1-sol + medium ----
-# Behavior: the `default` alias is data-backed in share/codex-model-aliases.tsv and
-#   resolves to the gpt-6.1-sol wire id with medium effort.
+# ---- 16e: --model cli leaves the model to codex and names config.toml's ----
+# Behavior: the `cli` alias is data-backed in share/codex-model-aliases.tsv as
+#   `cli-default`: no -m is passed, and when $CODEX_HOME/config.toml sets a
+#   top-level model (here with a trailing comment, before a [section] that sets
+#   another) the banner names that model; with no config.toml it reads
+#   codex-cli-default. Effort stays medium.
 # Steps:
-#   1. Run --print-cmd with --model default.
-#   2. Assert the CMD carries -m gpt-6.1-sol and model_reasoning_effort="medium".
+#   1. Write a config.toml with a top-level model and a [profiles.x] model.
+#   2. Run --print-cmd with --model cli; rerun with an empty CODEX_HOME.
+#   3. Assert no -m, the banner names the top-level model (then
+#      codex-cli-default), and effort is medium.
 case_default_alias_resolves_gpt61_sol() {
-  local name="default-model/--model default alias resolves to gpt-6.1-sol + medium"
-  local _home _work _brief _out _exit
+  local name="default-model/--model cli passes no -m and names the config.toml model"
+  local _home _work _brief _out _out2 _exit
   should_run "$name" || return 0
 
   _home="$(mktemp -d)"
@@ -603,11 +609,16 @@ case_default_alias_resolves_gpt61_sol() {
   _brief="$(mktemp --suffix=.md)"; printf 'goal: default alias test\n' > "$_brief"
 
   set +e
-  _out="$(HOME="$_home" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model default --print-cmd)"
+  mkdir -p "$_home/.codex"
+  printf 'model = "gpt-6.1-sol"  # pinned by hand\n\n[profiles.x]\nmodel = "gpt-6-luna"\n' > "$_home/.codex/config.toml"
+  _out="$(HOME="$_home" CODEX_HOME="$_home/.codex" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model cli --print-cmd 2>&1)"
   _exit=$?
+  _out2="$(HOME="$_home" CODEX_HOME="$_home/no-codex" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model cli --print-cmd 2>&1)" || _exit=$?
   set -e
   if [[ "$_exit" -eq 0 ]] \
-    && [[ "$_out" == *"-m gpt-6.1-sol"* ]] \
+    && [[ "$_out" != *" -m "* && "$_out2" != *" -m "* ]] \
+    && [[ "$_out" == *"codex's own choice: gpt-6.1-sol"* ]] \
+    && [[ "$_out2" == *"codex's own choice: codex-cli-default"* ]] \
     && [[ "$_out" == *'-c model_reasoning_effort="medium"'* ]]; then
     pass "$name"
   else
@@ -1255,7 +1266,7 @@ case_print_cmd_no_brief
 case_latest_symlink_failure_tolerated
 case_state_store_no_direct_run_row_codex
 
-# ---- light alias resolves to gpt-6-luna ----
+# ---- light alias resolves to the luna fallback pin when codex lists none ----
 case_model_alias_light() {
   local name="model-alias/--model light resolves to gpt-6-luna"
   local _work _brief _out _exit
@@ -1283,12 +1294,19 @@ case_model_alias_light() {
 # Steps: for each alias below, run --print-cmd and assert -m <wire id> and
 #   model_reasoning_effort="medium". The table lists the literal flags
 #   (tools/lint/lint-model-aliases.sh requires every alias to appear as `--model <alias>`):
-#     --model gpt-6.1-sol  -> gpt-6.1-sol
-#     --model gpt-6-sol    -> gpt-6-sol
-#     --model astra        -> gpt-6-astra
-#     --model gpt-6-astra  -> gpt-6-astra
-#     --model luna         -> gpt-6-luna
-#     --model gpt-6-luna   -> gpt-6-luna
+#     --model gpt-6.3-astra  -> gpt-6.3-astra
+#     --model gpt-6.2-sol    -> gpt-6.2-sol
+#     --model gpt-6.1-sol    -> gpt-6.1-sol
+#     --model gpt-6.1-terra  -> gpt-6.1-terra
+#     --model gpt-6-sol      -> gpt-6-sol
+#     --model gpt-6-astra    -> gpt-6-astra
+#     --model gpt-6-luna     -> gpt-6-luna
+#   With the empty model list this suite exports, the tier code names land on
+#   their fallback pins, which are also aliases of their own:
+#     --model sol            -> gpt-6.2-sol    (--model sol-fallback)
+#     --model astra          -> gpt-6.3-astra  (--model astra-fallback)
+#     --model terra          -> gpt-6.1-terra  (--model terra-fallback)
+#     --model luna           -> gpt-6-luna     (--model luna-fallback)
 case_model_alias_gpt6_family() {
   local name="model-alias/GPT-6 aliases resolve to their wire ids + medium effort"
   local _work _brief _out _exit _alias _wire _bad=""
@@ -1306,12 +1324,21 @@ case_model_alias_gpt6_family() {
       _bad+=" $_alias(exit=$_exit)"
     fi
   done <<'ALIASES'
+gpt-6.3-astra gpt-6.3-astra
+gpt-6.2-sol gpt-6.2-sol
 gpt-6.1-sol gpt-6.1-sol
+gpt-6.1-terra gpt-6.1-terra
 gpt-6-sol gpt-6-sol
-astra gpt-6-astra
 gpt-6-astra gpt-6-astra
-luna gpt-6-luna
 gpt-6-luna gpt-6-luna
+sol gpt-6.2-sol
+sol-fallback gpt-6.2-sol
+astra gpt-6.3-astra
+astra-fallback gpt-6.3-astra
+terra gpt-6.1-terra
+terra-fallback gpt-6.1-terra
+luna gpt-6-luna
+luna-fallback gpt-6-luna
 ALIASES
   if [[ -z "$_bad" ]]; then
     pass "$name"
@@ -1321,8 +1348,162 @@ ALIASES
   rm -rf "$_work"; rm -f "$_brief"
 }
 
+# ---- tier code names pick the newest model codex lists ----
+# Behavior: sol/astra/luna (and light) resolve to the highest gpt-<version>-<tier>
+#   in the codex model list, comparing versions numerically (6.10 > 6.2), whatever
+#   the list's format; a tier the list lacks falls back to its pin, and the banner
+#   says which source applied.
+# Steps: point PM_CODEX_MODELS_FILE at a mixed text listing; run --print-cmd for
+#   --model sol, astra, light and terra; assert each -m and the banner source.
+case_model_alias_tier_picks_newest_listed() {
+  local name="model-alias/tier code names pick the newest model codex lists"
+  local _work _brief _list _out _bad="" _alias _want _src _rc
+  should_run "$name" || return 0
+  _work="$(mktemp -d)"; git init -q "$_work"
+  _brief="$(mktemp --suffix=.md)"; printf 'goal: tier discovery test\n' > "$_brief"
+  _list="$(mktemp)"
+  printf '%s\n' 'gpt-5.6-sol   older generation' $'gpt-6.2-sol\tworkhorse' 'gpt-6.10-sol  (hypothetical next)' \
+    '{"slug":"gpt-6.3-astra"}' 'gpt-6-luna fast' 'gpt-6.2-solar not a sol' > "$_list"
+  while read -r _alias _want _src; do
+    _rc=0
+    _out="$(PM_CODEX_MODELS_FILE="$_list" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model "$_alias" --print-cmd 2>&1)" || _rc=$?
+    if [[ "$_rc" -ne 0 || "$_out" != *"-m $_want "* || "$_out" != *"${_src//_/ }"* ]]; then
+      _bad+=" $_alias"
+    fi
+  done <<'CASES'
+sol gpt-6.10-sol newest_sol_listed_by_codex
+astra gpt-6.3-astra newest_astra_listed_by_codex
+light gpt-6-luna newest_luna_listed_by_codex
+terra gpt-6.1-terra terra-fallback_pin
+CASES
+  if [[ -z "$_bad" ]]; then
+    pass "$name"
+  else
+    fail "$name" "wrong resolution:$_bad"
+  fi
+  rm -rf "$_work"; rm -f "$_brief" "$_list"
+}
+
+# Fake codex for the model-list cases: --version prints $FAKE_CODEX_VERSION,
+# `debug models` appends a line to $FAKE_CODEX_LOG and prints $FAKE_CODEX_LIST,
+# exits 3 when $FAKE_CODEX_FAIL is set, and ignores TERM while sleeping when
+# $FAKE_CODEX_HANG is set; anything else (exec) prints one turn event.
+_install_fake_codex_lister() {
+  cat > "$1/codex" <<'FAKEOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) printf '%s\n' "${FAKE_CODEX_VERSION:-codex-cli 9.9.9}" ;;
+  debug)
+    printf 'x\n' >> "$FAKE_CODEX_LOG"
+    if [[ -n "${FAKE_CODEX_HANG:-}" ]]; then trap '' TERM; sleep 30; fi
+    [[ -n "${FAKE_CODEX_FAIL:-}" ]] && exit 3
+    cat "$FAKE_CODEX_LIST" ;;
+  *) cat >/dev/null; printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}' ;;
+esac
+FAKEOF
+  chmod +x "$1/codex"
+}
+
+# Behavior: with no PM_CODEX_MODELS_FILE the adapter asks the codex CLI once,
+#   keeps only the JSON listing's visible slugs, caches them per CLI version for
+#   a day, reuses the cache, asks again once it is stale, falls back to the stale
+#   cache when that query fails, and to the tier pin when there is no cache. Every
+#   run exits 0 and the banner says which source applied.
+# Steps: a fake codex lists a hidden gpt-6.9-sol and a visible gpt-6.4-sol; run
+#   --model sol six ways against a private cache and count the CLI queries.
+case_model_alias_tier_queries_and_caches_codex_list() {
+  local name="model-alias/tier names query the codex CLI once and cache the list"
+  local bin work brief list log cache out rc bad="" step
+  should_run "$name" || return 0
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: list cache test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"; cache="$(mktemp -d)/cache"
+  printf '%s' '{"models":[{"slug":"gpt-6.9-sol","visibility":"hide"},{"slug":"gpt-6.4-sol","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"}]}' > "$list"
+  _run_sol() {  # $1 step label; extra env as NAME=value words in $2..
+    local label="$1"; shift
+    rc=0
+    out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_DISPATCH_CACHE_DIR="$cache" "$@" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 ]] || bad+=" $label(exit=$rc)"
+  }
+  _run_sol first
+  [[ "$out" == *"-m gpt-6.4-sol "* && "$(wc -l < "$log")" -eq 1 && -s "$cache/codex-models-codex-cli_9.9.9_.txt" ]] || bad+=" first"
+  _run_sol reuse
+  [[ "$out" == *"-m gpt-6.4-sol "* && "$(wc -l < "$log")" -eq 1 ]] || bad+=" reuse"
+  touch -t 200001010000 "$cache/codex-models-codex-cli_9.9.9_.txt" 2>/dev/null || true
+  _run_sol stale
+  [[ "$out" == *"-m gpt-6.4-sol "* && "$(wc -l < "$log")" -eq 2 ]] || bad+=" stale"
+  touch -t 200001010000 "$cache/codex-models-codex-cli_9.9.9_.txt" 2>/dev/null || true
+  _run_sol stale-fail FAKE_CODEX_FAIL=1
+  [[ "$out" == *"-m gpt-6.4-sol "* && "$out" == *"failed (exit 3); using the model list cached over a day ago"* && "$(wc -l < "$log")" -eq 3 ]] || bad+=" stale-fail"
+  _run_sol no-cache-fail FAKE_CODEX_FAIL=1 FAKE_CODEX_VERSION="codex-cli 10.0.0"
+  [[ "$out" == *"-m gpt-6.2-sol "* && "$out" == *"sol-fallback pin; codex debug models failed (exit 3)"* ]] || bad+=" no-cache-fail"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed steps:$bad queries=$(wc -l < "$log") out=$(grep 'model:' <<<"$out")"; fi
+  unset -f _run_sol
+  rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
+}
+
+# Behavior: a codex CLI that hangs and ignores TERM is killed within the bound
+#   (PM_CODEX_MODELS_TIMEOUT + 5 s), the tier falls back to its pin, and the run
+#   exits 0; a cache directory other users can write gets no cache file.
+# Steps: fake `debug models` traps TERM and sleeps 30 s; run --model sol with a
+#   1 s bound and time it. Then make the cache directory mode 777, run against a
+#   listing that answers, and assert no cache file was written there.
+case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
+  local name="model-alias/codex list query is time-bounded and skips a shared cache dir"
+  local bin work brief list log cache out rc=0 start elapsed bad=""
+  should_run "$name" || return 0
+  if ! command -v timeout >/dev/null 2>&1; then
+    skip "$name" "needs a timeout command to bound the codex query"
+    return 0
+  fi
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: bound test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"; cache="$(mktemp -d)/cache"
+  printf '%s\n' 'gpt-6.4-sol' > "$list"
+  start="$(date +%s)"
+  out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" FAKE_CODEX_HANG=1 \
+    PM_CODEX_MODELS_TIMEOUT=1 PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+  elapsed=$(( $(date +%s) - start ))
+  [[ "$rc" -eq 0 && "$elapsed" -lt 20 && "$out" == *"-m gpt-6.2-sol "* && "$out" == *"timed out"* ]] || bad+=" hang(rc=$rc,${elapsed}s)"
+  mkdir -p "$cache"; chmod 777 "$cache"
+  rc=0
+  out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+    PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+  [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* ]] && ! compgen -G "$cache/*" >/dev/null && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"; fi
+  chmod 755 "$cache" 2>/dev/null || true
+  rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
+}
+
+# Behavior: the footer, which pmctl records as the run's model, names the wire
+#   id codex was asked for, so a pinned alias is recorded as its model.
+# Steps: run the fake codex with --model sol-fallback; assert the footer's
+#   model line reads gpt-6.2-sol and the run exits 0.
+case_footer_records_resolved_codex_model() {
+  local name="footer/an explicit alias is recorded as its resolved model"
+  local bin work brief out rc=0
+  should_run "$name" || return 0
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: footer model test\n' > "$brief"
+  out="$(PATH="$bin:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol-fallback 2>/dev/null)" || rc=$?
+  if [[ "$rc" -eq 0 ]] && grep -qx 'model:  gpt-6.2-sol' <<<"$out"; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc footer=$(grep '^model:' <<<"$out")"
+  fi
+  rm -rf "$bin" "$work"; rm -f "$brief"
+}
+
 case_model_alias_gpt6_family
 case_model_alias_light
+case_model_alias_tier_picks_newest_listed
+case_model_alias_tier_queries_and_caches_codex_list
+case_model_alias_tier_query_is_bounded_and_cache_dir_checked
+case_footer_records_resolved_codex_model
 
 # ---- trace-dir/--trace-dir routes trace out of repo ----
 case_trace_dir_flag_routes_out_of_repo() {

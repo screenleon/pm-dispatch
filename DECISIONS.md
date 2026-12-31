@@ -7,6 +7,44 @@ H2 標題格式：## YYYY-MM-DD: <短描述>
 與 BACKLOG closure 對應的 entry，內文首行寫：Closes: BACKLOG.md#<PREFIX>-NNN
 -->
 
+## 2026-12-31: default-models-follow-the-cli
+
+### Context
+
+Each adapter pinned its own default model in `share/*-model-aliases.tsv`, deliberately decoupled
+from the CLI's default so a host's interactive settings could not change what a dispatch ran. The cost
+was that every model release needed a hand edit: by 2026-12-31 the claude default was still
+`claude-sonnet-5-5` with Sonnet 5.6 out, and the codex default was `gpt-6.1-sol` with `gpt-6.2-sol`
+recommended. The maintainer asked for the newest models without bumping versions, and for the codex
+tier code names (sol, luna, terra, astra) to be usable directly.
+
+### Decision
+
+- claude: `default`, `sonnet`, `opus`, `haiku` and `light` pass Claude Code's own family aliases,
+  which Claude Code resolves to the newest model of the family. `sonnet-5-5`, `opus-5-5` and
+  `haiku-5-5` pin the previous defaults.
+- codex: the CLI has no moving aliases, so `sol`, `astra`, `terra`, `luna` (and `light`) map to
+  `tier:<name>`, resolved by the adapter to the newest visible `gpt-<version>-<name>` in
+  `codex debug models`, cached per CLI version for a day, with a `<name>-fallback` pin when the list
+  is unavailable. `default` is `tier:sol`. A first version left `default` to codex itself (no `-m`);
+  a real-CLI check showed the maintainer's `~/.codex/config.toml` named an older model, so that
+  behavior moved to the opt-in `cli` alias.
+- The dispatch footer, which pmctl records as the run's model, names the model actually used where
+  it can be known: claude's from the stream-json init event; for codex the resolved wire id, or under
+  `cli` the config model or `codex-cli-default`.
+
+### Alternatives considered
+
+- Keep the pins and have `doctor` warn about newer models: still a hand edit per release.
+- Bump the pins once: the same problem at the next release.
+
+### Constraints introduced
+
+- Two hosts can run different models for the same `default` dispatch; the run record says which.
+  A fixed default is still available through `dispatch.default_model` set to a versioned alias.
+- Tier resolution depends on the id pattern `gpt-<version>-<tier>`; a naming change upstream falls
+  back to the pins rather than failing.
+
 ## 2026-12-31: medium-change-no-longer-requires-architecture-reviewer
 
 ### Context
