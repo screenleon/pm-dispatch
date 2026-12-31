@@ -3013,3 +3013,15 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：這幾處不再用 `skip_platform`，或寫明它們是平台刻意不同的行為。
 
 **See**: [[CC-709]]。
+
+---
+
+## CC-720 — codex 模型清單快取只檢查最後一層資料夾 🟢 someday
+
+**Problem**：#819 的 gate（`gate-20261231-093140-a252cb`）security-reviewer-F001：`adapters/codex/dispatch.sh` 的快取只檢查快取資料夾本身（擁有者、群組與其他人不可寫、不是 symlink），不檢查上層。上層若是其他人可寫（例如 777），別人可以把整個快取資料夾換掉；reviewer 重現：上層 777、快取資料夾 700 時，預放的清單仍被採用。影響限於選錯 codex 模型。預設路徑在使用者家目錄下（`$XDG_CACHE_HOME` 或 `~/.cache`），要使用者自己指到其他人可寫的位置才會發生。
+
+**Requirement**：從快取資料夾往上檢查到家目錄（或根目錄），任何一層群組或其他人可寫（sticky 的 `/tmp` 另議）就不用快取，並說明原因。
+
+**Done-when**：有案例重現上層 777 的情況，且不採用預放的清單。
+
+**See**: [[CC-716]]；#819。

@@ -1471,34 +1471,66 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   [[ "$rc" -eq 0 && "$elapsed" -lt 20 && "$out" == *"-m gpt-6.2-sol "* && "$out" == *"timed out"* ]] || bad+=" hang(rc=$rc,${elapsed}s)"
   # A group-writable directory is shared too: no cache is written there, and a
   # list planted there (claiming gpt-50-sol) is not read.
-  mkdir -p "$cache"; chmod 775 "$cache"
-  printf '%s\n' 'gpt-50-sol' > "$cache/codex-models-codex-cli_9.9.9_.txt"
-  rc=0
-  out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
-    PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
-  [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* && "$(cat "$cache/codex-models-codex-cli_9.9.9_.txt")" == gpt-50-sol ]] \
-    && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
-  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"; fi
+  # (Only where the filesystem keeps POSIX modes; on native Windows chmod 775 does not stick.)
+  local modes=0
+  _fs_supports_modes_and_symlinks && modes=1
+  if (( modes )); then
+    mkdir -p "$cache"; chmod 775 "$cache"
+    printf '%s\n' 'gpt-50-sol' > "$cache/codex-models-codex-cli_9.9.9_.txt"
+    rc=0
+    out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* && "$(cat "$cache/codex-models-codex-cli_9.9.9_.txt")" == gpt-50-sol ]] \
+      && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
+  fi
+  if [[ -n "$bad" ]]; then
+    fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"
+  elif (( modes )); then
+    pass "$name"
+  else
+    skip_platform "$name" "this filesystem keeps no POSIX modes; the time bound passed, the shared-directory step did not run"
+  fi
   chmod 755 "$cache" 2>/dev/null || true
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
+}
+
+# _fs_supports_modes_and_symlinks: true where this filesystem keeps a chmod 757 and
+# makes a real symlink. Native Windows (Git Bash on NTFS) does neither: chmod
+# keeps no group or other bits and ln -s copies the file.
+_fs_supports_modes_and_symlinks() {
+  local d rc=0
+  d="$(mktemp -d)"
+  chmod 757 "$d" 2>/dev/null && [[ "$(stat -c %a "$d" 2>/dev/null)" == 757 ]] || rc=1
+  touch "$d/t" && ln -s "$d/t" "$d/l" 2>/dev/null && [[ -L "$d/l" ]] || rc=1
+  chmod 755 "$d" 2>/dev/null; rm -rf "$d"
+  return "$rc"
 }
 
 # Behavior: the model-list cache is used only when both the file and its
 #   directory are safe; otherwise the run ignores it, and a query failure falls
 #   back to the tier pin instead of an unsafe stale list. A find error while
-#   checking permissions counts as unsafe.
+#   checking permissions counts as unsafe, and a trailing slash on the cache
+#   directory does not hide that it is a symlink. A directory that is not safe is
+#   not written either.
 # Steps: in a fresh cache directory each time, plant a list claiming gpt-50-sol
 #   and run --model sol:
 #   (a) directory mode 757 (others, not group, can write);
 #   (b) cache file is a symlink to the planted list;
 #   (c) cache file mode 664 in a 755 directory;
 #   (d) directory 775, planted list over a day old, codex query fails;
-#   (e) directory 755, a find shim fails whenever asked about permissions.
-#   Assert gpt-50-sol is never picked and the planted list never changes.
+#   (e) directory 755, a find shim fails whenever asked about permissions;
+#   (f) the cache directory is a symlink, named with a trailing slash.
+#   Assert gpt-50-sol is never picked and the planted list never changes; for
+#   (a), (d), (e) and (f), where nothing may be written, assert the cache file
+#   still holds gpt-50-sol and the directory holds nothing else. Where the
+#   filesystem keeps no POSIX modes or symlinks (native Windows), only (e) runs
+#   and the case is a platform skip.
 case_model_alias_tier_cache_rejects_unsafe_entries() {
   local name="model-alias/codex list cache rejects unsafe files and directories"
-  local bin fbin work brief list log root d f out rc bad="" step want real_find
+  local bin fbin work brief list log root d f out rc bad="" step want real_find steps cdir
   should_run "$name" || return 0
+  steps="other-writable-dir symlink-file group-writable-file stale-unsafe-fail find-error trailing-slash"
+  _fs_supports_modes_and_symlinks || steps="find-error"
   bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
   fbin="$(mktemp -d)"; real_find="$(command -v find)"
   printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -perm ]] && exit 1; done\nexec %q "$@"\n' "$real_find" > "$fbin/find"
@@ -1507,11 +1539,11 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
   brief="$(mktemp --suffix=.md)"; printf 'goal: unsafe cache test\n' > "$brief"
   list="$(mktemp)"; log="$(mktemp)"; root="$(mktemp -d)"
   printf '%s\n' 'gpt-6.4-sol' > "$list"
-  for step in other-writable-dir symlink-file group-writable-file stale-unsafe-fail find-error; do
+  for step in $steps; do
     d="$root/$step/cache"; mkdir -p "$d"; chmod 755 "$d"
     f="$d/codex-models-codex-cli_9.9.9_.txt"
     printf '%s\n' 'gpt-50-sol' > "$root/$step/planted"; chmod 644 "$root/$step/planted"
-    want="gpt-6.4-sol"
+    want="gpt-6.4-sol"; cdir="$d"
     local -a extra=()
     case "$step" in
       other-writable-dir) cp "$root/$step/planted" "$f"; chmod 757 "$d" ;;
@@ -1520,25 +1552,37 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
       stale-unsafe-fail) cp "$root/$step/planted" "$f"; touch -t 200001010000 "$f"; chmod 775 "$d"
         extra=(FAKE_CODEX_FAIL=1); want="gpt-6.2-sol" ;;
       find-error) cp "$root/$step/planted" "$f"; extra=(PATH="$fbin:$bin:$PATH") ;;
+      trailing-slash) cp "$root/$step/planted" "$f"; ln -s "$d" "$root/$step/link"; cdir="$root/$step/link/" ;;
     esac
     rc=0
     out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
-      PM_DISPATCH_CACHE_DIR="$d" "${extra[@]}" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+      PM_DISPATCH_CACHE_DIR="$cdir" "${extra[@]}" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
     [[ "$rc" -eq 0 && "$out" == *"-m $want "* && "$out" != *gpt-50-sol* && "$(cat "$root/$step/planted")" == gpt-50-sol ]] \
       || bad+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
+    case "$step" in
+      other-writable-dir|stale-unsafe-fail|find-error|trailing-slash)
+        [[ ! -L "$f" && "$(cat "$f" 2>/dev/null)" == gpt-50-sol && "$(ls -A "$d")" == "${f##*/}" ]] \
+          || bad+=" $step-written($(ls -A "$d" | tr '\n' ' '))" ;;
+    esac
     chmod 755 "$d" 2>/dev/null || true
   done
-  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad"; fi
+  if [[ -n "$bad" ]]; then
+    fail "$name" "failed:$bad"
+  elif [[ "$steps" == find-error ]]; then
+    skip_platform "$name" "this filesystem keeps no POSIX modes or symlinks; only the find-error step ran, and it passed"
+  else
+    pass "$name"
+  fi
   rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
 }
 
 # Behavior: PM_CODEX_MODELS_TIMEOUT overrides the query bounds only when it is a
-#   whole number of seconds from 1 to 99999 (leading zeros allowed); 0, a
-#   non-number or a larger value keeps the defaults (10 s for --version, 30 s
-#   for the list) instead of disabling the limit.
+#   whole number of seconds from 1 to 99999, after any leading zeros; 0, a
+#   negative, a non-number or a larger value keeps the defaults (10 s for
+#   --version, 30 s for the list) instead of disabling the limit.
 # Steps: put a timeout shim first on PATH that logs its arguments and runs the
-#   real timeout; run --model sol with the variable set to 0, abc, 100000, 7
-#   and 07; assert the logged bounds for each.
+#   real timeout; run --model sol with the variable set to 0, 000, -5, abc,
+#   100000, 7, 07, 000007 and 99999; assert the logged bounds for each.
 case_model_alias_tier_timeout_value_is_validated() {
   local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only 1 to 99999 seconds"
   local bin work brief list log tlog v want bad="" rc real_timeout
@@ -1556,7 +1600,7 @@ case_model_alias_tier_timeout_value_is_validated() {
   brief="$(mktemp --suffix=.md)"; printf 'goal: timeout value test\n' > "$brief"
   list="$(mktemp)"; log="$(mktemp)"
   printf '%s\n' 'gpt-6.4-sol' > "$list"
-  for v in 0:10/30 abc:10/30 100000:10/30 7:7/7 07:7/7; do
+  for v in 0:10/30 000:10/30 -5:10/30 abc:10/30 100000:10/30 7:7/7 07:7/7 000007:7/7 99999:99999/99999; do
     want="${v#*:}"; v="${v%%:*}"
     : > "$tlog"; rc=0
     env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \

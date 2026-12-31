@@ -219,12 +219,16 @@ _codex_models_list() {
     CODEX_LIST_NOTE="no timeout command to bound the codex query"
     return 0
   fi
-  local ver cache_dir cache_file raw ids tmp out rc=0 t_ver=10 t_list=30
-  # Only a whole number of seconds from 1 to 99999 (leading zeros allowed)
-  # overrides the bounds; 0, a negative or a non-number would otherwise disable
-  # or break the time limit.
-  if [[ "${PM_CODEX_MODELS_TIMEOUT:-}" =~ ^[0-9]{1,5}$ ]] && (( 10#$PM_CODEX_MODELS_TIMEOUT > 0 )); then
-    t_ver=$(( 10#$PM_CODEX_MODELS_TIMEOUT )); t_list="$t_ver"
+  local ver cache_dir cache_file raw ids tmp out rc=0 t_ver=10 t_list=30 t_req
+  # Only a whole number of seconds from 1 to 99999 (any leading zeros are
+  # dropped first) overrides the bounds; 0, a negative or a non-number would
+  # otherwise disable or break the time limit.
+  t_req="${PM_CODEX_MODELS_TIMEOUT:-}"
+  if [[ "$t_req" =~ ^[0-9]+$ ]]; then
+    t_req="${t_req#"${t_req%%[!0]*}"}"
+    if [[ "$t_req" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      t_ver="$t_req"; t_list="$t_req"
+    fi
   fi
   # Each query writes to a file, not a pipe: a process codex leaves behind after
   # the time limit would hold a pipe open, and some timeout implementations
@@ -234,6 +238,9 @@ _codex_models_list() {
   ver="$(head -n 1 "$out" | tr -c 'A-Za-z0-9._-' '_')" || ver=""
   [[ -n "$ver" ]] || ver="unknown"
   cache_dir="${PM_DISPATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pm-dispatch}"
+  # Without its trailing slashes: "link/" names the directory a symlink points
+  # to, so the symlink check would pass. The root stays "/".
+  while [[ "$cache_dir" == ?*/ ]]; do cache_dir="${cache_dir%/}"; done
   cache_file="$cache_dir/codex-models-$ver.txt"
   if _codex_cache_readable "$cache_file" && [[ -n "$(find "$cache_file" -mmin -1440 2>/dev/null)" ]]; then
     rm -f "$out"
