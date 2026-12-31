@@ -229,7 +229,7 @@ and any explicit scope-bound downgrade authorization. `--tier` requests a
 | Tier | When | Default reviewer coverage |
 |---|---|---|
 | `express` | docs-only or bounded low-blast-radius change | critic + qa |
-| `standard` | medium/binary/cross-boundary change, `architecture_impact: minor` | critic + qa + architecture-reviewer |
+| `standard` | medium/binary/cross-boundary change, `architecture_impact: minor` | critic + qa; architecture-reviewer joins for a binary or cross-boundary change, a public-contract path, or `architecture_impact: minor` (not for size alone) |
 | `full` | large change or `architecture_impact: major` | critic + qa + architecture-reviewer + security + risk |
 
 Sensitive paths add the corresponding security, risk, or architecture reviewer
