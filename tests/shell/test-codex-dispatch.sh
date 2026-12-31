@@ -1446,10 +1446,11 @@ case_model_alias_tier_queries_and_caches_codex_list() {
 
 # Behavior: a codex CLI that hangs and ignores TERM is killed within the bound
 #   (PM_CODEX_MODELS_TIMEOUT + 5 s), the tier falls back to its pin, and the run
-#   exits 0; a cache directory other users can write gets no cache file.
+#   exits 0; a cache directory its group can write is neither read nor written.
 # Steps: fake `debug models` traps TERM and sleeps 30 s; run --model sol with a
-#   1 s bound and time it. Then make the cache directory mode 777, run against a
-#   listing that answers, and assert no cache file was written there.
+#   1 s bound and time it. Then make the cache directory mode 775 holding a
+#   planted list that claims gpt-50-sol, run against a listing that answers,
+#   and assert the CLI's model wins and the planted file is untouched.
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   local name="model-alias/codex list query is time-bounded and skips a shared cache dir"
   local bin work brief list log cache out rc=0 start elapsed bad=""
@@ -1468,14 +1469,55 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
     PM_CODEX_MODELS_TIMEOUT=1 PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
   elapsed=$(( $(date +%s) - start ))
   [[ "$rc" -eq 0 && "$elapsed" -lt 20 && "$out" == *"-m gpt-6.2-sol "* && "$out" == *"timed out"* ]] || bad+=" hang(rc=$rc,${elapsed}s)"
-  mkdir -p "$cache"; chmod 777 "$cache"
+  # A group-writable directory is shared too: no cache is written there, and a
+  # list planted there (claiming gpt-50-sol) is not read.
+  mkdir -p "$cache"; chmod 775 "$cache"
+  printf '%s\n' 'gpt-50-sol' > "$cache/codex-models-codex-cli_9.9.9_.txt"
   rc=0
   out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
     PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
-  [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* ]] && ! compgen -G "$cache/*" >/dev/null && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
+  [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* && "$(cat "$cache/codex-models-codex-cli_9.9.9_.txt")" == gpt-50-sol ]] \
+    && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"; fi
   chmod 755 "$cache" 2>/dev/null || true
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
+}
+
+# Behavior: PM_CODEX_MODELS_TIMEOUT overrides the query bounds only when it is a
+#   positive whole number; 0 or a non-number keeps the defaults (10 s for
+#   --version, 30 s for the list) instead of disabling the limit.
+# Steps: put a timeout shim first on PATH that logs its arguments and runs the
+#   real timeout; run --model sol with the variable set to 0, abc and 7; assert
+#   the logged bounds for each.
+case_model_alias_tier_timeout_value_is_validated() {
+  local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only a positive whole number"
+  local bin work brief list log tlog v want bad="" rc real_timeout
+  should_run "$name" || return 0
+  real_timeout="$(command -v timeout || true)"
+  if [[ -z "$real_timeout" ]]; then
+    skip "$name" "needs a timeout command to bound the codex query"
+    return 0
+  fi
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  tlog="$(mktemp)"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$tlog" "$real_timeout" > "$bin/timeout"
+  chmod +x "$bin/timeout"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: timeout value test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"
+  printf '%s\n' 'gpt-6.4-sol' > "$list"
+  for v in 0:10/30 abc:10/30 7:7/7; do
+    want="${v#*:}"; v="${v%%:*}"
+    : > "$tlog"; rc=0
+    env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_CODEX_MODELS_TIMEOUT="$v" PM_DISPATCH_CACHE_DIR="$(mktemp -d)/c" \
+      "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd >/dev/null 2>&1 || rc=$?
+    [[ "$rc" -eq 0 ]] \
+      && grep -qx -- "-k 5 ${want%/*} codex --version" "$tlog" \
+      && grep -qx -- "-k 5 ${want#*/} codex debug models" "$tlog" || bad+=" $v(rc=$rc:$(tr '\n' '|' < "$tlog"))"
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "wrong bounds:$bad"; fi
+  rm -rf "$bin" "$work"; rm -f "$brief" "$list" "$log" "$tlog"
 }
 
 # Behavior: the footer, which pmctl records as the run's model, names the wire
@@ -1503,6 +1545,7 @@ case_model_alias_light
 case_model_alias_tier_picks_newest_listed
 case_model_alias_tier_queries_and_caches_codex_list
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked
+case_model_alias_tier_timeout_value_is_validated
 case_footer_records_resolved_codex_model
 
 # ---- trace-dir/--trace-dir routes trace out of repo ----
