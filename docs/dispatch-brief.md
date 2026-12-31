@@ -559,6 +559,8 @@ PM short-form model aliases for the claude executor, resolved from `share/claude
 | `light` | `haiku` | `normal` |
 | `haiku` | `haiku` | `normal` |
 | `opus` | `opus` | `high` |
+| `sonnet-5-6` | `claude-sonnet-5-6` | `normal` |
+| `opus-5-6` | `claude-opus-5-6` | `high` |
 | `sonnet-5-5` | `claude-sonnet-5-5` | `normal` |
 | `opus-5-5` | `claude-opus-5-5` | `high` |
 | `haiku-5-5` | `claude-haiku-5-5` | `normal` |
@@ -570,7 +572,7 @@ PM short-form model aliases for the claude executor, resolved from `share/claude
 | `opus-4-7` | `claude-opus-4-7` | `high` |
 | `haiku-4-5` | `claude-haiku-4-5-20251001` | `normal` |
 
-`default`, `sonnet`, `opus`, `haiku` and `light` map to Claude Code's own family aliases, which it resolves to the newest model of the family and updates over time; each run's footer names the model Claude Code reported in its init event. `sonnet-5-5`/`opus-5-5`/`haiku-5-5` pin the 5.5 generation, and `sonnet-5`/`sonnet-4-6`/`sonnet-4-5`/`opus-4-8`/`opus-4-7`/`opus-4-6`/`haiku-4-5` are prior-generation aliases kept selectable for rollback — none is the default. Claude Code's `ANTHROPIC_DEFAULT_SONNET_MODEL`/`_OPUS_`/`_HAIKU_` variables also pin what its family aliases resolve to.
+`default`, `sonnet`, `opus`, `haiku` and `light` map to Claude Code's own family aliases, which it resolves to the newest model of the family and updates over time; each run's footer names the model Claude Code reported in its init event. `sonnet-5-6`/`opus-5-6` pin the 5.6 generation and `sonnet-5-5`/`opus-5-5`/`haiku-5-5` the 5.5 generation, and `sonnet-5`/`sonnet-4-6`/`sonnet-4-5`/`opus-4-8`/`opus-4-7`/`opus-4-6`/`haiku-4-5` are prior-generation aliases kept selectable for rollback — none is the default. Claude Code's `ANTHROPIC_DEFAULT_SONNET_MODEL`/`_OPUS_`/`_HAIKU_` variables also pin what its family aliases resolve to.
 
 Model resolution precedence: `--model` flag > `PM_CFG_DEFAULT_MODEL` (from `~/.pm-dispatch/config` `dispatch.default_model`) > pm-dispatch's own built-in `default` alias (→ Claude Code's `sonnet` family alias via `share/claude-model-aliases.tsv`). Every alias in these tables is a valid handover `model:` value (`runtime/lib/handover-validate.sh`).
 

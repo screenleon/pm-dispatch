@@ -597,16 +597,20 @@ case_model_pm_cfg_default_model() {
   rm -rf "$work"; rm -f "$brief"
 }
 
-# Behavior: the dated 5.5 aliases pin exact versions, unlike the family aliases.
+# Behavior: the dated 5.6 and 5.5 aliases pin exact versions, unlike the
+#   family aliases.
 # Steps: --print-cmd with each dated alias; assert its dated wire id is passed:
+#   --model sonnet-5-6 -> claude-sonnet-5-6
+#   --model opus-5-6   -> claude-opus-5-6
 #   --model sonnet-5-5 -> claude-sonnet-5-5
 #   --model opus-5-5   -> claude-opus-5-5
 #   --model haiku-5-5  -> claude-haiku-5-5
-case_model_alias_dated_5_5_pins() {
-  local name="dispatch/--model sonnet-5-5, opus-5-5 and haiku-5-5 pin dated ids"; should_run "$name" || return 0
+case_model_alias_dated_pins() {
+  local name="dispatch/dated 5.6 and 5.5 aliases pin dated ids"; should_run "$name" || return 0
   local work brief out bad="" a w
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
-  for a in sonnet-5-5:claude-sonnet-5-5 opus-5-5:claude-opus-5-5 haiku-5-5:claude-haiku-5-5; do
+  for a in sonnet-5-6:claude-sonnet-5-6 opus-5-6:claude-opus-5-6 \
+           sonnet-5-5:claude-sonnet-5-5 opus-5-5:claude-opus-5-5 haiku-5-5:claude-haiku-5-5; do
     w="${a#*:}"; a="${a%%:*}"
     out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model "$a" --print-cmd 2>/dev/null)"
     printf '%s' "$out" | grep -Eq -- "--model $w( |\$)" || bad+=" $a"
@@ -727,7 +731,7 @@ case_effort_flag_overrides_alias
 case_effort_flag_default_medium
 case_effort_flag_invalid_rejected
 case_model_no_flag_resolves_default
-case_model_alias_dated_5_5_pins
+case_model_alias_dated_pins
 case_footer_records_model_from_init
 case_model_pm_cfg_default_model
 case_model_alias_malformed_tsv_warns
