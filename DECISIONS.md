@@ -7,6 +7,46 @@ H2 標題格式：## YYYY-MM-DD: <短描述>
 與 BACKLOG closure 對應的 entry，內文首行寫：Closes: BACKLOG.md#<PREFIX>-NNN
 -->
 
+## 2026-12-31: medium-change-no-longer-requires-architecture-reviewer
+
+### Context
+
+`pmctl gate stats` now splits each reviewer's participation by why it was dispatched (CC-716, #814, #815).
+On the maintainer's real state store (380 complete gates, 269 recording the dispatch reason), the
+architecture-reviewer that `medium-change` dispatched found something in 10% of gates (13 of 129), the
+lowest of any source; the other signals that require it sit at 18% to 20%. Removing it from the
+`standard` tier defaults alone would change almost nothing, because `medium-change` both raises the
+tier to `standard` and requires it. A one-off read-only count over the same store found 86 gates where,
+with neither source, nothing else would dispatch it (tier below `full`, not named by the caller, no
+other signal or consumer pass requiring it). It found something in 8 of them; in 5 another reviewer
+found the same problem in the same gate. Its 3 unique findings were one high (a persisted path encoding
+changed without handling data written before the change), one medium and one low. No gate's verdict
+rested on it alone. 111 gates do not record the dispatch reason; at most 30 of them could be affected.
+
+### Decision
+
+- `core/policy/gate-tiers.tsv`: the `standard` defaults are `critic,qa-tester`.
+- `core/policy/gate-policy-signals.tsv`: `medium-change` keeps `minimum_tier` `standard` and recommended
+  mode `parallel`, and requires no reviewer.
+- architecture-reviewer is still required by `binary-change`, `cross-boundary`, `public-contract-path`,
+  `policy-source-path`, `brief-architecture-minor`, `brief-architecture-major`, `large-change`, the
+  `maintainer:initial` consumer pass, and the `full` tier defaults.
+- `agents/critic.md` gains a "stored-data compatibility" item, so the class of the one unique high
+  finding is still looked for in gates without architecture-reviewer.
+
+### Alternatives considered
+
+- Remove it from the `standard` defaults only: no effect, since `medium-change` requires it.
+- Remove it without the critic item: leaves the old-data compatibility class to chance.
+- Keep it: 86 more reviewer sessions for 3 unique findings and no changed verdict.
+
+### Constraints introduced
+
+- `standard` and `express` now share default reviewers; `standard` still differs by its tier rank (a
+  floor that requests cannot go below) and the parallel mode its signals recommend.
+- Re-check `by_reviewer_source` after a period of gates under the new policy; the sample was 8 findings,
+  some from rounds of the same change.
+
 ## 2026-10-21: scope-expansion-search-failure-is-a-manifest-state
 
 Closes: BACKLOG.md#CC-630

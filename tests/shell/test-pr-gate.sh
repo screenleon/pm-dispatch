@@ -2218,7 +2218,8 @@ test_no_changed_files() {
 # Behavior: an explicit reviewer selection below the canonical risk floor fails
 # before dispatch instead of being mistaken for policy-sufficient coverage.
 # Steps: request critic-only coverage for a medium runtime diff whose policy
-# requires critic, QA, and architecture; assert the violation is diagnostic.
+# requires critic and QA; assert the violation is diagnostic and names only
+# qa-tester as missing (medium-change no longer requires architecture, CC-716).
 test_reviewers_override_below_policy_floor_fails_closed() {
   local name="reviewers-override-below-policy-floor"
   should_run "$name" || return 0
@@ -2241,7 +2242,7 @@ test_reviewers_override_below_policy_floor_fails_closed() {
   assert_file_contains "$name" "$err" "below the canonical generic policy floor" || return
   assert_file_contains "$name" "$err" "coverage" || return
   assert_file_contains "$name" "$err" "qa-tester" || return
-  assert_file_contains "$name" "$err" "architecture-reviewer" || return
+  assert_not_contains "$name" "$err" "architecture-reviewer" || return
   # CC-671: the message says what to keep, what to add, and gives a value to paste.
   assert_file_contains "$name" "$err" "reviewers requested: critic; add: " || return
   assert_file_contains "$name" "$err" "pass the whole set: --reviewers critic," || return
@@ -6352,10 +6353,11 @@ run_test() {
 }
 
 # Behavior: 100-500 non-doc changed lines on a feature branch triggers
-# standard tier with the standard reviewer set.
+# standard tier with the standard reviewer set, which since CC-716 is critic
+# and qa-tester: medium-change no longer requires architecture-reviewer.
 # Steps: create a repo/branch with a standard-sized diff, run the gate, and
-# assert the captured brief has Tier: standard and
-# Reviewers: critic,qa-tester,architecture-reviewer.
+# assert the captured brief has Tier: standard and the line
+# Reviewers: critic,qa-tester with nothing after it.
 test_standard_tier_detection() {
   local name="standard-tier-detection"
   should_run "$name" || return 0
@@ -6376,7 +6378,10 @@ test_standard_tier_detection() {
     return
   fi
   assert_file_contains "$name" "$brief" "Tier: standard" || return
-  assert_file_contains "$name" "$brief" "Reviewers: critic,qa-tester,architecture-reviewer" || return
+  if ! grep -Eq '^[[:space:]]*Reviewers: critic,qa-tester[[:space:]]*$' "$brief"; then
+    fail "$name" "brief has no line 'Reviewers: critic,qa-tester': $(grep -n 'Reviewers' "$brief" | head -3)"
+    return
+  fi
   pass "$name"
 }
 

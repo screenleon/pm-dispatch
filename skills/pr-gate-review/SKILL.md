@@ -24,7 +24,7 @@ evidence differently.
 
 **Tier / mode** (tiers reflect rigor level, not reviewer count):
 - `express` — hotfix, docs-only, `architecture_impact: none`; machine verify + critic + qa.
-- `standard` — feature, `architecture_impact: minor`; adds architecture-reviewer with conceptual map.
+- `standard` — feature, `architecture_impact: minor`; critic + qa by default. architecture-reviewer (with conceptual map) joins when a signal requires it: `architecture_impact: minor`, a cross-boundary or binary change, or a public-contract path.
 - `full` — large or architectural change, `architecture_impact: major`; defaults to all reviewer dimensions.
 - Sensitive paths add their security/risk/architecture reviewer without automatically forcing `full`.
 - With no mode flag, policy auto-selects its recommendation. An explicit

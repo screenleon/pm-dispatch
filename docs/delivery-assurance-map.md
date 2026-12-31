@@ -31,7 +31,7 @@ Manual evidence is deliberately bounded: put a checklist result in the PR and re
 | tier | default_reviewers | evidence_floor |
 |---|---|---|
 | express | critic,qa-tester | reviewer-verdicts |
-| standard | critic,qa-tester,architecture-reviewer | reviewer-verdicts |
+| standard | critic,qa-tester | reviewer-verdicts |
 | full | critic,qa-tester,architecture-reviewer,security-reviewer,risk-reviewer | reviewer-verdicts |
 <!-- END GENERATED -->
 
@@ -63,7 +63,7 @@ Manual evidence is deliberately bounded: put a checklist result in the PR and re
 |---|---|---|---|---|---|
 | docs-only | classification | docs-only | express | none | sequential |
 | bounded-runtime | classification | bounded-runtime | express | none | sequential |
-| medium-change | classification | medium-change | standard | architecture-reviewer | parallel |
+| medium-change | classification | medium-change | standard | none | parallel |
 | large-change | classification | large-change | full | critic,qa-tester,architecture-reviewer,security-reviewer,risk-reviewer | parallel |
 | binary-change | classification | binary-change | standard | architecture-reviewer | parallel |
 | renamed-input | classification | renamed | express | none | sequential |
