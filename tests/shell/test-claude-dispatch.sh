@@ -543,7 +543,7 @@ case_effort_flag_overrides_alias() {
 }
 
 case_effort_flag_default_medium() {
-  local name="effort/omit --effort falls back to global default medium (alias's stale 'normal'/'high' column ignored)"; should_run "$name" || return 0
+  local name="effort/omit --effort: sonnet's normal column gives the default medium"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model sonnet --print-cmd 2>/dev/null)"
@@ -599,21 +599,22 @@ case_model_pm_cfg_default_model() {
 
 # Behavior: the dated 5.6 and 5.5 aliases pin exact versions, unlike the
 #   family aliases.
-# Steps: --print-cmd with each dated alias; assert its dated wire id is passed:
-#   --model sonnet-5-6 -> claude-sonnet-5-6
-#   --model opus-5-6   -> claude-opus-5-6
-#   --model sonnet-5-5 -> claude-sonnet-5-5
-#   --model opus-5-5   -> claude-opus-5-5
-#   --model haiku-5-5  -> claude-haiku-5-5
+# Steps: --print-cmd with each dated alias and no --effort; assert its dated wire
+#   id and the effort its table row implies are passed:
+#   --model sonnet-5-6 -> claude-sonnet-5-6, --effort medium
+#   --model opus-5-6   -> claude-opus-5-6, --effort high
+#   --model sonnet-5-5 -> claude-sonnet-5-5, --effort medium
+#   --model opus-5-5   -> claude-opus-5-5, --effort high
+#   --model haiku-5-5  -> claude-haiku-5-5, --effort medium
 case_model_alias_dated_pins() {
-  local name="dispatch/dated 5.6 and 5.5 aliases pin dated ids"; should_run "$name" || return 0
-  local work brief out bad="" a w
+  local name="dispatch/dated 5.6 and 5.5 aliases pin dated ids and their default effort"; should_run "$name" || return 0
+  local work brief out bad="" a w e
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
-  for a in sonnet-5-6:claude-sonnet-5-6 opus-5-6:claude-opus-5-6 \
-           sonnet-5-5:claude-sonnet-5-5 opus-5-5:claude-opus-5-5 haiku-5-5:claude-haiku-5-5; do
-    w="${a#*:}"; a="${a%%:*}"
+  for a in sonnet-5-6:claude-sonnet-5-6:medium opus-5-6:claude-opus-5-6:high \
+           sonnet-5-5:claude-sonnet-5-5:medium opus-5-5:claude-opus-5-5:high haiku-5-5:claude-haiku-5-5:medium; do
+    e="${a##*:}"; a="${a%:*}"; w="${a#*:}"; a="${a%%:*}"
     out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model "$a" --print-cmd 2>/dev/null)"
-    printf '%s' "$out" | grep -Eq -- "--model $w( |\$)" || bad+=" $a"
+    printf '%s' "$out" | grep -Eq -- "--model $w --effort $e( |\$)" || bad+=" $a"
   done
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "not pinned:$bad"; fi
   rm -rf "$work"; rm -f "$brief"
