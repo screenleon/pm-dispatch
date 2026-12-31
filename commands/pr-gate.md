@@ -411,7 +411,7 @@ There is no handover/fan-out path — the skill just reads the result file.
   writes one brief per dispatch and invokes the codex adapter (`codex exec`).
 - **`executor: claude`**: identical flow, dispatching the headless claude adapter
   (`claude --print`, an independent process) instead. Default model is the claude
-  adapter's pinned default (sonnet); override with `--model <id>`.
+  adapter's default, Claude Code's `sonnet` alias; override with `--model <id>`.
 
 Reasoning effort defaults to `medium` regardless of executor (`--effort low|medium|high`,
 independent of `--model`); only raise it to `high` for a genuinely hard diagnosis or

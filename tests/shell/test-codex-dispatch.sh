@@ -495,16 +495,17 @@ case_unknown_alias_fallback_keeps_raw_model() {
   rm -f "$_brief16"
 }
 
-# ---- 16a: default model (no --model) resolves to gpt-6.1-sol with medium effort ----
-# Behavior: with no --model and no config override, dispatch applies pm-dispatch's
-#   pinned default (the `default` alias → gpt-6.1-sol) instead of inheriting the host
-#   ~/.codex/config.toml model. The default alias's effort column is medium, so a
-#   plain dispatch is medium by default without an explicit --effort flag.
+# ---- 16a: default model (no --model) leaves the model to codex, medium effort ----
+# Behavior: with no --model and no config override, the `default` alias maps to
+#   `cli-default`, so the CMD carries no -m and codex picks its own model; with no
+#   ~/.codex/config.toml the banner names it codex-cli-default. The default
+#   alias's effort column is medium, so a plain dispatch is still medium.
 # Steps:
 #   1. Run --print-cmd with an empty HOME (no ~/.pm-dispatch/config) and no --model.
-#   2. Assert the printed CMD carries -m gpt-6.1-sol and model_reasoning_effort="medium".
+#   2. Assert the printed CMD has no -m, carries model_reasoning_effort="medium",
+#      and the banner reads "codex's own choice: codex-cli-default".
 case_default_model_resolves_gpt61_sol() {
-  local name="default-model/no --model resolves to gpt-6.1-sol + medium effort"
+  local name="default-model/no --model leaves the model to codex + medium effort"
   local _home _work _brief _out _exit
   should_run "$name" || return 0
 
@@ -513,11 +514,12 @@ case_default_model_resolves_gpt61_sol() {
   _brief="$(mktemp --suffix=.md)"; printf 'goal: default model test\n' > "$_brief"
 
   set +e
-  _out="$(HOME="$_home" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --print-cmd)"
+  _out="$(HOME="$_home" CODEX_HOME="$_home/.codex" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --print-cmd 2>&1)"
   _exit=$?
   set -e
   if [[ "$_exit" -eq 0 ]] \
-    && [[ "$_out" == *"-m gpt-6.1-sol"* ]] \
+    && [[ "$_out" != *" -m "* ]] \
+    && [[ "$_out" == *"codex's own choice: codex-cli-default"* ]] \
     && [[ "$_out" == *'-c model_reasoning_effort="medium"'* ]]; then
     pass "$name"
   else
@@ -587,14 +589,17 @@ case_explicit_gpt54_resolves_medium_effort() {
   rm -f "$_brief"
 }
 
-# ---- 16e: explicit --model default alias resolves to gpt-6.1-sol + medium ----
-# Behavior: the `default` alias is data-backed in share/codex-model-aliases.tsv and
-#   resolves to the gpt-6.1-sol wire id with medium effort.
+# ---- 16e: explicit --model default names codex's config.toml model, no -m ----
+# Behavior: the `default` alias is data-backed in share/codex-model-aliases.tsv as
+#   `cli-default`: no -m is passed, and when $CODEX_HOME/config.toml sets a
+#   top-level model (here with a trailing comment, before a [section] that sets
+#   another) the banner names that model; effort stays medium.
 # Steps:
-#   1. Run --print-cmd with --model default.
-#   2. Assert the CMD carries -m gpt-6.1-sol and model_reasoning_effort="medium".
+#   1. Write a config.toml with a top-level model and a [profiles.x] model.
+#   2. Run --print-cmd with --model default.
+#   3. Assert no -m, the banner names the top-level model, and effort is medium.
 case_default_alias_resolves_gpt61_sol() {
-  local name="default-model/--model default alias resolves to gpt-6.1-sol + medium"
+  local name="default-model/--model default names the config.toml model and passes no -m"
   local _home _work _brief _out _exit
   should_run "$name" || return 0
 
@@ -603,11 +608,14 @@ case_default_alias_resolves_gpt61_sol() {
   _brief="$(mktemp --suffix=.md)"; printf 'goal: default alias test\n' > "$_brief"
 
   set +e
-  _out="$(HOME="$_home" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model default --print-cmd)"
+  mkdir -p "$_home/.codex"
+  printf 'model = "gpt-6.1-sol"  # pinned by hand\n\n[profiles.x]\nmodel = "gpt-6-luna"\n' > "$_home/.codex/config.toml"
+  _out="$(HOME="$_home" CODEX_HOME="$_home/.codex" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model default --print-cmd 2>&1)"
   _exit=$?
   set -e
   if [[ "$_exit" -eq 0 ]] \
-    && [[ "$_out" == *"-m gpt-6.1-sol"* ]] \
+    && [[ "$_out" != *" -m "* ]] \
+    && [[ "$_out" == *"codex's own choice: gpt-6.1-sol"* ]] \
     && [[ "$_out" == *'-c model_reasoning_effort="medium"'* ]]; then
     pass "$name"
   else
@@ -1255,7 +1263,7 @@ case_print_cmd_no_brief
 case_latest_symlink_failure_tolerated
 case_state_store_no_direct_run_row_codex
 
-# ---- light alias resolves to gpt-6-luna ----
+# ---- light alias resolves to the luna fallback pin when codex lists none ----
 case_model_alias_light() {
   local name="model-alias/--model light resolves to gpt-6-luna"
   local _work _brief _out _exit
@@ -1283,12 +1291,19 @@ case_model_alias_light() {
 # Steps: for each alias below, run --print-cmd and assert -m <wire id> and
 #   model_reasoning_effort="medium". The table lists the literal flags
 #   (tools/lint/lint-model-aliases.sh requires every alias to appear as `--model <alias>`):
-#     --model gpt-6.1-sol  -> gpt-6.1-sol
-#     --model gpt-6-sol    -> gpt-6-sol
-#     --model astra        -> gpt-6-astra
-#     --model gpt-6-astra  -> gpt-6-astra
-#     --model luna         -> gpt-6-luna
-#     --model gpt-6-luna   -> gpt-6-luna
+#     --model gpt-6.3-astra  -> gpt-6.3-astra
+#     --model gpt-6.2-sol    -> gpt-6.2-sol
+#     --model gpt-6.1-sol    -> gpt-6.1-sol
+#     --model gpt-6.1-terra  -> gpt-6.1-terra
+#     --model gpt-6-sol      -> gpt-6-sol
+#     --model gpt-6-astra    -> gpt-6-astra
+#     --model gpt-6-luna     -> gpt-6-luna
+#   With the empty model list this suite exports, the tier code names land on
+#   their fallback pins, which are also aliases of their own:
+#     --model sol            -> gpt-6.2-sol    (--model sol-fallback)
+#     --model astra          -> gpt-6.3-astra  (--model astra-fallback)
+#     --model terra          -> gpt-6.1-terra  (--model terra-fallback)
+#     --model luna           -> gpt-6-luna     (--model luna-fallback)
 case_model_alias_gpt6_family() {
   local name="model-alias/GPT-6 aliases resolve to their wire ids + medium effort"
   local _work _brief _out _exit _alias _wire _bad=""
@@ -1306,12 +1321,21 @@ case_model_alias_gpt6_family() {
       _bad+=" $_alias(exit=$_exit)"
     fi
   done <<'ALIASES'
+gpt-6.3-astra gpt-6.3-astra
+gpt-6.2-sol gpt-6.2-sol
 gpt-6.1-sol gpt-6.1-sol
+gpt-6.1-terra gpt-6.1-terra
 gpt-6-sol gpt-6-sol
-astra gpt-6-astra
 gpt-6-astra gpt-6-astra
-luna gpt-6-luna
 gpt-6-luna gpt-6-luna
+sol gpt-6.2-sol
+sol-fallback gpt-6.2-sol
+astra gpt-6.3-astra
+astra-fallback gpt-6.3-astra
+terra gpt-6.1-terra
+terra-fallback gpt-6.1-terra
+luna gpt-6-luna
+luna-fallback gpt-6-luna
 ALIASES
   if [[ -z "$_bad" ]]; then
     pass "$name"
@@ -1321,8 +1345,44 @@ ALIASES
   rm -rf "$_work"; rm -f "$_brief"
 }
 
+# ---- tier code names pick the newest model codex lists ----
+# Behavior: sol/astra/luna (and light) resolve to the highest gpt-<version>-<tier>
+#   in the codex model list, comparing versions numerically (6.10 > 6.2), whatever
+#   the list's format; a tier the list lacks falls back to its pin, and the banner
+#   says which source applied.
+# Steps: point PM_CODEX_MODELS_FILE at a mixed text listing; run --print-cmd for
+#   --model sol, astra, light and terra; assert each -m and the banner source.
+case_model_alias_tier_picks_newest_listed() {
+  local name="model-alias/tier code names pick the newest model codex lists"
+  local _work _brief _list _out _bad="" _alias _want _src
+  should_run "$name" || return 0
+  _work="$(mktemp -d)"; git init -q "$_work"
+  _brief="$(mktemp --suffix=.md)"; printf 'goal: tier discovery test\n' > "$_brief"
+  _list="$(mktemp)"
+  printf '%s\n' 'gpt-5.6-sol   older generation' $'gpt-6.2-sol\tworkhorse' 'gpt-6.10-sol  (hypothetical next)' \
+    '{"slug":"gpt-6.3-astra"}' 'gpt-6-luna fast' 'gpt-6.2-solar not a sol' > "$_list"
+  while read -r _alias _want _src; do
+    _out="$(PM_CODEX_MODELS_FILE="$_list" "$DISPATCH" --cd "$_work" --brief-file "$_brief" --model "$_alias" --print-cmd 2>&1)" || true
+    if [[ "$_out" != *"-m $_want "* || "$_out" != *"${_src//_/ }"* ]]; then
+      _bad+=" $_alias"
+    fi
+  done <<'CASES'
+sol gpt-6.10-sol newest_sol_listed_by_codex
+astra gpt-6.3-astra newest_astra_listed_by_codex
+light gpt-6-luna newest_luna_listed_by_codex
+terra gpt-6.1-terra terra-fallback_pin
+CASES
+  if [[ -z "$_bad" ]]; then
+    pass "$name"
+  else
+    fail "$name" "wrong resolution:$_bad"
+  fi
+  rm -rf "$_work"; rm -f "$_brief" "$_list"
+}
+
 case_model_alias_gpt6_family
 case_model_alias_light
+case_model_alias_tier_picks_newest_listed
 
 # ---- trace-dir/--trace-dir routes trace out of repo ----
 case_trace_dir_flag_routes_out_of_repo() {

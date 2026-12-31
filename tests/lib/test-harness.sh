@@ -36,6 +36,10 @@ declare -p UNCLASSIFIED_SKIPS >/dev/null 2>&1 || UNCLASSIFIED_SKIPS=()
 
 th_init() {
   test_env_scrub_fixture_inputs "$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)" || return 1
+  # The codex adapter resolves tier code names (sol, luna, ...) from the codex
+  # CLI's model list; an empty list keeps every suite on the TSV's fallback pins
+  # whatever codex the host has. A case that tests discovery sets its own file.
+  export PM_CODEX_MODELS_FILE=/dev/null
   # CC-594: on native Windows make jq write LF, as the code under test expects.
   # Done after the scrub so a caller's PM_DISPATCH_JQ_LF cannot leak in. Defines
   # a jq() function only on msys/cygwin, unless the operator sets

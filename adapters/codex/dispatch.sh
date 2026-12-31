@@ -109,11 +109,9 @@ BRIEF_FILE=""
 BRIEF_FROM_ARGV=0
 PRINT_CMD=0
 TRACE_DIR_OVERRIDE=""
-# pm-dispatch's OWN default model, decoupled from the user's interactive
-# ~/.codex/config.toml `model` setting (which may be a spark/other variant).
-# This is the `default` ALIAS — its wire id (gpt-6.1-sol) lives only in
-# share/codex-model-aliases.tsv (single source of truth), so a model bump edits the
-# TSV alone. Override via the PM_CFG_DEFAULT_MODEL env var, which `pmctl dispatch
+# pm-dispatch's default is the `default` ALIAS. Its wire id lives only in
+# share/codex-model-aliases.tsv (single source of truth); it is the sentinel
+# `cli-default`, which passes no -m so codex picks its own model (see below). Override via the PM_CFG_DEFAULT_MODEL env var, which `pmctl dispatch
 # run` exports from ~/.pm-dispatch/config `dispatch.default_model` (see line ~235).
 # The adapter no longer reads that config file directly: direct shim callers must
 # either dispatch through `pmctl dispatch run` or set PM_CFG_DEFAULT_MODEL themselves.
@@ -146,6 +144,61 @@ _resolve_model_alias() {
     MODEL_RESOLVED_EFFORT="$MA_RESOLVE_EFFORT"
     MODEL_ALIAS_MATCH=1
   fi
+}
+
+# Tier code names (sol, luna, terra, astra) resolve to the newest model of that
+# tier the installed codex CLI lists, so a new release needs no alias edit.
+# The list comes from `codex debug models`, cached per CLI version for a day
+# under $PM_DISPATCH_CACHE_DIR (default ${XDG_CACHE_HOME:-~/.cache}/pm-dispatch),
+# or from the file PM_CODEX_MODELS_FILE names.
+# Any output format works: every gpt-<version>-<tier> id in it is a candidate,
+# and the highest version wins. Prints nothing when the CLI or the list is
+# unavailable; the caller then falls back to the TSV's `<tier>-fallback` pin.
+_codex_models_list() {
+  # PM_CODEX_MODELS_FILE replaces the CLI query with a file's contents (tests;
+  # an offline host can point it at a saved `codex debug models` listing).
+  if [[ -n "${PM_CODEX_MODELS_FILE+set}" ]]; then
+    [[ -r "$PM_CODEX_MODELS_FILE" ]] && cat "$PM_CODEX_MODELS_FILE"
+    return 0
+  fi
+  command -v codex >/dev/null 2>&1 || return 0
+  local ver cache_dir cache_file tmp
+  ver="$(codex --version 2>/dev/null | head -n 1 | tr -c 'A-Za-z0-9._-' '_')" || ver=""
+  [[ -n "$ver" ]] || ver="unknown"
+  cache_dir="${PM_DISPATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pm-dispatch}"
+  cache_file="$cache_dir/codex-models-$ver.txt"
+  if [[ -s "$cache_file" && -n "$(find "$cache_file" -mmin -1440 2>/dev/null)" ]]; then
+    cat "$cache_file"
+    return 0
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    tmp="$(timeout 30 codex debug models 2>/dev/null)" || tmp=""
+  else
+    tmp="$(codex debug models 2>/dev/null)" || tmp=""
+  fi
+  [[ -n "$tmp" ]] || return 0
+  if mkdir -p "$cache_dir" 2>/dev/null; then
+    printf '%s\n' "$tmp" > "$cache_file.$$" 2>/dev/null && mv -f "$cache_file.$$" "$cache_file" 2>/dev/null
+    rm -f "$cache_file.$$" 2>/dev/null
+  fi
+  printf '%s\n' "$tmp"
+}
+
+# _codex_newest_tier_model <tier> -> prints e.g. gpt-6.2-sol, or nothing.
+_codex_newest_tier_model() {
+  local tier="$1"
+  [[ "$tier" =~ ^[a-z]+$ ]] || return 0
+  _codex_models_list \
+    | grep -oE "gpt-[0-9]+(\.[0-9]+)*-${tier}([^A-Za-z0-9.-]|$)" \
+    | sed -E "s/^(gpt-[0-9.]+-${tier}).*/\1/" \
+    | awk -v t="$tier" '
+        {
+          v = $0; sub(/^gpt-/, "", v); sub("-" t "$", "", v)
+          n = split(v, p, ".")
+          key = sprintf("%06d.%06d.%06d", p[1] + 0, (n >= 2 ? p[2] : 0) + 0, (n >= 3 ? p[3] : 0) + 0)
+          if (best == "" || key > bestkey) { best = $0; bestkey = key }
+        }
+        END { if (best != "") print best }'
 }
 
 tr_resolve_timeout "" "CODEX_DISPATCH_TIMEOUT" "PM_CFG_TIMEOUT" "1200"
@@ -193,12 +246,12 @@ else
   ! [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && { echo "Error: --timeout must be a non-negative integer (got: $TIMEOUT)" >&2; exit 2; }
 fi
 
-# Default model resolution. pm-dispatch pins its OWN default (the `default` alias,
-# which resolves to gpt-6.1-sol via share/codex-model-aliases.tsv), decoupled from the user's
-# interactive ~/.codex/config.toml — so omitting --model dispatches on gpt-6.1-sol, NOT
-# whatever the local codex config defaults to. Precedence: --model flag > config
-# dispatch.default_model > built-in `default` alias. The chosen value flows through
-# _resolve_model_alias below, attaching reasoning effort.
+# Default model resolution. Omitting --model goes through the `default` alias,
+# whose wire id is the sentinel `cli-default`: no -m is passed, so codex uses the
+# `model` in ~/.codex/config.toml when that sets one and otherwise the model the
+# codex CLI recommends, which follows CLI releases. Precedence: --model flag >
+# config dispatch.default_model > built-in `default` alias. The chosen value
+# flows through _resolve_model_alias below, attaching reasoning effort.
 # Spark is never the default; opt in explicitly with --model codex-spark.
 if [[ -z "$MODEL" ]]; then
   MODEL="${PM_CFG_DEFAULT_MODEL:-$DEFAULT_DISPATCH_MODEL}"
@@ -222,9 +275,56 @@ re_resolve_effort "$EFFORT" "$MODEL_RESOLVED_EFFORT" || {
 }
 MODEL_RESOLVED_EFFORT="$RE_RESOLVED_EFFORT"
 
+# `tier:<name>` (sol, luna, terra, astra, and `light` → luna) resolves to the
+# newest listed model of that tier, else to the TSV's `<name>-fallback` pin.
+MODEL_TIER_SOURCE=""
+if [[ "$MODEL_RESOLVED" == tier:* ]]; then
+  _codex_tier="${MODEL_RESOLVED#tier:}"
+  _codex_tier_model="$(_codex_newest_tier_model "$_codex_tier")" || _codex_tier_model=""
+  if [[ -n "$_codex_tier_model" ]]; then
+    MODEL_RESOLVED="$_codex_tier_model"
+    MODEL_TIER_SOURCE="newest $_codex_tier listed by codex"
+  else
+    ma_resolve_alias_strict "$PM_DISPATCH_ALIAS_FILE" "${_codex_tier}-fallback" "codex-dispatch" || exit 2
+    if [[ "$MA_RESOLVE_MATCH" != "1" ]]; then
+      printf 'codex-dispatch: error: codex lists no %s model and %s has no %s-fallback alias\n' \
+        "$_codex_tier" "$PM_DISPATCH_ALIAS_FILE" "$_codex_tier" >&2
+      exit 2
+    fi
+    MODEL_RESOLVED="$MA_RESOLVE_MODEL"
+    MODEL_TIER_SOURCE="$_codex_tier-fallback pin; codex listed no $_codex_tier model"
+  fi
+fi
+
+# `cli-default` passes no -m. The footer then names what codex itself chose:
+# the top-level `model` of $CODEX_HOME/config.toml (default ~/.codex) when one
+# is set, else `codex-cli-default` (the CLI's recommended model, which codex's
+# --json output does not name).
+CODEX_PASS_MODEL=1
+FOOTER_MODEL="$MODEL"
+[[ -n "$MODEL_TIER_SOURCE" ]] && FOOTER_MODEL="$MODEL_RESOLVED"
+if [[ "$MODEL_RESOLVED" == "cli-default" ]]; then
+  CODEX_PASS_MODEL=0
+  _codex_cfg_model="$(awk '
+    /^[[:space:]]*\[/ { exit }
+    /^[[:space:]]*model[[:space:]]*=/ {
+      v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v)
+      gsub(/^["\047]|["\047]$/, "", v); print v; exit
+    }' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null)" || _codex_cfg_model=""
+  if [[ "$_codex_cfg_model" =~ ^[A-Za-z0-9._:/-]+$ ]]; then
+    FOOTER_MODEL="$_codex_cfg_model"
+  else
+    FOOTER_MODEL="codex-cli-default"
+  fi
+fi
+
 MODEL_DISPLAY="$MODEL"
 if [[ -z "$MODEL_DISPLAY" ]]; then
   MODEL_DISPLAY="<default>"
+elif [[ "$CODEX_PASS_MODEL" -eq 0 ]]; then
+  MODEL_DISPLAY="$MODEL → codex's own choice: $FOOTER_MODEL (effort=$MODEL_RESOLVED_EFFORT)"
+elif [[ -n "$MODEL_TIER_SOURCE" ]]; then
+  MODEL_DISPLAY="$MODEL → $MODEL_RESOLVED ($MODEL_TIER_SOURCE; effort=$MODEL_RESOLVED_EFFORT)"
 elif [[ "$MODEL_ALIAS_MATCH" -eq 1 ]]; then
   MODEL_DISPLAY="$MODEL → $MODEL_RESOLVED (effort=$MODEL_RESOLVED_EFFORT)"
 fi
@@ -311,7 +411,7 @@ CMD=(codex exec
 for _override in "${CONFIG_OVERRIDES[@]:-}"; do
   [[ -n "$_override" ]] && CMD+=(-c "$_override")
 done
-[[ -n "$MODEL" ]] && CMD+=(-m "$MODEL_RESOLVED")
+[[ -n "$MODEL" && "$CODEX_PASS_MODEL" -eq 1 ]] && CMD+=(-m "$MODEL_RESOLVED")
 [[ -n "$MODEL_RESOLVED_EFFORT" ]] && CMD+=(-c "model_reasoning_effort=\"$MODEL_RESOLVED_EFFORT\"")
 [[ "$SKIP_GIT_CHECK" -eq 1 ]] && CMD+=(--skip-git-repo-check)
 # Pass brief via stdin ("-") to avoid codex treating a multi-line positional
@@ -392,6 +492,6 @@ fi
   fi
 } | tee -a "$STDERR_LOG" >&2
 
-dc_print_footer "$TRACE" "$LAST" "$STDERR_LOG" "$EXIT" "$MODEL"
+dc_print_footer "$TRACE" "$LAST" "$STDERR_LOG" "$EXIT" "$FOOTER_MODEL"
 
 exit $EXIT

@@ -361,66 +361,66 @@ FAKELN
 
 # ---- model alias resolution tests ----
 case_model_alias_light() {
-  local name="dispatch/--model light resolves to claude-haiku wire id"; should_run "$name" || return 0
+  local name="dispatch/--model light resolves to Claude Code's haiku alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model light --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-haiku-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model haiku( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected claude-haiku-5-5 in CMD, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model haiku (Claude Code alias) in CMD, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
 
 case_model_alias_default() {
-  local name="dispatch/--model default resolves to claude-sonnet wire id"; should_run "$name" || return 0
+  local name="dispatch/--model default resolves to Claude Code's sonnet alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model default --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-sonnet-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model sonnet( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected claude-sonnet-5-5 in CMD, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model sonnet (Claude Code alias) in CMD, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
 
 case_model_alias_haiku() {
-  local name="dispatch/--model haiku resolves to claude-haiku wire id"; should_run "$name" || return 0
+  local name="dispatch/--model haiku resolves to Claude Code's haiku alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model haiku --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-haiku-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model haiku( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected claude-haiku-5-5 in CMD, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model haiku (Claude Code alias) in CMD, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
 
 case_model_alias_sonnet() {
-  local name="dispatch/--model sonnet resolves to claude-sonnet wire id"; should_run "$name" || return 0
+  local name="dispatch/--model sonnet resolves to Claude Code's sonnet alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model sonnet --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-sonnet-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model sonnet( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected claude-sonnet-5-5 in CMD, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model sonnet (Claude Code alias) in CMD, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
 
 case_model_alias_opus() {
-  local name="dispatch/--model opus resolves to claude-opus wire id"; should_run "$name" || return 0
+  local name="dispatch/--model opus resolves to Claude Code's opus alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model opus --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-opus-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model opus( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected claude-opus-5-5 in CMD, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model opus (Claude Code alias) in CMD, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
@@ -572,14 +572,14 @@ case_effort_flag_invalid_rejected() {
 }
 
 case_model_no_flag_resolves_default() {
-  local name="dispatch/omit --model resolves to claude-sonnet-5-5 via alias table (not CLI built-in)"; should_run "$name" || return 0
+  local name="dispatch/omit --model resolves through the default alias to Claude Code's sonnet alias"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
   out="$(unset PM_CFG_DEFAULT_MODEL; "$DISPATCH" --cd "$work" --brief-file "$brief" --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q -- '--model claude-sonnet-5-5'; then
+  if printf '%s' "$out" | grep -Eq -- '--model sonnet( |$)'; then
     pass "$name"
   else
-    fail "$name" "expected --model claude-sonnet-5-5 in CMD (default alias resolved), got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected --model sonnet in CMD (default alias resolved), got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
 }
@@ -588,13 +588,60 @@ case_model_pm_cfg_default_model() {
   local name="dispatch/PM_CFG_DEFAULT_MODEL applied when --model omitted"; should_run "$name" || return 0
   local work brief out
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
-  out="$(PM_CFG_DEFAULT_MODEL=sonnet "$DISPATCH" --cd "$work" --brief-file "$brief" --print-cmd 2>/dev/null)"
-  if printf '%s' "$out" | grep -q 'claude-sonnet-5-5'; then
+  out="$(PM_CFG_DEFAULT_MODEL=sonnet-5-5 "$DISPATCH" --cd "$work" --brief-file "$brief" --print-cmd 2>/dev/null)"
+  if printf '%s' "$out" | grep -q -- '--model claude-sonnet-5-5'; then
     pass "$name"
   else
-    fail "$name" "expected claude-sonnet-5-5 from PM_CFG_DEFAULT_MODEL=sonnet, got: $(printf '%s' "$out" | tail -1)"
+    fail "$name" "expected claude-sonnet-5-5 from PM_CFG_DEFAULT_MODEL=sonnet-5-5, got: $(printf '%s' "$out" | tail -1)"
   fi
   rm -rf "$work"; rm -f "$brief"
+}
+
+# Behavior: the dated 5.5 aliases pin exact versions, unlike the family aliases.
+# Steps: --print-cmd with each dated alias; assert its dated wire id is passed:
+#   --model sonnet-5-5 -> claude-sonnet-5-5
+#   --model opus-5-5   -> claude-opus-5-5
+#   --model haiku-5-5  -> claude-haiku-5-5
+case_model_alias_dated_5_5_pins() {
+  local name="dispatch/--model sonnet-5-5, opus-5-5 and haiku-5-5 pin dated ids"; should_run "$name" || return 0
+  local work brief out bad="" a w
+  work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
+  for a in sonnet-5-5:claude-sonnet-5-5 opus-5-5:claude-opus-5-5 haiku-5-5:claude-haiku-5-5; do
+    w="${a#*:}"; a="${a%%:*}"
+    out="$("$DISPATCH" --cd "$work" --brief-file "$brief" --model "$a" --print-cmd 2>/dev/null)"
+    printf '%s' "$out" | grep -Eq -- "--model $w( |\$)" || bad+=" $a"
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "not pinned:$bad"; fi
+  rm -rf "$work"; rm -f "$brief"
+}
+
+# Behavior: the footer names the model Claude Code reports in its init event,
+#   so a family alias (`sonnet`) is recorded as the version it resolved to;
+#   without an init model the footer keeps the requested alias.
+# Steps: run the fake claude (init model claude-test) with no --model; assert
+#   the footer's model line is claude-test. Rerun with a fake whose init event
+#   has no model; assert the footer keeps the requested alias's wire id, sonnet.
+case_footer_records_model_from_init() {
+  local name="dispatch/footer records the model from the init event"; should_run "$name" || return 0
+  local bin bin2 work brief out out2
+  bin="$(mktemp -d)"; _install_fake_claude "$bin"
+  bin2="$(mktemp -d)"
+  cat > "$bin2/claude" <<'FAKEOF'
+#!/usr/bin/env bash
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fake"}'
+printf '%s\n' '{"type":"result","subtype":"success","result":"ok","is_error":false,"session_id":"fake","num_turns":1}'
+FAKEOF
+  chmod +x "$bin2/claude"
+  work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
+  out="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || true
+  out2="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin2:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || true
+  if grep -qx 'model:  claude-test' <<<"$out" && grep -qx 'model:  sonnet' <<<"$out2"; then
+    pass "$name"
+  else
+    fail "$name" "footer1=$(grep '^model:' <<<"$out") footer2=$(grep '^model:' <<<"$out2")"
+  fi
+  rm -rf "$bin" "$bin2" "$work"; rm -f "$brief"
 }
 
 case_model_alias_malformed_tsv_warns() {
@@ -679,6 +726,8 @@ case_effort_flag_overrides_alias
 case_effort_flag_default_medium
 case_effort_flag_invalid_rejected
 case_model_no_flag_resolves_default
+case_model_alias_dated_5_5_pins
+case_footer_records_model_from_init
 case_model_pm_cfg_default_model
 case_model_alias_malformed_tsv_warns
 case_no_result_event_fallback

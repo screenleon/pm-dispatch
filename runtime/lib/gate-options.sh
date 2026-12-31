@@ -83,7 +83,7 @@ gate_options_init() {
   ALLOW_DIRTY=false   # gate refuses a dirty tree atop committed changes unless this opt-in
   ACCEPT_SCOPE_TRUNCATION=false
   OVERRIDE_FILE=""
-  # "default" → omit --model → the executor adapter applies its own pinned default
+  # "default" → omit --model → the executor adapter applies its own default alias
   # (for codex, resolved via share/codex-model-aliases.tsv; decoupled from ~/.codex/config.toml).
   # The gate is analysis-heavy and must run on a full model, never the spark variant;
   # spark is opt-in only.

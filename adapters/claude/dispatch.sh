@@ -78,7 +78,7 @@ WORK_DIR=""
 MODEL=""
 EFFORT=""
 ALIAS_EFFORT=""
-DEFAULT_DISPATCH_MODEL="default"   # resolved via share/claude-model-aliases.tsv → claude-sonnet-5-5
+DEFAULT_DISPATCH_MODEL="default"   # resolved via share/claude-model-aliases.tsv → Claude Code's `sonnet` alias
 ISOLATION=""
 SCRIPT_DIR="$(cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TIMEOUT=""
@@ -187,16 +187,17 @@ if [[ -n "$ISOLATION" ]]; then
   PERMISSION_MODE="$(_resolve_permission_mode "$ISOLATION")" || exit 2
 fi
 
-# Default model resolution — mirrors codex adapter: pin pm-dispatch's own default
-# through the alias table so omitting --model always resolves to claude-sonnet-5-5,
-# decoupled from the claude CLI built-in default. Precedence: --model flag >
-# PM_CFG_DEFAULT_MODEL (from ~/.pm-dispatch/config dispatch.default_model) >
-# built-in `default` alias (→ claude-sonnet-5-5 via share/claude-model-aliases.tsv).
+# Default model resolution: omitting --model goes through the `default` alias,
+# which maps to Claude Code's own `sonnet` family alias, so a new Sonnet needs no
+# edit here (Claude Code resolves the alias; see share/claude-model-aliases.tsv).
+# Precedence: --model flag > PM_CFG_DEFAULT_MODEL (from ~/.pm-dispatch/config
+# dispatch.default_model) > built-in `default` alias. The model a run actually
+# used is read back from the stream-json init event for the footer.
 if [[ -z "$MODEL" ]]; then
   MODEL="${PM_CFG_DEFAULT_MODEL:-$DEFAULT_DISPATCH_MODEL}"
 fi
 
-# Resolve PM-facing alias (e.g. "light" → "claude-haiku-5-5") before
+# Resolve PM-facing alias (e.g. "light" → "haiku", "sonnet-5-5" → "claude-sonnet-5-5") before
 # passing to the claude CLI. Unknown values are passed through unchanged.
 [[ -n "$MODEL" ]] && _resolve_claude_model_alias "$MODEL"
 
@@ -216,6 +217,7 @@ re_resolve_effort "$EFFORT" "$ALIAS_EFFORT" || {
 RESOLVED_EFFORT="$RE_RESOLVED_EFFORT"
 
 MODEL_DISPLAY="$MODEL"; [[ -z "$MODEL_DISPLAY" ]] && MODEL_DISPLAY="<default>"
+FOOTER_MODEL=""
 
 dc_run_timestamp; TS="$DC_TS"
 LAST="/dev/null"
@@ -340,6 +342,12 @@ if [[ -s "$TRACE" ]]; then
      [[ "$(jq -r 'select(.type == "result") | .is_error // false' "$TRACE" 2>/dev/null | tail -1)" == "true" ]]; then
     EXIT=1
   fi
+  # The footer's model is the model the run actually used: Claude Code names it
+  # in the stream-json init event, which matters now that the default is a
+  # family alias (`sonnet`) that Claude Code resolves. Without an init event
+  # (old CLI, early failure) the footer keeps the requested alias.
+  _claude_used_model="$(jq -r 'select(.type == "system" and .subtype == "init") | .model // empty | strings' "$TRACE" 2>/dev/null | head -n 1)" || _claude_used_model=""
+  [[ "$_claude_used_model" =~ ^[A-Za-z0-9._:/@-]+$ ]] && FOOTER_MODEL="$_claude_used_model"
 fi
 
 # Re-point latest.* now that the per-run files exist (usable copies on
@@ -368,6 +376,6 @@ fi
   fi
 } | tee -a "$STDERR_LOG" >&2
 
-dc_print_footer "$TRACE" "$LAST" "$STDERR_LOG" "$EXIT" "$MODEL"
+dc_print_footer "$TRACE" "$LAST" "$STDERR_LOG" "$EXIT" "${FOOTER_MODEL:-$MODEL}"
 
 exit $EXIT

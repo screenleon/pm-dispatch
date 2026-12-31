@@ -8,34 +8,40 @@
 # Executor-agnostic alias — use in briefs, PM routing, and dispatch policy docs:
 #   `light`  — lightweight/fast model for targeted changes (< 50 lines, ≤ 2 files,
 #              no new behavioral units). Mapped per executor:
-#                claude → haiku       (claude-haiku-5-5)
-#                codex  → luna        (gpt-6-luna, see codex-model-aliases.tsv)
+#                claude → haiku       (Claude Code's haiku alias)
+#                codex  → luna        (newest gpt-*-luna, see codex-model-aliases.tsv)
 #
-# Default model: pm-dispatch pins its OWN default model (the `default` alias,
-# which resolves to claude-sonnet-5-5 via this file), decoupled from the claude
-# CLI built-in default. Omitting --model therefore dispatches on claude-sonnet-5-5
-# — NOT whatever the local claude CLI defaults to. Precedence: --model flag >
-# PM_CFG_DEFAULT_MODEL > built-in `default` alias.
-# Override per-host via ~/.pm-dispatch/config `dispatch.default_model`.
-# Rollback: --model sonnet-5 (claude-sonnet-5) or --model claude-sonnet-4-6
+# Default model: the `default`, `sonnet`, `opus`, `haiku` and `light` aliases
+# map to Claude Code's own family aliases (`sonnet`, `opus`, `haiku`), which
+# Claude Code resolves to the newest model of that family and updates over
+# time, so a new model needs no edit here. The model a run actually used is
+# read from the stream-json init event and recorded in the dispatch footer.
+# Precedence: --model flag > PM_CFG_DEFAULT_MODEL > built-in `default` alias.
+# To pin a version: pass a dated alias below (e.g. --model sonnet-5-5), set
+# ~/.pm-dispatch/config `dispatch.default_model`, or set Claude Code's own
+# ANTHROPIC_DEFAULT_SONNET_MODEL / _OPUS_ / _HAIKU_ variables, which control
+# what its family aliases resolve to.
 #
 # Legacy/prior-generation aliases (kept selectable, not the default; confirmed
 # against platform.claude.com/docs 2026-07-12 — Claude Opus 4.7 has a 1M-token
 # context window; claude-sonnet-4-5 is a convenience alias for the dated
 # snapshot claude-sonnet-4-5-20250929):
-#   sonnet-5 / sonnet-4-6 / sonnet-4-5 — prior Sonnet generations, superseded by claude-sonnet-5-5
-#   opus-4-8 / opus-4-7 / opus-4-6     — prior Opus generations, superseded by claude-opus-5-5
-#   haiku-4-5                          — prior Haiku generation, superseded by claude-haiku-5-5
+#   sonnet-5-5 / opus-5-5 / haiku-5-5  — dated pins of the 5.5 generation
+#   sonnet-5 / sonnet-4-6 / sonnet-4-5 — prior Sonnet generations
+#   opus-4-8 / opus-4-7 / opus-4-6     — prior Opus generations
+#   haiku-4-5                          — prior Haiku generation
 #
-# Context window reference:
-#   light / haiku    — claude-haiku-5-5  ~200K tokens, faster + cheaper
-#   default / sonnet — claude-sonnet-5-5 ~200K tokens (1M with long-context pricing), balanced
-#   opus             — claude-opus-5-5   most capable (ask user first)
-default	claude-sonnet-5-5	normal
-sonnet	claude-sonnet-5-5	normal
-light	claude-haiku-5-5	normal
-haiku	claude-haiku-5-5	normal
-opus	claude-opus-5-5	high
+# Family aliases resolve on the Claude Code side; on Bedrock, Vertex or
+# Foundry, or under organization restrictions, they can resolve to an older
+# version (see https://code.claude.com/docs/en/model-config).
+default	sonnet	normal
+sonnet	sonnet	normal
+light	haiku	normal
+haiku	haiku	normal
+opus	opus	high
+sonnet-5-5	claude-sonnet-5-5	normal
+opus-5-5	claude-opus-5-5	high
+haiku-5-5	claude-haiku-5-5	normal
 sonnet-5	claude-sonnet-5	normal
 sonnet-4-6	claude-sonnet-4-6	normal
 sonnet-4-5	claude-sonnet-4-5-20250929	normal
