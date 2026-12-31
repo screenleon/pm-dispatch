@@ -335,6 +335,7 @@ test_an_index_without_card_lines_starts_no_process() {
 #   bash's own clock now, not from date).
 # Steps: one card whose topic matches the prompt; take the UTC epoch day before and after the hook run; read the
 #   usage store back and assert the card's day lies between the two (so a run across midnight still passes).
+#   Run it again with counting stubs for date, grep, dirname and mkdir first on PATH: none is started.
 test_a_keyword_hit_records_todays_day() {
   local name="memory-hook/a-keyword-hit-records-todays-day"
   should_run "$name" || return 0
@@ -345,10 +346,46 @@ test_a_keyword_hit_records_todays_day() {
   after=$(( $(date -u +%s) / 86400 ))
   rows="$(bash -c '. "$1/runtime/lib/memory.sh"; memory_usage_read "$(memory_usage_sidecar_path "$2")"' _ "$REPO_ROOT" "$mem" 2>/dev/null || true)"
   IFS=$'\t' read -r rel acc last < <(grep -v '^#' <<<"$rows" | grep -m1 'p1.md' || true)
-  if [[ "$rel" == p1.md && "$acc" == 1 && "$last" =~ ^[0-9]+$ ]] && (( last >= before && last <= after )); then
+  # A second hit, with the usage directory there, starts no date, grep, dirname or mkdir of the hook's own
+  # (date only where bash's printf has %(%s)T, as on bash 4.2 and later).
+  local stubs log tool real starts bad=""
+  stubs="$(mktemp -d "$tmp_root/day-stubs.XXXXXX")"; log="$stubs/log"
+  for tool in date grep dirname mkdir; do
+    real="$(command -v "$tool" || true)"
+    [[ -n "$real" ]] || continue
+    printf '#!/bin/sh\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$tool" "$log" "$real" > "$stubs/$tool"
+    chmod +x "$stubs/$tool"
+  done
+  : > "$log"
+  _run_hook "$mem" "topic1 matters here" "$stubs" >/dev/null
+  printf -v _probe '%(%s)T' -1 2>/dev/null || sed -i '/^date$/d' "$log"
+  starts="$(sort "$log" | uniq -c | tr -s ' ' | tr '\n' ';')"
+  [[ -z "$starts" ]] || bad+=" second-run-starts=$starts"
+  if [[ "$rel" == p1.md && "$acc" == 1 && "$last" =~ ^[0-9]+$ && -z "$bad" ]] && (( last >= before && last <= after )); then
     pass "$name"
   else
-    fail "$name" "rel=$rel acc=$acc last=$last want a day from $before to $after; rows=$(tr '\n' '|' <<<"$rows")"
+    fail "$name" "rel=$rel acc=$acc last=$last want a day from $before to $after;$bad rows=$(tr '\n' '|' <<<"$rows")"
+  fi
+}
+
+# Behavior: an index with a NUL byte on its heading line is still read line by line, so its cards' metadata,
+#   pins included, counts (grep used to call such a file binary and the hook then read no card metadata).
+# Steps: a heading line holding a NUL, then a plain card and a pinned card; assert the pinned card comes first
+#   and the plain card is still injected.
+test_an_index_with_a_nul_byte_keeps_its_pins() {
+  local name="memory-hook/an-index-with-a-nul-byte-keeps-its-pins"
+  should_run "$name" || return 0
+  local mem out first_card
+  mem="$(mktemp -d "$tmp_root/nul-mem.XXXXXX")"
+  printf -- '---\nname: plain\nstatus: active\n---\nbody\n' > "$mem/plain.md"
+  printf -- '---\nname: pin\npriority: always\nstatus: active\n---\nbody\n' > "$mem/pin.md"
+  printf -- '# Memory \0 index\n- [plain](plain.md) — the plain card\n- [pin](pin.md) — the pinned card\n' > "$mem/MEMORY.md"
+  out="$(_run_hook "$mem" "nothing matches" "")"
+  first_card="$(grep -m1 -E '^- \[' <<<"$out" || true)"
+  if [[ "$first_card" == '- [pin](pin.md) — the pinned card' && "$out" == *'- [plain](plain.md) — the plain card'* ]]; then
+    pass "$name"
+  else
+    fail "$name" "first=${first_card:0:60} out=${out:0:200}"
   fi
 }
 
@@ -451,6 +488,7 @@ test_edge_cards_print_what_the_hook_always_printed
 test_no_memory_path_starts_no_process_bash_can_do
 test_an_index_without_card_lines_starts_no_process
 test_a_keyword_hit_records_todays_day
+test_an_index_with_a_nul_byte_keeps_its_pins
 test_memory_path_walk_matches_dirname_and_tr
 test_a_project_path_with_dots_underscores_and_spaces_is_injected
 test_no_memory_path_in_a_git_repo_makes_few_forks
