@@ -1483,14 +1483,62 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
 }
 
+# Behavior: the model-list cache is used only when both the file and its
+#   directory are safe; otherwise the run ignores it, and a query failure falls
+#   back to the tier pin instead of an unsafe stale list. A find error while
+#   checking permissions counts as unsafe.
+# Steps: in a fresh cache directory each time, plant a list claiming gpt-50-sol
+#   and run --model sol: (a) directory mode 757 (others, not group, can
+#   write); (b) cache file is a symlink to the planted list; (c) cache file mode 664 in a 755 directory; (d) directory
+#   775, planted list over a day old, and the codex query fails; (e) directory
+#   755 with a find shim that fails whenever asked about permissions. Assert
+#   gpt-50-sol is never picked and the planted list is never changed.
+case_model_alias_tier_cache_rejects_unsafe_entries() {
+  local name="model-alias/codex list cache rejects unsafe files and directories"
+  local bin fbin work brief list log root d f out rc bad="" step want real_find
+  should_run "$name" || return 0
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  fbin="$(mktemp -d)"; real_find="$(command -v find)"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -perm ]] && exit 1; done\nexec %q "$@"\n' "$real_find" > "$fbin/find"
+  chmod +x "$fbin/find"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: unsafe cache test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"; root="$(mktemp -d)"
+  printf '%s\n' 'gpt-6.4-sol' > "$list"
+  for step in other-writable-dir symlink-file group-writable-file stale-unsafe-fail find-error; do
+    d="$root/$step/cache"; mkdir -p "$d"; chmod 755 "$d"
+    f="$d/codex-models-codex-cli_9.9.9_.txt"
+    printf '%s\n' 'gpt-50-sol' > "$root/$step/planted"; chmod 644 "$root/$step/planted"
+    want="gpt-6.4-sol"
+    local -a extra=()
+    case "$step" in
+      other-writable-dir) cp "$root/$step/planted" "$f"; chmod 757 "$d" ;;
+      symlink-file) ln -s "$root/$step/planted" "$f" ;;
+      group-writable-file) cp "$root/$step/planted" "$f"; chmod 664 "$f" ;;
+      stale-unsafe-fail) cp "$root/$step/planted" "$f"; touch -t 200001010000 "$f"; chmod 775 "$d"
+        extra=(FAKE_CODEX_FAIL=1); want="gpt-6.2-sol" ;;
+      find-error) cp "$root/$step/planted" "$f"; extra=(PATH="$fbin:$bin:$PATH") ;;
+    esac
+    rc=0
+    out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_DISPATCH_CACHE_DIR="$d" "${extra[@]}" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 && "$out" == *"-m $want "* && "$out" != *gpt-50-sol* && "$(cat "$root/$step/planted")" == gpt-50-sol ]] \
+      || bad+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
+    chmod 755 "$d" 2>/dev/null || true
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad"; fi
+  rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
+}
+
 # Behavior: PM_CODEX_MODELS_TIMEOUT overrides the query bounds only when it is a
-#   positive whole number; 0 or a non-number keeps the defaults (10 s for
-#   --version, 30 s for the list) instead of disabling the limit.
+#   whole number of seconds from 1 to 99999 (leading zeros allowed); 0, a
+#   non-number or a larger value keeps the defaults (10 s for --version, 30 s
+#   for the list) instead of disabling the limit.
 # Steps: put a timeout shim first on PATH that logs its arguments and runs the
-#   real timeout; run --model sol with the variable set to 0, abc and 7; assert
-#   the logged bounds for each.
+#   real timeout; run --model sol with the variable set to 0, abc, 100000, 7
+#   and 07; assert the logged bounds for each.
 case_model_alias_tier_timeout_value_is_validated() {
-  local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only a positive whole number"
+  local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only 1 to 99999 seconds"
   local bin work brief list log tlog v want bad="" rc real_timeout
   should_run "$name" || return 0
   real_timeout="$(command -v timeout || true)"
@@ -1506,7 +1554,7 @@ case_model_alias_tier_timeout_value_is_validated() {
   brief="$(mktemp --suffix=.md)"; printf 'goal: timeout value test\n' > "$brief"
   list="$(mktemp)"; log="$(mktemp)"
   printf '%s\n' 'gpt-6.4-sol' > "$list"
-  for v in 0:10/30 abc:10/30 7:7/7; do
+  for v in 0:10/30 abc:10/30 100000:10/30 7:7/7 07:7/7; do
     want="${v#*:}"; v="${v%%:*}"
     : > "$tlog"; rc=0
     env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
@@ -1545,6 +1593,7 @@ case_model_alias_light
 case_model_alias_tier_picks_newest_listed
 case_model_alias_tier_queries_and_caches_codex_list
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked
+case_model_alias_tier_cache_rejects_unsafe_entries
 case_model_alias_tier_timeout_value_is_validated
 case_footer_records_resolved_codex_model
 

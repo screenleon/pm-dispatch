@@ -153,7 +153,7 @@ _resolve_model_alias() {
 # models whose visibility is not "hide"; for any other text, the text itself.
 # The ids are cached per CLI version for a day under $PM_DISPATCH_CACHE_DIR
 # (default ${XDG_CACHE_HOME:-~/.cache}/pm-dispatch). Each CLI call is bounded
-# (PM_CODEX_MODELS_TIMEOUT seconds when it is a positive whole number; default
+# (PM_CODEX_MODELS_TIMEOUT seconds when it is a whole number from 1 to 99999; default
 # 10 for --version, 30 for the list)
 # and killed 5 s after TERM if it ignores it; with no timeout command the CLI
 # is not asked.
@@ -186,17 +186,25 @@ _codex_models_ids() {
   fi
 }
 
+# _codex_no_shared_write <path>: true only when find succeeds and reports that
+# neither the group nor others can write <path>; a find error counts as unsafe.
+_codex_no_shared_write() {
+  local hit
+  hit="$(find "$1" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null)" || return 1
+  [[ -z "$hit" ]]
+}
+
 # _codex_cache_dir_safe <dir>: true when this user owns <dir> and neither its
 # group nor others can write it, so nobody else can plant or swap a model list.
 _codex_cache_dir_safe() {
-  [[ -d "$1" && ! -L "$1" && -O "$1" ]] || return 1
-  [[ -z "$(find "$1" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2>/dev/null)" ]]
+  [[ -d "$1" && ! -L "$1" && -O "$1" ]] && _codex_no_shared_write "$1"
 }
 
-# _codex_cache_readable <file>: a regular file this user owns, not a symlink,
-# in a safe cache directory.
+# _codex_cache_readable <file>: a non-empty regular file this user owns, not a
+# symlink, that neither its group nor others can write, in a safe directory.
 _codex_cache_readable() {
-  [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]] && _codex_cache_dir_safe "${1%/*}"
+  [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]] \
+    && _codex_no_shared_write "$1" && _codex_cache_dir_safe "${1%/*}"
 }
 
 _codex_models_list() {
@@ -212,10 +220,11 @@ _codex_models_list() {
     return 0
   fi
   local ver cache_dir cache_file raw ids tmp out rc=0 t_ver=10 t_list=30
-  # Only a positive whole number overrides the bounds; 0, a negative or a
-  # non-number would otherwise disable or break the time limit.
-  if [[ "${PM_CODEX_MODELS_TIMEOUT:-}" =~ ^[1-9][0-9]{0,4}$ ]]; then
-    t_ver="$PM_CODEX_MODELS_TIMEOUT"; t_list="$PM_CODEX_MODELS_TIMEOUT"
+  # Only a whole number of seconds from 1 to 99999 (leading zeros allowed)
+  # overrides the bounds; 0, a negative or a non-number would otherwise disable
+  # or break the time limit.
+  if [[ "${PM_CODEX_MODELS_TIMEOUT:-}" =~ ^[0-9]{1,5}$ ]] && (( 10#$PM_CODEX_MODELS_TIMEOUT > 0 )); then
+    t_ver=$(( 10#$PM_CODEX_MODELS_TIMEOUT )); t_list="$t_ver"
   fi
   # Each query writes to a file, not a pipe: a process codex leaves behind after
   # the time limit would hold a pipe open, and some timeout implementations
