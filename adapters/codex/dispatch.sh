@@ -197,16 +197,24 @@ _codex_models_list() {
     CODEX_LIST_NOTE="no timeout command to bound the codex query"
     return 0
   fi
-  local ver cache_dir cache_file raw ids tmp rc=0
-  ver="$(_codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-10}" codex --version 2>/dev/null | head -n 1 | tr -c 'A-Za-z0-9._-' '_')" || ver=""
+  local ver cache_dir cache_file raw ids tmp out rc=0
+  # Each query writes to a file, not a pipe: a process codex leaves behind after
+  # the time limit would hold a pipe open, and some timeout implementations
+  # (uutils) signal only the direct child, not its process group.
+  out="$(mktemp)" || return 0
+  _codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-10}" codex --version > "$out" 2>/dev/null || true
+  ver="$(head -n 1 "$out" | tr -c 'A-Za-z0-9._-' '_')" || ver=""
   [[ -n "$ver" ]] || ver="unknown"
   cache_dir="${PM_DISPATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pm-dispatch}"
   cache_file="$cache_dir/codex-models-$ver.txt"
   if [[ -s "$cache_file" && -n "$(find "$cache_file" -mmin -1440 2>/dev/null)" ]]; then
+    rm -f "$out"
     cat "$cache_file"
     return 0
   fi
-  raw="$(_codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-30}" codex debug models 2>/dev/null)" || rc=$?
+  _codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-30}" codex debug models > "$out" 2>/dev/null || rc=$?
+  raw="$(cat "$out" 2>/dev/null)" || raw=""
+  rm -f "$out"
   ids=""
   [[ "$rc" -eq 0 && -n "$raw" ]] && ids="$(printf '%s' "$raw" | _codex_models_ids)"
   if [[ -z "$ids" ]]; then
