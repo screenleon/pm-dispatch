@@ -17,7 +17,7 @@
 # time, so a new model needs no edit here. The model a run actually used is
 # read from the stream-json init event and recorded in the dispatch footer.
 # Precedence: --model flag > PM_CFG_DEFAULT_MODEL > built-in `default` alias.
-# To pin a version: pass a dated alias below (e.g. --model sonnet-5-5), set
+# To pin a version: pass a dated alias below (e.g. --model sonnet-5-6), set
 # ~/.pm-dispatch/config `dispatch.default_model`, or set Claude Code's own
 # ANTHROPIC_DEFAULT_SONNET_MODEL / _OPUS_ / _HAIKU_ variables, which control
 # what its family aliases resolve to.
@@ -26,6 +26,7 @@
 # against platform.claude.com/docs 2026-07-12 — Claude Opus 4.7 has a 1M-token
 # context window; claude-sonnet-4-5 is a convenience alias for the dated
 # snapshot claude-sonnet-4-5-20250929):
+#   sonnet-5-6 / opus-5-6              — dated pins of the 5.6 generation
 #   sonnet-5-5 / opus-5-5 / haiku-5-5  — dated pins of the 5.5 generation
 #   sonnet-5 / sonnet-4-6 / sonnet-4-5 — prior Sonnet generations
 #   opus-4-8 / opus-4-7 / opus-4-6     — prior Opus generations
@@ -39,6 +40,8 @@ sonnet	sonnet	normal
 light	haiku	normal
 haiku	haiku	normal
 opus	opus	high
+sonnet-5-6	claude-sonnet-5-6	normal
+opus-5-6	claude-opus-5-6	high
 sonnet-5-5	claude-sonnet-5-5	normal
 opus-5-5	claude-opus-5-5	high
 haiku-5-5	claude-haiku-5-5	normal
