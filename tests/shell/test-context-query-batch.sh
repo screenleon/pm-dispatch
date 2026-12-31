@@ -283,16 +283,19 @@ case_batch_fts_text_is_a_short_prefix_without_tabs() {
     CREATE TABLE file_chunks(file_id INTEGER, heading TEXT, text TEXT, line_start INTEGER, line_end INTEGER);" \
     >/dev/null 2>&1 || { fail "$name" "setup: could not create the fixture tables"; return 0; }
   long_tail="$(printf 'filler %.0s' {1..300})"
-  # Only the FTS5 module may be missing on a supported host.
-  sqlite3 "$repo/.pm-dispatch/ctx/context.db" "
-    CREATE VIRTUAL TABLE content_fts USING fts5(ref, text, line_end UNINDEXED);
+  # Only the FTS5 module may be missing on a supported host: a failed CREATE is a skip, a failed INSERT
+  # after it is a broken fixture and fails the case.
+  local sql_err
+  sqlite3 "$repo/.pm-dispatch/ctx/context.db" "CREATE VIRTUAL TABLE content_fts USING fts5(ref, text, line_end UNINDEXED);" \
+    >/dev/null 2>&1 || { skip "$name" "this sqlite3 build cannot create the FTS5 table"; return 0; }
+  sql_err="$(sqlite3 "$repo/.pm-dispatch/ctx/context.db" "
     INSERT INTO content_fts VALUES
       ('docs/t.md:7', 'tabword' || char(9) || 'second', 12),
       ('docs/v.md:2', 'tabword ' || '${long_tail:0:120}' || char(9) || 'after the tab', 9),
       ('docs/w.md:1', 'tabword 日本語のテキスト ' || '${long_tail}', 4),
       ('docs/x1.md:1', 'other words', 1), ('docs/x2.md:1', 'more words', 1), ('docs/x3.md:1', 'still more', 1),
-      ('docs/x4.md:1', 'none here', 1), ('docs/x5.md:1', 'nor here', 1), ('docs/x6.md:1', 'last one', 1);" \
-    >/dev/null 2>&1 || { skip "$name" "this sqlite3 build cannot create the FTS5 table"; return 0; }
+      ('docs/x4.md:1', 'none here', 1), ('docs/x5.md:1', 'nor here', 1), ('docs/x6.md:1', 'last one', 1);" 2>&1 >/dev/null)" \
+    || { fail "$name" "setup: the FTS5 rows could not be inserted: $sql_err"; return 0; }
   # The snippet is cut by bash, which counts characters or bytes as its locale says; cut the same way here.
   snip_v="tabword ${long_tail:0:120}"; snip_v="${snip_v:0:80}"
   snip_w="tabword 日本語のテキスト ${long_tail}"; snip_w="${snip_w:0:80}"
@@ -328,7 +331,7 @@ case_batch_fts_text_is_a_short_prefix_without_tabs() {
     CREATE VIRTUAL TABLE content_fts USING fts5(ref, text, line_end UNINDEXED);
     INSERT INTO content_fts VALUES ('d/99.md:1', '${t99}', 1), ('d/100.md:1', '${t100}', 1), ('d/101.md:1', '${t101}', 1),
       ('d/cjk.md:1', '${cjk_full}', 1);" \
-    >/dev/null 2>&1 || bad+=" ascii-setup"
+    >/dev/null 2>&1 || { fail "$name" "setup: the ASCII and CJK fixture could not be built"; return 0; }
   got_texts="$(bash -c '
     . "$1/runtime/lib/pmctl-context.sh"
     _ctx_query_sql_var script both "" asciiword
