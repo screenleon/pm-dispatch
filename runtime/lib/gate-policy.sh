@@ -21,7 +21,7 @@ _gate_assurance_policy_snapshot() {
 # Gate rigor presets. Defaults do not assert actual coverage or execution topology.
 tier	default_reviewers	evidence_floor
 express	critic,qa-tester	reviewer-verdicts
-standard	critic,qa-tester,architecture-reviewer	reviewer-verdicts
+standard	critic,qa-tester	reviewer-verdicts
 full	critic,qa-tester,architecture-reviewer,security-reviewer,risk-reviewer	reviewer-verdicts
 GATE_ASSURANCE_TIERS_TSV
       # END GENERATED from core/policy/gate-tiers.tsv
@@ -66,7 +66,7 @@ GATE_POLICY_CONSUMERS_TSV
 signal	match_source	pattern	minimum_tier	required_reviewers	recommended_mode
 docs-only	classification	docs-only	express	none	sequential
 bounded-runtime	classification	bounded-runtime	express	none	sequential
-medium-change	classification	medium-change	standard	architecture-reviewer	parallel
+medium-change	classification	medium-change	standard	none	parallel
 large-change	classification	large-change	full	critic,qa-tester,architecture-reviewer,security-reviewer,risk-reviewer	parallel
 binary-change	classification	binary-change	standard	architecture-reviewer	parallel
 renamed-input	classification	renamed	express	none	sequential

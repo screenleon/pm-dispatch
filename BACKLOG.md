@@ -2971,6 +2971,8 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **進度（2026-12-30）**：(a) 的分組已加：`gate stats --json` 多了 `by_tier_reviewer.<tier>.<reviewer>`，文字報告列出每個 tier、每位 reviewer 的 `with-findings`。真實 state store 的比例（#814 留言，380 個完整 gate）：critic、qa-tester 有發現的 gate 約 47% 到 59%，risk-reviewer 在 full 34%，security-reviewer 15% 到 17% 但多為 high，architecture-reviewer 在 standard 11%。移出 standard 預設名單前查到：升到 standard 的 signal（medium-change、binary-change、cross-boundary、public-contract-path、brief-architecture-minor）本身都要求 architecture-reviewer，預設名單幾乎不影響派遣。所以先加 `by_reviewer_source`：依派遣原因（consumer policy、signal、explicit、tier default）分開統計，看是哪個 signal 派了它卻少有發現，再決定要不要改政策。
 
+**進度（2026-12-31）**：`by_reviewer_source` 已加（#814、#815）。真實資料（#814 留言，269 個有記錄派遣原因的 gate）：medium-change 派的 architecture-reviewer 只有 10% 的 gate 有發現（129 次中 13 次），其他要求它的 signal 約 18% 到 20%。另外算了「改了以後不再派它」的 gate：86 個，其中 8 個有發現，5 個其他 reviewer 在同一 gate 也找到，獨有 3 個（1 high：儲存格式改了沒處理舊資料），沒有任何 gate 的判定只靠它。LiEn 決定：把 architecture-reviewer 從 standard 預設與 medium-change 的 required_reviewers 移出，並在 critic 的檢查項加上「儲存資料相容性」補那類問題（見 DECISIONS 2026-12-31）。(b)(c) 尚未開始。
+
 **See**: [[CC-685]]（gate 耗時）、`docs/review-model.md`、`docs/CONCEPTS.md`（把反覆出現的「不該那樣做」寫成 hook）。
 
 ## CC-717 — CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間 ✅ 2026-12-30

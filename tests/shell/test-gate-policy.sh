@@ -462,6 +462,40 @@ case_resolver_unmatched_signal_cost() {
   fi
 }
 
+case_resolver_architecture_reviewer_follows_signals() {
+  # Behavior: the standard tier's defaults are critic and qa-tester only, and
+  # medium-change raises the tier without requiring architecture-reviewer
+  # (CC-716: it found something in 10% of the gates medium-change sent it to,
+  # and 3 of the 8 findings in the gates it would leave were its alone). A
+  # signal that still requires it, here cross-boundary, still adds it.
+  # Steps: resolve, against the canonical policy tables, a medium-change
+  # subject with no other signal, then the same subject also matching
+  # cross-boundary; assert both resolutions.
+  local name="policy resolver: medium-change reaches standard without architecture-reviewer; cross-boundary still adds it"
+  should_run "$name" || return 0
+  local base medium cross rc=0
+  base='{
+    policy:"generic",policy_source:"repo",scope_fingerprint:("a" * 64),
+    requested:{tier:"auto",mode:"default",pass_kind:"initial",reviewers:null},
+    reviewer_vocabulary:["critic","qa-tester","architecture-reviewer","security-reviewer","risk-reviewer"],
+    changed_paths:["runtime/lib/example.sh"],
+    classification:{architecture_impact:"none",line_changes:120,binary_or_unknown_count:0,layer_roots:["runtime"]},
+    reviewer_override:null
+  }'
+  medium="$(PR_GATE_POLICY_DIR="$REPO_ROOT/core/policy" _gate_policy_resolve \
+    "$(jq -nc "$base + {classifications:[{id:\"medium-change\",matches:[\"medium-change\"]}]}")")" || rc=$?
+  cross="$(PR_GATE_POLICY_DIR="$REPO_ROOT/core/policy" _gate_policy_resolve \
+    "$(jq -nc "$base + {classifications:[{id:\"medium-change\",matches:[\"medium-change\"]},{id:\"cross-boundary\",matches:[\"cross-boundary\"]}]}")")" || rc=$?
+  if [[ "$rc" -eq 0 ]] \
+    && jq -e '.resolved == {tier:"standard",mode:"parallel",reviewers:["critic","qa-tester"]}
+      and ([.matched_signals[] | select(.id == "medium-change") | .required_reviewers] == [[]])' <<<"$medium" >/dev/null \
+    && jq -e '.resolved == {tier:"standard",mode:"parallel",reviewers:["critic","qa-tester","architecture-reviewer"]}' <<<"$cross" >/dev/null; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc medium=$(jq -c '{resolved, s: [.matched_signals[]? | {id, required_reviewers}]}' <<<"$medium" 2>/dev/null) cross=$(jq -c '.resolved' <<<"$cross" 2>/dev/null)"
+  fi
+}
+
 case_header_marks_generated_matches_head_grep() {
   # Behavior: the generated-file header check answers exactly as the
   # `head -n 8 | grep -iE` pipeline it replaced, without starting a process.
@@ -657,4 +691,5 @@ case_resolver_rejects_unreadable_input_without_aborting
 case_resolver_path_lines_keep_grep_semantics
 case_resolver_keeps_a_matches_list_over_the_windows_command_line
 case_resolver_unmatched_signal_cost
+case_resolver_architecture_reviewer_follows_signals
 th_summary

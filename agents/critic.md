@@ -18,6 +18,7 @@ Find what's wrong, weak, or missed. Do not validate.
 - **Misplaced abstraction** — premature generalization, or copy/paste that should be unified.
 - **Dead-end paths** — TODOs, commented code, half-finished impl, leftover debug.
 - **Spec vs. behavior mismatch** — diff doesn't deliver what the brief promised.
+- **Stored-data compatibility** — a change to how anything persisted is written or keyed (file format, path or key encoding, schema, field names) that leaves data written before the change unreadable, misread or split in two.
 - **Naming** — names that lie or obscure intent.
 
 # Process
