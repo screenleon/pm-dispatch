@@ -103,9 +103,21 @@ memory_resolution_source=""
 memory_path="$memory_dir/MEMORY.md"
 [[ -f "$memory_path" ]] || exit 0
 
+# The index lines ("- " at the start), read by bash: grep was a process per prompt, and an index with no
+# such line (an empty or new MEMORY.md) has nothing to inject, so the hook ends here before it starts any
+# process (on native Windows each costs tens of milliseconds). The last line counts without a newline too.
+_index_lines=()
+while IFS= read -r _line || [[ -n "$_line" ]]; do
+  [[ "$_line" == "- "* ]] && _index_lines+=("$_line")
+done < "$memory_path" 2>/dev/null || true
+[[ "${#_index_lines[@]}" -gt 0 ]] || exit 0
+
 # Load usage telemetry (read-only snapshot; ranking uses pre-access state).
 usage_sidecar=$(memory_usage_sidecar_path "$memory_dir")
-today_day=$(( $(date +%s) / 86400 ))
+# printf's %(%s)T is bash's own clock (4.2+); date only where it is missing.
+printf -v _now '%(%s)T' -1 2>/dev/null || _now=""
+[[ "$_now" =~ ^[0-9]+$ ]] || _now="$(date +%s)"
+today_day=$(( _now / 86400 ))
 # memory_usage_load absorbs the absent-store and sqlite→legacy-TSV cases and
 # publishes MEMORY_USAGE_ACC / MEMORY_USAGE_LAST. Ranking is best-effort: an
 # unreadable sidecar degrades to "no frecency signal" rather than failing the
@@ -139,11 +151,11 @@ printf '%s\n' "${prompt_kws[@]+"${prompt_kws[@]}"}" > "$_kw_file"
 # builtin, so this costs no process per card.
 _link_re='^\- \[([^]]*)\]\(([^)]*\.md)\)'
 _allowed=()
-while IFS= read -r _line; do
+for _line in "${_index_lines[@]}"; do
   if [[ "$_line" =~ $_link_re && -f "$memory_dir/${BASH_REMATCH[2]}" ]]; then
     _allowed+=("${BASH_REMATCH[2]}")
   fi
-done < <(grep '^- ' "$memory_path" 2>/dev/null) || true
+done
 printf '%s\n' "${_allowed[@]+"${_allowed[@]}"}" > "$_allow_file"
 
 # Tier1 = manual pin only (`priority: always`). `status` is lifecycle metadata (used for GC), not an
@@ -216,7 +228,10 @@ fi
 if [[ "${#usage_hits[@]}" -gt 0 ]]; then
   # The lock file lives beside the sidecar; its directory must exist before
   # serialize_with_lock opens it.
-  mkdir -p "$(dirname "$usage_sidecar")" 2>/dev/null || true
+  # dirname by parameter expansion: "a/b" -> "a", "/b" -> "/", "b" -> "."
+  _sidecar_dir="${usage_sidecar%/*}"
+  if [[ "$_sidecar_dir" == "$usage_sidecar" ]]; then _sidecar_dir="."; elif [[ -z "$_sidecar_dir" ]]; then _sidecar_dir="/"; fi
+  [[ -d "$_sidecar_dir" ]] || mkdir -p "$_sidecar_dir" 2>/dev/null || true
   if [[ "$usage_sidecar" == *.sqlite3 ]]; then
     memory_usage_commit "$usage_sidecar" "$MEMORY_DECAY_THRESHOLD" "$today_day" \
       "${usage_hits[@]}" >/dev/null 2>&1 || true

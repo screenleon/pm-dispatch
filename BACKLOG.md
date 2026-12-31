@@ -2376,6 +2376,8 @@ symlink 或改名的 adapter 仍被拒絕。
 5. 三平台基準：issue 要求原生 Windows、原生 Linux、WSL 各自的 baseline/after、cold/warm p50/p95；本票只有原生 Windows 單機的單次數字，Linux 與 WSL 只驗證了「行為相同、測試通過」，沒有量速度。
 6. `/simplify` 審查提出、屬實但不在本票做的後續：(a) 卡片 frontmatter 規則現在有三份實作（此處 `^---` 圍欄，`pmctl-memory.sh` 的 `_mem_card_repo_refs` / `_mem_card_top_keys` 用 `^---[[:space:]]*$`，加上 lint），應統一成共用原語並讓 GC、stats、search 重用；本票刻意保持舊規則以不改行為。(b) 把 snapshot 拆成「中繼資料」與「計分」兩層。(c) 多處 `jq` 的 NUL 分隔讀取可抽成共用 helper。(d) 計數 stub（`_counting_stub_dir`）搬到 `tests/lib`。(e) 再省兩個 `jq`（resolve 結果與日期運算，各約 70 毫秒）。(f) 排名迴圈到 1000 張以上才顯著，必要時讓 awk 讀 usage 並直接輸出 composite。
 
+**已做 2026-12-31（空索引與小行程）**：原生 Windows 新量測（i7-1065G7、Git Bash、單機各 5 次）：沒有 `MEMORY.md` 569 ms、`MEMORY.md` 是空的 858 ms、100 張卡 1,573 ms，空索引比沒有檔案多約 6 個外部行程（`date`、`mktemp` 兩次、`grep`、`awk`、`rm`）。現在由 bash 讀索引行（取代 `grep '^- '`，最後一行沒有換行也算），沒有任何 `- ` 行就直接結束，不啟動任何行程；時間改用 `printf '%(%s)T'`（不支援時才用 `date`）；usage 目錄的 `dirname` 改為參數展開，目錄已存在就不 `mkdir`。Linux 上空索引 6 個外部行程 → 0；有卡片時少 `date`、`grep`、`dirname`、`mkdir`。原生 Windows 待實測。已知差異：二進位的 `MEMORY.md`（含 NUL）以前由 `grep` 印出「binary file matches」，現在由 bash 照行讀。測試：`test_an_index_without_card_lines_starts_no_process`（空檔、只有標題、有 usage 檔三種都不啟動行程；只有一行且沒換行的索引仍會注入），換回舊 hook 或拿掉「最後一行沒換行」的處理都會失敗。
+
 **Evidence boundary**：issue 沒有使用者實際的安裝 revision、卡片數、episodes 大小與分階段量測；這裡的卡片是我合成的（每張約 600 位元組，含 frontmatter），所以「約 130 張卡越過 30 秒」是我的機器上的線性外推，不是使用者環境的結果。
 
 **發現（順帶，與本票無關）**：CRLF 結尾的卡片，`priority: always` 在 Linux 上不會被釘住（值帶 CR），在原生 Windows 的 awk（文字模式吞掉 CR）上會；這是原版就有的平台差異，新版保持一致，新套件因此不放 CRLF 卡。

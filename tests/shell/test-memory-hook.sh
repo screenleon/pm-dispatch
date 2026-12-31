@@ -285,6 +285,45 @@ test_no_memory_path_starts_no_process_bash_can_do() {
   fi
 }
 
+# Behavior: an index with no "- " line (an empty or new MEMORY.md) ends the hook before it starts any process,
+#   with no output, as the no-memory path does; an index whose only line has no trailing newline is still read.
+# Steps: put counting stubs for date, mktemp, grep, awk, rm, dirname and sqlite3 first on PATH; run the hook on an
+#   empty MEMORY.md, on one with only a heading and prose, and with a usage store present; assert exit 0, no
+#   output and no stub start. Then an index of one card line without a newline: assert the card is injected.
+test_an_index_without_card_lines_starts_no_process() {
+  local name="memory-hook/an-index-without-card-lines-starts-no-process"
+  should_run "$name" || return 0
+  local stubs log tool real mem out rc starts bad="" body
+  stubs="$(mktemp -d "$tmp_root/ix-stubs.XXXXXX")"; log="$stubs/log"
+  for tool in date mktemp grep awk rm dirname sqlite3; do
+    real="$(command -v "$tool" || true)"
+    [[ -n "$real" ]] || continue
+    printf '#!/bin/sh\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$tool" "$log" "$real" > "$stubs/$tool"
+    chmod +x "$stubs/$tool"
+  done
+  for body in "" $'# Memory\n\nNo cards yet.\n' usage; do
+    mem="$(mktemp -d "$tmp_root/ix-mem.XXXXXX")"
+    if [[ "$body" == usage ]]; then
+      : > "$mem/MEMORY.md"; mkdir -p "$mem/.pm-dispatch"; printf 'x.md\t1\t1\n' > "$mem/.pm-dispatch/inject-usage.tsv"
+    else
+      printf '%s' "$body" > "$mem/MEMORY.md"
+    fi
+    : > "$log"; rc=0
+    out="$(_run_hook "$mem" "topic1 plain" "$stubs")" || rc=$?
+    starts="$(sort "$log" | uniq -c | tr -s ' ' | tr '\n' ';')"
+    [[ "$rc" -eq 0 && -z "$out" && -z "$starts" ]] || bad+=" [${body:0:8}: rc=$rc out=${out:0:60} starts=$starts]"
+  done
+  mem="$(mktemp -d "$tmp_root/ix-mem.XXXXXX")"
+  printf -- '---\nname: only\nstatus: active\n---\nbody\n' > "$mem/only.md"
+  printf -- '- [only](only.md) — the one card' > "$mem/MEMORY.md"
+  out="$(_run_hook "$mem" "nothing matches" "")"
+  [[ "$out" == *'- [only](only.md) — the one card'* ]] || bad+=" [no-newline: out=${out:0:120}]"
+  # Control: with a card line the stubs are used (the keyword files come from mktemp).
+  : > "$log"; _run_hook "$mem" "nothing matches" "$stubs" >/dev/null
+  grep -q '^mktemp$' "$log" || bad+=" [control: no mktemp start was counted, the stubs were not used]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 # Behavior: the hook's no-memory path in a git repository makes few forks. Issue #738: a subshell costs 152 to 1000 ms
 # on the reporter's Windows host, and this path ended in no output at all. A project key used to take about ten
 # forks (the main root, its canonical form and the hash, each in a subshell of a subshell); it takes the ones
@@ -382,6 +421,7 @@ test_a_project_path_with_dots_underscores_and_spaces_is_injected() {
 
 test_edge_cards_print_what_the_hook_always_printed
 test_no_memory_path_starts_no_process_bash_can_do
+test_an_index_without_card_lines_starts_no_process
 test_memory_path_walk_matches_dirname_and_tr
 test_a_project_path_with_dots_underscores_and_spaces_is_injected
 test_no_memory_path_in_a_git_repo_makes_few_forks
