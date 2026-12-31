@@ -267,7 +267,8 @@ case_prompt_scan_process_count_does_not_grow_with_terms() {
 # Steps: index two tab-bearing chunks (a tab in the first words; a tab only after character 100) and a long
 #   tab-free chunk with CJK text, plus chunks without the word so it scores; query their shared word; assert each row's snippet is the first 80 characters
 #   with the tab as a space, its line end is its own column (12, 9, 4) and its score carries a bm25 term; for ASCII
-#   chunks of 99, 100 and 101 characters assert the SQL returns exactly the first 100 characters; run the
+#   chunks of 99, 100 and 101 characters and a 310-character CJK chunk (3 bytes a character) assert the SQL
+#   returns exactly the first 100 characters, not bytes; run the
 #   query SQL directly and assert no F row carries more than 400 bytes of text (100 characters of at most four
 #   bytes each; awk counts bytes or characters as its locale says).
 case_batch_fts_text_is_a_short_prefix_without_tabs() {
@@ -315,21 +316,25 @@ case_batch_fts_text_is_a_short_prefix_without_tabs() {
   [[ "$longest" -gt 0 && "$longest" -le 400 ]] || bad+=" longest-text=$longest"
   # ASCII text, where characters and bytes agree in any locale: chunks of 99, 100 and 101 characters come back
   # whole, whole and cut to exactly the first 100.
-  local ascii_db="$repo/.pm-dispatch/ctx/ascii.db" t99 t100 t101 got_texts
+  local ascii_db="$repo/.pm-dispatch/ctx/ascii.db" t99 t100 t101 got_texts cjk_full cjk_100
   t99="asciiword $(printf 'a%.0s' {1..89})"; t100="${t99}b"; t101="${t100}c"
+  # A mostly CJK chunk (3 bytes a character) tells characters from bytes: 100 characters are 284 bytes. Both
+  # strings are built whole, not cut in bash, so the comparison does not depend on the locale.
+  cjk_full="asciiword $(printf '漢%.0s' {1..300})"; cjk_100="asciiword $(printf '漢%.0s' {1..90})"
   sqlite3 "$ascii_db" "
     CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT);
     CREATE TABLE symbols(file_id INTEGER, name TEXT, kind TEXT, line_start INTEGER, line_end INTEGER);
     CREATE TABLE file_chunks(file_id INTEGER, heading TEXT, text TEXT, line_start INTEGER, line_end INTEGER);
     CREATE VIRTUAL TABLE content_fts USING fts5(ref, text, line_end UNINDEXED);
-    INSERT INTO content_fts VALUES ('d/99.md:1', '${t99}', 1), ('d/100.md:1', '${t100}', 1), ('d/101.md:1', '${t101}', 1);" \
+    INSERT INTO content_fts VALUES ('d/99.md:1', '${t99}', 1), ('d/100.md:1', '${t100}', 1), ('d/101.md:1', '${t101}', 1),
+      ('d/cjk.md:1', '${cjk_full}', 1);" \
     >/dev/null 2>&1 || bad+=" ascii-setup"
   got_texts="$(bash -c '
     . "$1/runtime/lib/pmctl-context.sh"
     _ctx_query_sql_var script both "" asciiword
     sqlite3 -separator "	" "$2" <<< "$script" 2>/dev/null
   ' _ "$REPO_ROOT" "$ascii_db" | awk -F'\t' '$1 == "F" { print $2 "=" $3 }' | LC_ALL=C sort)"
-  [[ "$got_texts" == "d/100.md:1=${t100}"$'\n'"d/101.md:1=${t100}"$'\n'"d/99.md:1=${t99}" ]] \
+  [[ "$got_texts" == "d/100.md:1=${t100}"$'\n'"d/101.md:1=${t100}"$'\n'"d/99.md:1=${t99}"$'\n'"d/cjk.md:1=${cjk_100}" ]] \
     || bad+=" ascii-prefix[$(tr '\n' '|' <<<"$got_texts")]"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
