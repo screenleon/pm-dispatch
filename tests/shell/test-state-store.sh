@@ -1725,8 +1725,9 @@ case_pmctl_dispatch_model_config_default() {
 case_pmctl_dispatch_model_builtin_default() {
   # Verifies that when neither --model nor PM_CFG_DEFAULT_MODEL is set, the Run
   # row records what the adapter's footer "model:" line names. For codex the
-  # built-in `default` alias passes no -m, so with no config.toml model (an
-  # empty CODEX_HOME here) the footer, and so the row, reads codex-cli-default.
+  # built-in `default` alias is the newest sol; with the harness's empty model
+  # list that is the sol-fallback pin gpt-6.2-sol, whatever a host config.toml
+  # (an empty CODEX_HOME here) says.
   local name="pmctl-dispatch: no --model and no PM_CFG_DEFAULT_MODEL stores adapter built-in default"
   should_run "$name" || return 0
   local store fake_bin_dir brief_file work_dir runs_file model_found
@@ -1745,10 +1746,10 @@ case_pmctl_dispatch_model_builtin_default() {
     --cd "$work_dir" --brief-file "$brief_file" >/dev/null 2>&1 || true
   runs_file="$(find "$store" -name "runs.jsonl" -type f 2>/dev/null | head -1 || true)"
   model_found="$(jq -r '.model' "$runs_file" 2>/dev/null | tail -1 || true)"
-  if [[ "$model_found" == "codex-cli-default" ]]; then
+  if [[ "$model_found" == "gpt-6.2-sol" ]]; then
     pass "$name"
   else
-    fail "$name" "expected 'codex-cli-default' (adapter built-in via footer) but got '${model_found}' (runs_file=${runs_file:-none})"
+    fail "$name" "expected 'gpt-6.2-sol' (adapter built-in via footer) but got '${model_found}' (runs_file=${runs_file:-none})"
   fi
 }
 

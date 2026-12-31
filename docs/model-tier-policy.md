@@ -19,7 +19,8 @@ when the list is unavailable. Name a versioned id (`gpt-6.2-sol`) to pin.
 
 | Alias | Resolves to | Use case |
 |---|---|---|
-| `default` | no `-m`: the `model` in `~/.codex/config.toml`, else codex's own recommended model | The default for medium/large dispatches (see Implementation tasks table below) |
+| `default` | same as `sol`: newest `gpt-*-sol` (fallback `gpt-6.2-sol`), whatever `~/.codex/config.toml` says | The default for medium/large dispatches (see Implementation tasks table below) |
+| `cli` | no `-m`: the `model` in `~/.codex/config.toml`, else codex's own recommended model | Leave the choice to the local codex setup |
 | `sol` | newest `gpt-*-sol` (fallback `gpt-6.2-sol`) | Workhorse for coding and everyday work |
 | `astra` | newest `gpt-*-astra` (fallback `gpt-6.3-astra`) | Frontier tier — reach for it only under the same signals as the Opus escalation flow below (novel cross-cutting architecture, high-stakes/hard-to-reverse decisions, deep security design, very large context, ambiguous problems), and only after asking the user per that flow |
 | `terra` | newest `gpt-*-terra` (fallback `gpt-6.1-terra`) | Balanced tier |
@@ -100,7 +101,7 @@ Wait for user confirmation before spawning any agent.
 project-pm synthesis hop each dispatch as an independent executor subprocess via
 `pmctl gate run` (`runtime/bin/pr-gate.sh`'s `dispatch_via`), sharing one `--model`
 value for the whole gate run (default: the `default` alias, e.g. Claude Code's
-`sonnet` alias for the claude executor, or codex's own model choice). These are bounded, scoped tasks: reviewing a diff and
+`sonnet` alias for the claude executor, or the newest sol for codex). These are bounded, scoped tasks: reviewing a diff and
 synthesising the result does not benefit from a larger model but does incur its
 cost.
 

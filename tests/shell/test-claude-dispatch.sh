@@ -623,7 +623,7 @@ case_model_alias_dated_5_5_pins() {
 #   has no model; assert the footer keeps the requested alias's wire id, sonnet.
 case_footer_records_model_from_init() {
   local name="dispatch/footer records the model from the init event"; should_run "$name" || return 0
-  local bin bin2 work brief out out2
+  local bin bin2 work brief out out2 rc1 rc2
   bin="$(mktemp -d)"; _install_fake_claude "$bin"
   bin2="$(mktemp -d)"
   cat > "$bin2/claude" <<'FAKEOF'
@@ -634,12 +634,13 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"ok","is_error":fal
 FAKEOF
   chmod +x "$bin2/claude"
   work="$(mktemp -d)"; git init -q "$work"; brief="$(_mk_brief "$work")"
-  out="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || true
-  out2="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin2:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || true
-  if grep -qx 'model:  claude-test' <<<"$out" && grep -qx 'model:  sonnet' <<<"$out2"; then
+  rc1=0; rc2=0
+  out="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || rc1=$?
+  out2="$(unset PM_CFG_DEFAULT_MODEL; PATH="$bin2:$PATH" "$DISPATCH" --cd "$work" --brief-file "$brief" 2>/dev/null)" || rc2=$?
+  if [[ "$rc1" -eq 0 && "$rc2" -eq 0 ]] && grep -qx 'model:  claude-test' <<<"$out" && grep -qx 'model:  sonnet' <<<"$out2"; then
     pass "$name"
   else
-    fail "$name" "footer1=$(grep '^model:' <<<"$out") footer2=$(grep '^model:' <<<"$out2")"
+    fail "$name" "rc=$rc1/$rc2 footer1=$(grep '^model:' <<<"$out") footer2=$(grep '^model:' <<<"$out2")"
   fi
   rm -rf "$bin" "$bin2" "$work"; rm -f "$brief"
 }

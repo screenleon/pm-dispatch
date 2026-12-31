@@ -23,12 +23,13 @@
 #   gpt-6-luna     — fast and affordable model for easier tasks
 #   gpt-5.6-sol / gpt-5.6-terra / gpt-5.6-luna — older generation, still listed
 #
-# Default model: the `default` alias maps to the sentinel `cli-default`, which
-# makes the codex adapter pass no -m, so codex uses its own model choice: the
-# `model` in ~/.codex/config.toml when that sets one, otherwise the model the
-# codex CLI recommends, which follows CLI releases. A new model needs no edit
-# here. The footer records which of the two applied. To pin a version, pass a
-# named alias (e.g. --model gpt-6.2-sol) or set ~/.pm-dispatch/config
+# Default model: the `default` alias maps to `tier:sol`, the newest sol model
+# the codex CLI lists (see the tier code names below), so a new release needs
+# no edit here and the host's ~/.codex/config.toml `model` does not change it.
+# `cli` maps to the sentinel `cli-default`, which passes no -m: codex then uses
+# that config.toml `model`, or its own recommended model when none is set; set
+# `dispatch.default_model = cli` to make that the default. To pin a version,
+# pass a named alias (e.g. --model gpt-6.2-sol) or set ~/.pm-dispatch/config
 # `dispatch.default_model`.
 # Tier code names `sol`, `astra`, `terra` and `luna` (and `light`, which means
 # luna) map to `tier:<name>`: the codex adapter picks the newest
@@ -56,7 +57,8 @@
 # `--effort medium` on every invocation; codex-spark stays high, unchanged and
 # orthogonal to this convergence (its small-model/low-latency tuning is a
 # separate concern from reasoning depth).
-default	cli-default	medium
+default	tier:sol	medium
+cli	cli-default	medium
 gpt-6.3-astra	gpt-6.3-astra	medium
 gpt-6.2-sol	gpt-6.2-sol	medium
 gpt-6.1-sol	gpt-6.1-sol	medium

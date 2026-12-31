@@ -23,14 +23,15 @@ tier code names (sol, luna, terra, astra) to be usable directly.
 - claude: `default`, `sonnet`, `opus`, `haiku` and `light` pass Claude Code's own family aliases,
   which Claude Code resolves to the newest model of the family. `sonnet-5-5`, `opus-5-5` and
   `haiku-5-5` pin the previous defaults.
-- codex: `default` maps to `cli-default` and passes no `-m`, so codex uses `~/.codex/config.toml`'s
-  `model` when set and otherwise its own recommended model. The codex CLI has no moving aliases, so
-  `sol`, `astra`, `terra`, `luna` (and `light`) map to `tier:<name>`, resolved by the adapter to the
-  newest `gpt-<version>-<name>` in `codex debug models`, cached per CLI version for a day, with a
-  `<name>-fallback` pin when the list is unavailable.
+- codex: the CLI has no moving aliases, so `sol`, `astra`, `terra`, `luna` (and `light`) map to
+  `tier:<name>`, resolved by the adapter to the newest visible `gpt-<version>-<name>` in
+  `codex debug models`, cached per CLI version for a day, with a `<name>-fallback` pin when the list
+  is unavailable. `default` is `tier:sol`. A first version left `default` to codex itself (no `-m`);
+  a real-CLI check showed the maintainer's `~/.codex/config.toml` named an older model, so that
+  behavior moved to the opt-in `cli` alias.
 - The dispatch footer, which pmctl records as the run's model, names the model actually used where
-  it can be known: claude's from the stream-json init event; for codex, the config model, the
-  resolved tier model, or `codex-cli-default`.
+  it can be known: claude's from the stream-json init event; for codex the resolved wire id, or under
+  `cli` the config model or `codex-cli-default`.
 
 ### Alternatives considered
 

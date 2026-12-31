@@ -110,8 +110,8 @@ BRIEF_FROM_ARGV=0
 PRINT_CMD=0
 TRACE_DIR_OVERRIDE=""
 # pm-dispatch's default is the `default` ALIAS. Its wire id lives only in
-# share/codex-model-aliases.tsv (single source of truth); it is the sentinel
-# `cli-default`, which passes no -m so codex picks its own model (see below). Override via the PM_CFG_DEFAULT_MODEL env var, which `pmctl dispatch
+# share/codex-model-aliases.tsv (single source of truth); it is `tier:sol`, the
+# newest sol the codex CLI lists (see below). Override via the PM_CFG_DEFAULT_MODEL env var, which `pmctl dispatch
 # run` exports from ~/.pm-dispatch/config `dispatch.default_model` (see line ~235).
 # The adapter no longer reads that config file directly: direct shim callers must
 # either dispatch through `pmctl dispatch run` or set PM_CFG_DEFAULT_MODEL themselves.
@@ -148,22 +148,57 @@ _resolve_model_alias() {
 
 # Tier code names (sol, luna, terra, astra) resolve to the newest model of that
 # tier the installed codex CLI lists, so a new release needs no alias edit.
-# The list comes from `codex debug models`, cached per CLI version for a day
-# under $PM_DISPATCH_CACHE_DIR (default ${XDG_CACHE_HOME:-~/.cache}/pm-dispatch),
-# or from the file PM_CODEX_MODELS_FILE names.
-# Any output format works: every gpt-<version>-<tier> id in it is a candidate,
-# and the highest version wins. Prints nothing when the CLI or the list is
-# unavailable; the caller then falls back to the TSV's `<tier>-fallback` pin.
+# The list comes from `codex debug models` (or the file PM_CODEX_MODELS_FILE
+# names) and is reduced to model ids: for the CLI's JSON listing, the slugs of
+# models whose visibility is not "hide"; for any other text, the text itself.
+# The ids are cached per CLI version for a day under $PM_DISPATCH_CACHE_DIR
+# (default ${XDG_CACHE_HOME:-~/.cache}/pm-dispatch). Each CLI call is bounded
+# (PM_CODEX_MODELS_TIMEOUT seconds; default 10 for --version, 30 for the list)
+# and killed 5 s after TERM if it ignores it; with no timeout command the CLI
+# is not asked.
+# When a fresh query fails, a cache older than a day is used; with none, the
+# caller falls back to the TSV's `<tier>-fallback` pin. CODEX_LIST_NOTE says
+# why the list was unavailable or stale, for the caller to print.
+CODEX_LIST_NOTE=""
+
+# _codex_bounded <seconds> <cmd...>: run with a hard time limit, or return 124
+# without running when no timeout command exists.
+_codex_bounded() {
+  local secs="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 5 "$secs" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout -k 5 "$secs" "$@"
+  else
+    return 124
+  fi
+}
+
+# stdin: a model listing -> one id per line (JSON) or the text unchanged.
+_codex_models_ids() {
+  local raw
+  raw="$(cat)"
+  if printf '%s' "$raw" | jq -e 'type == "object" and (.models | type) == "array"' >/dev/null 2>&1; then
+    printf '%s' "$raw" | jq -r '.models[] | objects | select((.visibility // "") != "hide") | .slug // empty | strings'
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+
 _codex_models_list() {
   # PM_CODEX_MODELS_FILE replaces the CLI query with a file's contents (tests;
   # an offline host can point it at a saved `codex debug models` listing).
   if [[ -n "${PM_CODEX_MODELS_FILE+set}" ]]; then
-    [[ -r "$PM_CODEX_MODELS_FILE" ]] && cat "$PM_CODEX_MODELS_FILE"
+    [[ -r "$PM_CODEX_MODELS_FILE" ]] && _codex_models_ids < "$PM_CODEX_MODELS_FILE"
     return 0
   fi
-  command -v codex >/dev/null 2>&1 || return 0
-  local ver cache_dir cache_file tmp
-  ver="$(codex --version 2>/dev/null | head -n 1 | tr -c 'A-Za-z0-9._-' '_')" || ver=""
+  command -v codex >/dev/null 2>&1 || { CODEX_LIST_NOTE="codex is not on PATH"; return 0; }
+  if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1; then
+    CODEX_LIST_NOTE="no timeout command to bound the codex query"
+    return 0
+  fi
+  local ver cache_dir cache_file raw ids tmp rc=0
+  ver="$(_codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-10}" codex --version 2>/dev/null | head -n 1 | tr -c 'A-Za-z0-9._-' '_')" || ver=""
   [[ -n "$ver" ]] || ver="unknown"
   cache_dir="${PM_DISPATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pm-dispatch}"
   cache_file="$cache_dir/codex-models-$ver.txt"
@@ -171,17 +206,31 @@ _codex_models_list() {
     cat "$cache_file"
     return 0
   fi
-  if command -v timeout >/dev/null 2>&1; then
-    tmp="$(timeout 30 codex debug models 2>/dev/null)" || tmp=""
-  else
-    tmp="$(codex debug models 2>/dev/null)" || tmp=""
+  raw="$(_codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-30}" codex debug models 2>/dev/null)" || rc=$?
+  ids=""
+  [[ "$rc" -eq 0 && -n "$raw" ]] && ids="$(printf '%s' "$raw" | _codex_models_ids)"
+  if [[ -z "$ids" ]]; then
+    case "$rc" in
+      124|137) CODEX_LIST_NOTE="codex debug models timed out" ;;
+      0) CODEX_LIST_NOTE="codex debug models listed no models" ;;
+      *) CODEX_LIST_NOTE="codex debug models failed (exit $rc)" ;;
+    esac
+    if [[ -s "$cache_file" ]]; then
+      CODEX_LIST_NOTE="$CODEX_LIST_NOTE; using the model list cached over a day ago"
+      cat "$cache_file"
+    fi
+    return 0
   fi
-  [[ -n "$tmp" ]] || return 0
-  if mkdir -p "$cache_dir" 2>/dev/null; then
-    printf '%s\n' "$tmp" > "$cache_file.$$" 2>/dev/null && mv -f "$cache_file.$$" "$cache_file" 2>/dev/null
-    rm -f "$cache_file.$$" 2>/dev/null
+  # Write the cache only into a directory this user owns that others cannot
+  # write, through a mktemp file renamed over the target.
+  if mkdir -p "$cache_dir" 2>/dev/null && [[ -O "$cache_dir" ]] \
+     && [[ -z "$(find "$cache_dir" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; then
+    tmp="$(mktemp "$cache_dir/.codex-models.XXXXXX" 2>/dev/null)" || tmp=""
+    if [[ -n "$tmp" ]]; then
+      if printf '%s\n' "$ids" > "$tmp" 2>/dev/null && mv -f "$tmp" "$cache_file" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null; fi
+    fi
   fi
-  printf '%s\n' "$tmp"
+  printf '%s\n' "$ids"
 }
 
 # _codex_newest_tier_model <tier> -> prints e.g. gpt-6.2-sol, or nothing.
@@ -247,9 +296,9 @@ else
 fi
 
 # Default model resolution. Omitting --model goes through the `default` alias,
-# whose wire id is the sentinel `cli-default`: no -m is passed, so codex uses the
-# `model` in ~/.codex/config.toml when that sets one and otherwise the model the
-# codex CLI recommends, which follows CLI releases. Precedence: --model flag >
+# whose wire id is `tier:sol`: the newest sol model the codex CLI lists, whatever
+# ~/.codex/config.toml says. The `cli` alias (`cli-default`) passes no -m and
+# leaves the choice to codex itself. Precedence: --model flag >
 # config dispatch.default_model > built-in `default` alias. The chosen value
 # flows through _resolve_model_alias below, attaching reasoning effort.
 # Spark is never the default; opt in explicitly with --model codex-spark.
@@ -280,10 +329,15 @@ MODEL_RESOLVED_EFFORT="$RE_RESOLVED_EFFORT"
 MODEL_TIER_SOURCE=""
 if [[ "$MODEL_RESOLVED" == tier:* ]]; then
   _codex_tier="${MODEL_RESOLVED#tier:}"
-  _codex_tier_model="$(_codex_newest_tier_model "$_codex_tier")" || _codex_tier_model=""
+  # Run in this shell, not a command substitution, so CODEX_LIST_NOTE survives.
+  _codex_tier_list="$(mktemp)"
+  _codex_models_list > "$_codex_tier_list" || true
+  _codex_tier_model="$(PM_CODEX_MODELS_FILE="$_codex_tier_list" _codex_newest_tier_model "$_codex_tier")" || _codex_tier_model=""
+  rm -f "$_codex_tier_list"
   if [[ -n "$_codex_tier_model" ]]; then
     MODEL_RESOLVED="$_codex_tier_model"
     MODEL_TIER_SOURCE="newest $_codex_tier listed by codex"
+    [[ -n "$CODEX_LIST_NOTE" ]] && MODEL_TIER_SOURCE="$MODEL_TIER_SOURCE; $CODEX_LIST_NOTE"
   else
     ma_resolve_alias_strict "$PM_DISPATCH_ALIAS_FILE" "${_codex_tier}-fallback" "codex-dispatch" || exit 2
     if [[ "$MA_RESOLVE_MATCH" != "1" ]]; then
@@ -293,6 +347,7 @@ if [[ "$MODEL_RESOLVED" == tier:* ]]; then
     fi
     MODEL_RESOLVED="$MA_RESOLVE_MODEL"
     MODEL_TIER_SOURCE="$_codex_tier-fallback pin; codex listed no $_codex_tier model"
+    [[ -n "$CODEX_LIST_NOTE" ]] && MODEL_TIER_SOURCE="$_codex_tier-fallback pin; $CODEX_LIST_NOTE"
   fi
 fi
 
@@ -301,8 +356,9 @@ fi
 # is set, else `codex-cli-default` (the CLI's recommended model, which codex's
 # --json output does not name).
 CODEX_PASS_MODEL=1
-FOOTER_MODEL="$MODEL"
-[[ -n "$MODEL_TIER_SOURCE" ]] && FOOTER_MODEL="$MODEL_RESOLVED"
+# The footer names the model the run asked codex for: the resolved wire id, so a
+# tier name or a pinned alias such as sol-fallback is recorded as the model.
+FOOTER_MODEL="$MODEL_RESOLVED"
 if [[ "$MODEL_RESOLVED" == "cli-default" ]]; then
   CODEX_PASS_MODEL=0
   _codex_cfg_model="$(awk '

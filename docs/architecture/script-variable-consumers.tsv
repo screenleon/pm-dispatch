@@ -234,6 +234,7 @@ OSTYPE	OSTYPE	tools/skills/skill-refine.sh	production
 OSTYPE	OSTYPE	uninstall.sh	production
 OUTPUT_OVERRIDE	OUTPUT_OVERRIDE	runtime/bin/pr-gate.sh	production
 OUTPUT_OVERRIDE	OUTPUT_OVERRIDE	runtime/lib/gate-options.sh	production
+PATH	PATH	adapters/codex/dispatch.sh	production
 PATH	PATH	cli/pmctl	production
 PATH	PATH	hosts/claude/bin/install-guards.sh	production
 PATH	PATH	hosts/claude/bin/uninstall-guards.sh	production
@@ -341,6 +342,7 @@ PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	adapters/grok/dispatch.sh	production
 PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	runtime/lib/pmctl-config.sh	production
 PM_CFG_USAGE_LOG_PATH	PM_CFG_USAGE_LOG_PATH	runtime/lib/pmctl-dispatch.sh	production
 PM_CODEX_MODELS_FILE	PM_CODEX_MODELS_FILE	adapters/codex/dispatch.sh	production
+PM_CODEX_MODELS_TIMEOUT	PM_CODEX_MODELS_TIMEOUT	adapters/codex/dispatch.sh	production
 PM_DISPATCH_ALLOW_UNSAFE_STATE_ROOT	PM_DISPATCH_ALLOW_UNSAFE_STATE_ROOT	runtime/lib/state-writer.sh	production
 PM_DISPATCH_CACHE_DIR	PM_DISPATCH_CACHE_DIR	adapters/codex/dispatch.sh	production
 PM_DISPATCH_CONFIG_FILE	PM_DISPATCH_CONFIG_FILE	runtime/lib/pmctl-config.sh	production

@@ -1041,7 +1041,8 @@ case_caller_model_beats_config() {
 # ---- 23: malformed config model → pmctl warns + adapter falls back to built-in ----
 # A malformed dispatch.default_model causes pm_config_load (in pmctl) to emit a
 # warning and leave PM_CFG_DEFAULT_MODEL="". The adapter then falls back to its
-# built-in default alias (→ `cli-default`: no -m, codex picks its own model).
+# built-in default alias (→ `tier:sol`; the harness's empty model list makes
+# that the sol-fallback pin gpt-6.2-sol).
 case_config_malformed_model_warns_and_fallback() {
   local name="config/malformed dispatch.default_model warns + pmctl falls back to built-in"
   should_run "$name" || return 0
@@ -1057,7 +1058,7 @@ case_config_malformed_model_warns_and_fallback() {
   set -e
   if [[ "$code" -eq 0 ]] \
     && grep -q 'malformed value for dispatch.default_model' "$stderr" \
-    && [[ "$out" == *"codex exec"* && "$out" != *" -m "* ]] \
+    && [[ "$out" == *"-m gpt-6.2-sol"* ]] \
     && [[ "$out" != *"Bad!Model"* ]]; then
     pass "$name"
   else

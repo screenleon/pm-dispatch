@@ -507,7 +507,7 @@ Each adapter resolves the alias to its own wire format at dispatch time.
 
 | PM-facing alias | codex wire ID | claude wire ID | opencode wire ID | grok wire ID | When to use |
 |---|---|---|---|---|---|
-| `default` | codex's own choice (`cli-default`) | `sonnet` (Claude Code alias) | `opencode/nemotron-3-ultra-free` | `grok-4.5` | All medium/large tasks (omit `--model` or write `model: default`) |
+| `default` | newest `gpt-*-sol` (`tier:sol`) | `sonnet` (Claude Code alias) | `opencode/nemotron-3-ultra-free` | `grok-4.5` | All medium/large tasks (omit `--model` or write `model: default`) |
 | `light` | newest `gpt-*-luna` (`tier:luna`) | `haiku` (Claude Code alias) | `opencode/deepseek-v4.1-flash-free` | `grok-4.5` (low effort) | Small tasks only (see §When to dispatch) |
 
 See `docs/model-tier-policy.md` §Executor-agnostic `light` alias for routing criteria.
@@ -520,7 +520,8 @@ PM short-form model aliases are resolved from the source-of-truth file
 
 | PM-facing alias | Wire-format model ID | reasoning effort |
 |---|---|---|
-| `default` | `cli-default` | `medium` |
+| `default` | `tier:sol` | `medium` |
+| `cli` | `cli-default` | `medium` |
 | `gpt-6.3-astra` | `gpt-6.3-astra` | `medium` |
 | `gpt-6.2-sol` | `gpt-6.2-sol` | `medium` |
 | `gpt-6.1-sol` | `gpt-6.1-sol` | `medium` |
@@ -544,7 +545,7 @@ PM short-form model aliases are resolved from the source-of-truth file
 | `gpt-5.4` | `gpt-5.4` | `medium` |
 | `codex-spark` | `gpt-5.3-codex-spark` | `high` |
 
-`default` maps to `cli-default`: the codex adapter passes no `-m`, so codex uses the `model` in `~/.codex/config.toml` when that sets one and otherwise its own recommended model, which follows CLI releases. `sol`, `astra`, `terra` and `luna` (and `light`, which means luna) map to `tier:<name>`: the adapter picks the newest `gpt-<version>-<name>` that `codex debug models` lists (cached per CLI version for a day) and falls back to the `<name>-fallback` pin when the list is unavailable or holds no such model. Named ids such as `gpt-6.2-sol` are exact pins. `gpt-5.5`/`gpt-5.4` are no longer listed by the CLI and stay only so an older `dispatch.default_model` keeps its effort. `codex-spark` names `gpt-5.3-codex-spark` explicitly (opt-in, independent usage pool); it is not what `light` means. Each run's footer names the model it used.
+`default` maps to `tier:sol`, the newest sol model, whatever `~/.codex/config.toml` says. `cli` maps to `cli-default`: the codex adapter passes no `-m`, so codex uses the `model` in `~/.codex/config.toml` when that sets one and otherwise its own recommended model; set `dispatch.default_model = cli` to make that the default. `sol`, `astra`, `terra` and `luna` (and `light`, which means luna) map to `tier:<name>`: the adapter picks the newest `gpt-<version>-<name>` that `codex debug models` lists (cached per CLI version for a day) and falls back to the `<name>-fallback` pin when the list is unavailable or holds no such model. Named ids such as `gpt-6.2-sol` are exact pins. `gpt-5.5`/`gpt-5.4` are no longer listed by the CLI and stay only so an older `dispatch.default_model` keeps its effort. `codex-spark` names `gpt-5.3-codex-spark` explicitly (opt-in, independent usage pool); it is not what `light` means. Each run's footer names the model it used.
 
 ## Claude model aliases
 
