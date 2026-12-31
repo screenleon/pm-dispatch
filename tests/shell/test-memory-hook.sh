@@ -289,7 +289,8 @@ test_no_memory_path_starts_no_process_bash_can_do() {
 #   with no output, as the no-memory path does; an index whose only line has no trailing newline is still read.
 # Steps: put counting stubs for date, mktemp, grep, awk, rm, dirname and sqlite3 first on PATH; run the hook on an
 #   empty MEMORY.md, on one with only a heading and prose, and with a usage store present; assert exit 0, no
-#   output and no stub start. Then an index of one card line without a newline: assert the card is injected.
+#   output and no stub start. Then an index whose last line, a pinned card, has no newline: assert the pinned
+#   card is injected first, ahead of the plain card above it, so its metadata was read.
 test_an_index_without_card_lines_starts_no_process() {
   local name="memory-hook/an-index-without-card-lines-starts-no-process"
   should_run "$name" || return 0
@@ -313,15 +314,42 @@ test_an_index_without_card_lines_starts_no_process() {
     starts="$(sort "$log" | uniq -c | tr -s ' ' | tr '\n' ';')"
     [[ "$rc" -eq 0 && -z "$out" && -z "$starts" ]] || bad+=" [${body:0:8}: rc=$rc out=${out:0:60} starts=$starts]"
   done
+  # The last index line has no newline and links a pinned card: its metadata must still be read, so the pin
+  # puts it first, ahead of the plain card listed before it.
   mem="$(mktemp -d "$tmp_root/ix-mem.XXXXXX")"
-  printf -- '---\nname: only\nstatus: active\n---\nbody\n' > "$mem/only.md"
-  printf -- '- [only](only.md) — the one card' > "$mem/MEMORY.md"
+  printf -- '---\nname: plain\nstatus: active\n---\nbody\n' > "$mem/plain.md"
+  printf -- '---\nname: only\npriority: always\nstatus: active\n---\nbody\n' > "$mem/only.md"
+  printf -- '- [plain](plain.md) — the plain card\n- [only](only.md) — the pinned card' > "$mem/MEMORY.md"
   out="$(_run_hook "$mem" "nothing matches" "")"
-  [[ "$out" == *'- [only](only.md) — the one card'* ]] || bad+=" [no-newline: out=${out:0:120}]"
+  local first_card
+  first_card="$(grep -m1 -E '^- \[' <<<"$out" || true)"
+  [[ "$first_card" == '- [only](only.md) — the pinned card' && "$out" == *'- [plain](plain.md) — the plain card'* ]] \
+    || bad+=" [no-newline-pin: first=${first_card:0:60} out=${out:0:160}]"
   # Control: with a card line the stubs are used (the keyword files come from mktemp).
   : > "$log"; _run_hook "$mem" "nothing matches" "$stubs" >/dev/null
   grep -q '^mktemp$' "$log" || bad+=" [control: no mktemp start was counted, the stubs were not used]"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: a keyword hit records today's UTC epoch day as the card's last access (the hook takes the day from
+#   bash's own clock now, not from date).
+# Steps: one card whose topic matches the prompt; take the UTC epoch day before and after the hook run; read the
+#   usage store back and assert the card's day lies between the two (so a run across midnight still passes).
+test_a_keyword_hit_records_todays_day() {
+  local name="memory-hook/a-keyword-hit-records-todays-day"
+  should_run "$name" || return 0
+  local mem before after rows rel acc last
+  mem="$(mktemp -d "$tmp_root/day-mem.XXXXXX")"; _plain_cards "$mem" 1
+  before=$(( $(date -u +%s) / 86400 ))
+  _run_hook "$mem" "topic1 matters here" "" >/dev/null
+  after=$(( $(date -u +%s) / 86400 ))
+  rows="$(bash -c '. "$1/runtime/lib/memory.sh"; memory_usage_read "$(memory_usage_sidecar_path "$2")"' _ "$REPO_ROOT" "$mem" 2>/dev/null || true)"
+  IFS=$'\t' read -r rel acc last < <(grep -v '^#' <<<"$rows" | grep -m1 'p1.md' || true)
+  if [[ "$rel" == p1.md && "$acc" == 1 && "$last" =~ ^[0-9]+$ ]] && (( last >= before && last <= after )); then
+    pass "$name"
+  else
+    fail "$name" "rel=$rel acc=$acc last=$last want a day from $before to $after; rows=$(tr '\n' '|' <<<"$rows")"
+  fi
 }
 
 # Behavior: the hook's no-memory path in a git repository makes few forks. Issue #738: a subshell costs 152 to 1000 ms
@@ -422,6 +450,7 @@ test_a_project_path_with_dots_underscores_and_spaces_is_injected() {
 test_edge_cards_print_what_the_hook_always_printed
 test_no_memory_path_starts_no_process_bash_can_do
 test_an_index_without_card_lines_starts_no_process
+test_a_keyword_hit_records_todays_day
 test_memory_path_walk_matches_dirname_and_tr
 test_a_project_path_with_dots_underscores_and_spaces_is_injected
 test_no_memory_path_in_a_git_repo_makes_few_forks
