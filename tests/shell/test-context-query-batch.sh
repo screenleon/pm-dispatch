@@ -261,33 +261,58 @@ case_prompt_scan_process_count_does_not_grow_with_terms() {
   fi
 }
 
-case_batch_tab_in_fts_text_keeps_the_old_field_shift() {
-  local name="query batch: a tab inside an FTS5 text shifts the fields exactly as the per-term code did"
+# Behavior: the FTS5 text reaches bash as a prefix of at most 100 characters with tabs turned into spaces, so
+#   a tab anywhere in a chunk no longer moves the score and line end into the wrong columns, and a long chunk is
+#   not read byte by byte to its end (each byte is a read call on native Windows).
+# Steps: index two tab-bearing chunks (a tab in the first words; a tab only after character 100) and a long
+#   tab-free chunk with CJK text, plus chunks without the word so it scores; query their shared word; assert each row's snippet is the first 80 characters
+#   with the tab as a space, its line end is its own column (12, 9, 4) and its score carries a bm25 term; run the
+#   query SQL directly and assert no F row carries more than 400 bytes of text (100 characters of at most four
+#   bytes each; awk counts bytes or characters as its locale says).
+case_batch_fts_text_is_a_short_prefix_without_tabs() {
+  local name="query batch: FTS5 text arrives as a 100-character prefix with tabs as spaces"
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
-  local repo="$tmp_root/batch-tab" got expected
+  local repo="$tmp_root/batch-tab" got bad="" longest row long_tail snip_v snip_w
   mkdir -p "$repo/.pm-dispatch/ctx"
   sqlite3 "$repo/.pm-dispatch/ctx/context.db" "
     CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT);
     CREATE TABLE symbols(file_id INTEGER, name TEXT, kind TEXT, line_start INTEGER, line_end INTEGER);
     CREATE TABLE file_chunks(file_id INTEGER, heading TEXT, text TEXT, line_start INTEGER, line_end INTEGER);" \
     >/dev/null 2>&1 || { fail "$name" "setup: could not create the fixture tables"; return 0; }
+  long_tail="$(printf 'filler %.0s' {1..300})"
   # Only the FTS5 module may be missing on a supported host.
   sqlite3 "$repo/.pm-dispatch/ctx/context.db" "
     CREATE VIRTUAL TABLE content_fts USING fts5(ref, text, line_end UNINDEXED);
-    INSERT INTO content_fts VALUES ('docs/t.md:7', 'tabword' || char(9) || 'second', 12), ('docs/u.md:3', 'tabword plain', 5);" \
+    INSERT INTO content_fts VALUES
+      ('docs/t.md:7', 'tabword' || char(9) || 'second', 12),
+      ('docs/v.md:2', 'tabword ' || '${long_tail:0:120}' || char(9) || 'after the tab', 9),
+      ('docs/w.md:1', 'tabword 日本語のテキスト ' || '${long_tail}', 4),
+      ('docs/x1.md:1', 'other words', 1), ('docs/x2.md:1', 'more words', 1), ('docs/x3.md:1', 'still more', 1),
+      ('docs/x4.md:1', 'none here', 1), ('docs/x5.md:1', 'nor here', 1), ('docs/x6.md:1', 'last one', 1);" \
     >/dev/null 2>&1 || { skip "$name" "this sqlite3 build cannot create the FTS5 table"; return 0; }
-  # With one tab in the text the real columns move one place to the right. The per-term code read four
-  # variables, so its last one held the remainder, which is not a number: the span fell back to the start
-  # line (7), the score to 0. Reading the remainder as the line end would give the bm25 value instead.
-  expected='docs/t.md:7<TAB>knowledge<TAB>fts5 match: tabword<TAB>0.75<TAB>medium<TAB>fts5_content<TAB>7<TAB>101500<TAB>base:100000,bm25:0,trust:1000,domain:500
-docs/u.md:3<TAB>knowledge<TAB>fts5 match: tabword plain<TAB>0.75<TAB>medium<TAB>fts5_content<TAB>5<TAB>101500<TAB>base:100000,bm25:0,trust:1000,domain:500'
+  # The snippet is cut by bash, which counts characters or bytes as its locale says; cut the same way here.
+  snip_v="tabword ${long_tail:0:120}"; snip_v="${snip_v:0:80}"
+  snip_w="tabword 日本語のテキスト ${long_tail}"; snip_w="${snip_w:0:80}"
   got="$(batch_rows "$repo" "" tabword)"
-  if [[ "$got" == "$expected" ]]; then
-    pass "$name"
-  else
-    fail "$name" "got=$got"
-  fi
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    case "$row" in
+      'docs/t.md:7<TAB>knowledge<TAB>fts5 match: tabword second<TAB>0.75<TAB>medium<TAB>fts5_content<TAB>12<TAB>'*) ;;
+      "docs/v.md:2<TAB>knowledge<TAB>fts5 match: ${snip_v}<TAB>0.75<TAB>medium<TAB>fts5_content<TAB>9<TAB>"*) ;;
+      "docs/w.md:1<TAB>knowledge<TAB>fts5 match: ${snip_w}<TAB>0.75<TAB>medium<TAB>fts5_content<TAB>4<TAB>"*) ;;
+      *) bad+=" unexpected-row[$row]" ;;
+    esac
+    [[ "$row" == *'base:100000,bm25:'[0-9]* && "$row" != *',bm25:0,'* ]] || bad+=" no-bm25[${row%%<TAB>*}]"
+  done <<<"$got"
+  [[ "$(grep -c . <<<"$got")" -eq 3 ]] || bad+=" rows=$(grep -c . <<<"$got")"
+  longest="$(bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    _ctx_query_sql_var script both "" tabword
+    sqlite3 -separator "	" "$2" <<< "$script" 2>/dev/null
+  ' _ "$REPO_ROOT" "$repo/.pm-dispatch/ctx/context.db" | awk -F'\t' '$1 == "F" && length($3) > m { m = length($3) } END { print m + 0 }')"
+  [[ "$longest" -gt 0 && "$longest" -le 400 ]] || bad+=" longest-text=$longest"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
 case_batch_fts_rows_match_the_per_term_rows
@@ -296,7 +321,7 @@ case_batch_like_fallback_rows_match
 case_batch_memory_plane_label
 case_batch_process_count_does_not_grow_with_terms
 case_batch_one_failing_statement_keeps_the_other_terms
-case_batch_tab_in_fts_text_keeps_the_old_field_shift
+case_batch_fts_text_is_a_short_prefix_without_tabs
 case_prompt_scan_process_count_does_not_grow_with_terms
 
 th_summary

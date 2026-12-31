@@ -2150,8 +2150,13 @@ SELECT 'T' WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE name='content_fts');
 "
       # bm25() is smaller-is-better (best matches are most negative); scale and negate entirely in SQL so bash
       # only ever adds pre-computed integers.
+      # The text column only feeds the 80-character snippet, so SQL sends a short prefix: a whole chunk is up to
+      # 2000 characters, and bash reads a pipe one byte at a time (on native Windows each byte is a slow read
+      # call; 160 rows were about 150 KB). The prefix is 100 characters so the bash cut at 80, whether it counts
+      # characters or bytes, still decides the snippet. Tabs become spaces here, before the cut: a tab anywhere
+      # in the chunk used to split the row, so its score and line_end were read from the wrong column.
       _ctx_sql_str_var fts_term "${term//\"/\"\"}"
-      __ctx_qs_script+="SELECT 'F', ref, replace(replace(text, char(10), ' '), char(13), ' '), CAST(ROUND(-bm25(content_fts)*100) AS INTEGER), line_end FROM content_fts WHERE content_fts MATCH '\"${fts_term}\"' ORDER BY bm25(content_fts) LIMIT 20;
+      __ctx_qs_script+="SELECT 'F', ref, substr(replace(replace(replace(text, char(10), ' '), char(13), ' '), char(9), ' '), 1, 100), CAST(ROUND(-bm25(content_fts)*100) AS INTEGER), line_end FROM content_fts WHERE content_fts MATCH '\"${fts_term}\"' ORDER BY bm25(content_fts) LIMIT 20;
 "
     fi
     # LIKE path: no relevance signal is computable without FTS5; ORDER BY here (and the uniform tier-base score,
