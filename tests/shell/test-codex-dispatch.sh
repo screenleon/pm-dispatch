@@ -1410,7 +1410,9 @@ FAKEOF
 #   cache when that query fails, and to the tier pin when there is no cache. Every
 #   run exits 0 and the banner says which source applied.
 # Steps: a fake codex lists a hidden gpt-6.9-sol and a visible gpt-6.4-sol; run
-#   --model sol six ways against a private cache and count the CLI queries.
+#   --model sol six ways against a private cache and count the CLI queries; then
+#   twice more under umask 002 into a new cache directory: the directory is made
+#   mode 700 (where the filesystem keeps modes) and the second run asks no query.
 case_model_alias_tier_queries_and_caches_codex_list() {
   local name="model-alias/tier names query the codex CLI once and cache the list"
   local bin work brief list log cache out rc bad="" step
@@ -1439,6 +1441,14 @@ case_model_alias_tier_queries_and_caches_codex_list() {
   [[ "$out" == *"-m gpt-6.4-sol "* && "$out" == *"failed (exit 3); using the model list cached over a day ago"* && "$(wc -l < "$log")" -eq 3 ]] || bad+=" stale-fail"
   _run_sol no-cache-fail FAKE_CODEX_FAIL=1 FAKE_CODEX_VERSION="codex-cli 10.0.0"
   [[ "$out" == *"-m gpt-6.2-sol "* && "$out" == *"sol-fallback pin; codex debug models failed (exit 3)"* ]] || bad+=" no-cache-fail"
+  # A first query under a loose umask (002, group-writable by default) still makes a private cache directory,
+  # so the next run reuses it rather than refusing a shared directory and asking codex again.
+  local loose="$(dirname "$cache")/loose" queries
+  queries="$(wc -l < "$log")"
+  ( umask 002; cache="$loose"; _run_sol loose-first; [[ "$out" == *"-m gpt-6.4-sol "* ]] || exit 1 ) || bad+=" loose-first"
+  ( umask 002; cache="$loose"; _run_sol loose-reuse; [[ "$out" == *"-m gpt-6.4-sol "* ]] || exit 1 ) || bad+=" loose-reuse"
+  [[ "$(wc -l < "$log")" -eq $(( queries + 1 )) ]] || bad+=" loose-queries=$(( $(wc -l < "$log") - queries ))"
+  if _fs_supports_modes; then [[ "$(_mode_of "$loose")" == 700 ]] || bad+=" loose-mode=$(_mode_of "$loose")"; fi
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed steps:$bad queries=$(wc -l < "$log") out=$(grep 'model:' <<<"$out")"; fi
   unset -f _run_sol
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
@@ -1455,7 +1465,7 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   local name="model-alias/codex list query is time-bounded and skips a shared cache dir"
   local bin work brief list log cache out rc=0 start elapsed bad=""
   should_run "$name" || return 0
-  if ! command -v timeout >/dev/null 2>&1; then
+  if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1; then
     skip "$name" "needs a timeout command to bound the codex query"
     return 0
   fi
@@ -1494,16 +1504,38 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
 }
 
-# _fs_supports_modes_and_symlinks: true where this filesystem keeps a chmod 757 and
-# makes a real symlink. Native Windows (Git Bash on NTFS) does neither: chmod
-# keeps no group or other bits and ln -s copies the file.
-_fs_supports_modes_and_symlinks() {
+# _mode_of <path>: the permission bits in octal, by GNU stat or BSD stat.
+_mode_of() {
+  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null
+}
+
+# _fs_supports_modes / _fs_supports_symlinks: true where this filesystem keeps a
+# chmod 757, and where ln -s makes a real symlink. Native Windows (Git Bash on
+# NTFS) does neither: chmod keeps no group or other bits and ln -s copies.
+_fs_supports_modes() {
   local d rc=0
   d="$(mktemp -d)"
-  chmod 757 "$d" 2>/dev/null && [[ "$(stat -c %a "$d" 2>/dev/null)" == 757 ]] || rc=1
-  touch "$d/t" && ln -s "$d/t" "$d/l" 2>/dev/null && [[ -L "$d/l" ]] || rc=1
+  chmod 757 "$d" 2>/dev/null && [[ "$(_mode_of "$d")" == 757 ]] || rc=1
   chmod 755 "$d" 2>/dev/null; rm -rf "$d"
   return "$rc"
+}
+_fs_supports_symlinks() {
+  local d rc=0
+  d="$(mktemp -d)"
+  touch "$d/t" && ln -s "$d/t" "$d/l" 2>/dev/null && [[ -L "$d/l" ]] || rc=1
+  rm -rf "$d"
+  return "$rc"
+}
+_fs_supports_modes_and_symlinks() { _fs_supports_modes && _fs_supports_symlinks; }
+
+# _chown_other <path>...: give the paths to another user (nobody), as root or by
+# passwordless sudo; false where neither is possible.
+_chown_other() {
+  local who="nobody"
+  id "$who" >/dev/null 2>&1 || return 1
+  if [[ "$(id -u)" -eq 0 ]]; then chown -h "$who" "$@" 2>/dev/null
+  elif sudo -n true 2>/dev/null; then sudo -n chown -h "$who" "$@" 2>/dev/null
+  else return 1; fi
 }
 
 # Behavior: the model-list cache is used only when both the file and its
@@ -1519,18 +1551,25 @@ _fs_supports_modes_and_symlinks() {
 #   (c) cache file mode 664 in a 755 directory;
 #   (d) directory 775, planted list over a day old, codex query fails;
 #   (e) directory 755, a find shim fails whenever asked about permissions;
-#   (f) the cache directory is a symlink, named with a trailing slash.
+#   (f) the cache directory is a symlink, named with a trailing slash;
+#   (g) the cache file is a symlink to a directory (mv would put the list in it);
+#   (h) the cache file, and (i) the file and its directory, belong to another
+#       user (only as root or with passwordless sudo, as on CI).
 #   Assert gpt-50-sol is never picked and the planted list never changes; for
-#   (a), (d), (e) and (f), where nothing may be written, assert the cache file
-#   still holds gpt-50-sol and the directory holds nothing else. Where the
-#   filesystem keeps no POSIX modes or symlinks (native Windows), only (e) runs
-#   and the case is a platform skip.
+#   (a), (d), (e), (f) and (i), where nothing may be written, assert the cache
+#   file still holds gpt-50-sol and the directory holds nothing else; for (g)
+#   that the linked directory stays empty. Steps the filesystem cannot set up
+#   (native Windows keeps no POSIX modes or symlinks) do not run, and the case is
+#   then a platform skip.
 case_model_alias_tier_cache_rejects_unsafe_entries() {
   local name="model-alias/codex list cache rejects unsafe files and directories"
   local bin fbin work brief list log root d f out rc bad="" step want real_find steps cdir
   should_run "$name" || return 0
-  steps="other-writable-dir symlink-file group-writable-file stale-unsafe-fail find-error trailing-slash"
-  _fs_supports_modes_and_symlinks || steps="find-error"
+  steps="find-error"
+  _fs_supports_modes && steps+=" other-writable-dir group-writable-file stale-unsafe-fail"
+  _fs_supports_symlinks && steps+=" symlink-file trailing-slash target-is-a-dir-link"
+  local other_owner=0; _chown_other "$(mktemp)" && other_owner=1
+  (( other_owner )) && steps+=" file-of-another-user dir-of-another-user"
   bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
   fbin="$(mktemp -d)"; real_find="$(command -v find)"
   printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -perm ]] && exit 1; done\nexec %q "$@"\n' "$real_find" > "$fbin/find"
@@ -1553,6 +1592,9 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
         extra=(FAKE_CODEX_FAIL=1); want="gpt-6.2-sol" ;;
       find-error) cp "$root/$step/planted" "$f"; extra=(PATH="$fbin:$bin:$PATH") ;;
       trailing-slash) cp "$root/$step/planted" "$f"; ln -s "$d" "$root/$step/link"; cdir="$root/$step/link/" ;;
+      target-is-a-dir-link) mkdir -p "$root/$step/elsewhere"; ln -s "$root/$step/elsewhere" "$f" ;;
+      file-of-another-user) cp "$root/$step/planted" "$f"; _chown_other "$f" ;;
+      dir-of-another-user) cp "$root/$step/planted" "$f"; _chown_other "$f" "$d" ;;
     esac
     rc=0
     out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
@@ -1560,9 +1602,12 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
     [[ "$rc" -eq 0 && "$out" == *"-m $want "* && "$out" != *gpt-50-sol* && "$(cat "$root/$step/planted")" == gpt-50-sol ]] \
       || bad+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
     case "$step" in
-      other-writable-dir|stale-unsafe-fail|find-error|trailing-slash)
+      other-writable-dir|stale-unsafe-fail|find-error|trailing-slash|dir-of-another-user)
         [[ ! -L "$f" && "$(cat "$f" 2>/dev/null)" == gpt-50-sol && "$(ls -A "$d")" == "${f##*/}" ]] \
           || bad+=" $step-written($(ls -A "$d" | tr '\n' ' '))" ;;
+      target-is-a-dir-link)
+        [[ -L "$f" && -z "$(ls -A "$root/$step/elsewhere")" ]] \
+          || bad+=" $step-written($(ls -A "$root/$step/elsewhere" | tr '\n' ' '))" ;;
     esac
     chmod 755 "$d" 2>/dev/null || true
   done
@@ -1570,8 +1615,14 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
     fail "$name" "failed:$bad"
   elif [[ "$steps" == find-error ]]; then
     skip_platform "$name" "this filesystem keeps no POSIX modes or symlinks; only the find-error step ran, and it passed"
+  elif ! _fs_supports_modes_and_symlinks; then
+    skip_platform "$name" "this filesystem lacks POSIX modes or symlinks; the steps it supports ran and passed: $steps"
   else
+    (( other_owner )) || printf 'NOTE: %s: no root or passwordless sudo; the other-user steps did not run\n' "$name"
     pass "$name"
+  fi
+  if (( other_owner )); then
+    if [[ "$(id -u)" -eq 0 ]]; then rm -rf "$root"; else sudo -n rm -rf "$root" 2>/dev/null || true; fi
   fi
   rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
 }
@@ -1587,7 +1638,7 @@ case_model_alias_tier_timeout_value_is_validated() {
   local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only 1 to 99999 seconds"
   local bin work brief list log tlog v want bad="" rc real_timeout
   should_run "$name" || return 0
-  real_timeout="$(command -v timeout || true)"
+  real_timeout="$(command -v timeout || command -v gtimeout || true)"
   if [[ -z "$real_timeout" ]]; then
     skip "$name" "needs a timeout command to bound the codex query"
     return 0

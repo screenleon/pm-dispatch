@@ -267,7 +267,9 @@ _codex_models_list() {
   # Write the cache only into a directory this user owns that no one else can
   # write, through a mktemp file renamed over the target. A new directory is
   # created private (umask 077) so it qualifies.
-  if (umask 077; mkdir -p "$cache_dir") 2>/dev/null && _codex_cache_dir_safe "$cache_dir"; then
+  # The target must not be a directory (or a symlink to one): mv would move the
+  # temp file into it instead of replacing it.
+  if [[ ! -d "$cache_file" ]] && (umask 077; mkdir -p "$cache_dir") 2>/dev/null && _codex_cache_dir_safe "$cache_dir"; then
     tmp="$(mktemp "$cache_dir/.codex-models.XXXXXX" 2>/dev/null)" || tmp=""
     if [[ -n "$tmp" ]]; then
       if printf '%s\n' "$ids" > "$tmp" 2>/dev/null && mv -f "$tmp" "$cache_file" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null; fi
