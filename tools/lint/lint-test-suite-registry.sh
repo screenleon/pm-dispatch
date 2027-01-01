@@ -119,6 +119,7 @@ done < "$paths"
 # so a comment or a second command cannot hide what the entry point really runs.
 declare -A shard_total=() shard_seen=() shard_count=()
 # The script is named relative to the entry point's own directory, in one of the two spellings in use.
+# shellcheck disable=SC2016  # a regex: $ and the quotes are matched literally, nothing expands
 shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/[A-Za-z0-9._-]+\.sh" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
 while IFS=$'\t' read -r name path; do
   [[ "$path" =~ ^tests/shell/([^/]+)-shard-([1-9][0-9]*)\.sh$ ]] || continue
