@@ -1410,7 +1410,9 @@ FAKEOF
 #   cache when that query fails, and to the tier pin when there is no cache. Every
 #   run exits 0 and the banner says which source applied.
 # Steps: a fake codex lists a hidden gpt-6.9-sol and a visible gpt-6.4-sol; run
-#   --model sol six ways against a private cache and count the CLI queries.
+#   --model sol six ways against a private cache and count the CLI queries; then
+#   twice more under umask 002 into a new cache directory: the directory is made
+#   mode 700 (where the filesystem keeps modes) and the second run asks no query.
 case_model_alias_tier_queries_and_caches_codex_list() {
   local name="model-alias/tier names query the codex CLI once and cache the list"
   local bin work brief list log cache out rc bad="" step
@@ -1439,6 +1441,16 @@ case_model_alias_tier_queries_and_caches_codex_list() {
   [[ "$out" == *"-m gpt-6.4-sol "* && "$out" == *"failed (exit 3); using the model list cached over a day ago"* && "$(wc -l < "$log")" -eq 3 ]] || bad+=" stale-fail"
   _run_sol no-cache-fail FAKE_CODEX_FAIL=1 FAKE_CODEX_VERSION="codex-cli 10.0.0"
   [[ "$out" == *"-m gpt-6.2-sol "* && "$out" == *"sol-fallback pin; codex debug models failed (exit 3)"* ]] || bad+=" no-cache-fail"
+  # A first query under a loose umask (002, group-writable by default) still makes a private cache directory,
+  # so the next run reuses it rather than refusing a shared directory and asking codex again.
+  local loose queries old_umask
+  loose="$(dirname "$cache")/loose"; queries="$(wc -l < "$log")"; old_umask="$(umask)"
+  umask 002
+  _run_sol loose-first PM_DISPATCH_CACHE_DIR="$loose"; [[ "$out" == *"-m gpt-6.4-sol "* ]] || bad+=" loose-first"
+  _run_sol loose-reuse PM_DISPATCH_CACHE_DIR="$loose"; [[ "$out" == *"-m gpt-6.4-sol "* ]] || bad+=" loose-reuse"
+  umask "$old_umask"
+  [[ "$(wc -l < "$log")" -eq $(( queries + 1 )) ]] || bad+=" loose-queries=$(( $(wc -l < "$log") - queries ))"
+  if _fs_supports_modes; then [[ "$(_mode_of "$loose")" == 700 ]] || bad+=" loose-mode=$(_mode_of "$loose")"; fi
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed steps:$bad queries=$(wc -l < "$log") out=$(grep 'model:' <<<"$out")"; fi
   unset -f _run_sol
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
@@ -1446,15 +1458,16 @@ case_model_alias_tier_queries_and_caches_codex_list() {
 
 # Behavior: a codex CLI that hangs and ignores TERM is killed within the bound
 #   (PM_CODEX_MODELS_TIMEOUT + 5 s), the tier falls back to its pin, and the run
-#   exits 0; a cache directory other users can write gets no cache file.
+#   exits 0; a cache directory its group can write is neither read nor written.
 # Steps: fake `debug models` traps TERM and sleeps 30 s; run --model sol with a
-#   1 s bound and time it. Then make the cache directory mode 777, run against a
-#   listing that answers, and assert no cache file was written there.
+#   1 s bound and time it. Then make the cache directory mode 775 holding a
+#   planted list that claims gpt-50-sol, run against a listing that answers,
+#   and assert the CLI's model wins and the planted file is untouched.
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
   local name="model-alias/codex list query is time-bounded and skips a shared cache dir"
   local bin work brief list log cache out rc=0 start elapsed bad=""
   should_run "$name" || return 0
-  if ! command -v timeout >/dev/null 2>&1; then
+  if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1; then
     skip "$name" "needs a timeout command to bound the codex query"
     return 0
   fi
@@ -1468,14 +1481,231 @@ case_model_alias_tier_query_is_bounded_and_cache_dir_checked() {
     PM_CODEX_MODELS_TIMEOUT=1 PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
   elapsed=$(( $(date +%s) - start ))
   [[ "$rc" -eq 0 && "$elapsed" -lt 20 && "$out" == *"-m gpt-6.2-sol "* && "$out" == *"timed out"* ]] || bad+=" hang(rc=$rc,${elapsed}s)"
-  mkdir -p "$cache"; chmod 777 "$cache"
-  rc=0
-  out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
-    PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
-  [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* ]] && ! compgen -G "$cache/*" >/dev/null && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
-  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"; fi
+  # A group-writable directory is shared too: no cache is written there, and a
+  # list planted there (claiming gpt-50-sol) is not read.
+  # (Only where the filesystem keeps POSIX modes; on native Windows chmod 775 does not stick.)
+  local modes=0
+  _fs_supports_modes && modes=1
+  if (( modes )); then
+    mkdir -p "$cache"; chmod 775 "$cache"
+    printf '%s\n' 'gpt-50-sol' > "$cache/codex-models-codex-cli_9.9.9_.txt"
+    rc=0
+    out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_DISPATCH_CACHE_DIR="$cache" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 && "$out" == *"-m gpt-6.4-sol "* && "$(cat "$cache/codex-models-codex-cli_9.9.9_.txt")" == gpt-50-sol ]] \
+      && ! compgen -G "$cache/.codex-models.*" >/dev/null || bad+=" shared-dir"
+  fi
+  if [[ -n "$bad" ]]; then
+    fail "$name" "failed:$bad out=$(grep 'model:' <<<"$out") cache=$(ls -A "$cache" 2>/dev/null)"
+  elif (( modes )); then
+    pass "$name"
+  else
+    case "${OSTYPE:-}" in
+      msys*|cygwin*) skip_platform "$name" "this filesystem keeps no POSIX modes; the time bound passed, the shared-directory step did not run" ;;
+      *) skip "$name" "this host's filesystem keeps no POSIX modes; the time bound passed, the shared-directory step did not run" ;;
+    esac
+  fi
   chmod 755 "$cache" 2>/dev/null || true
   rm -rf "$bin" "$work" "$(dirname "$cache")"; rm -f "$brief" "$list" "$log"
+}
+
+# _mode_of <path>: the permission bits in octal, by GNU stat or BSD stat.
+_mode_of() {
+  stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null
+}
+
+# _fs_supports_modes / _fs_supports_symlinks: true where this filesystem keeps a
+# chmod 757, and where ln -s makes a real symlink. Native Windows (Git Bash on
+# NTFS) does neither: chmod keeps no group or other bits and ln -s copies.
+_fs_supports_modes() {
+  local d rc=0
+  d="$(mktemp -d)"
+  chmod 757 "$d" 2>/dev/null && [[ "$(_mode_of "$d")" == 757 ]] || rc=1
+  chmod 755 "$d" 2>/dev/null; rm -rf "$d"
+  return "$rc"
+}
+_fs_supports_symlinks() {
+  local d rc=0
+  d="$(mktemp -d)"
+  touch "$d/t" && ln -s "$d/t" "$d/l" 2>/dev/null && [[ -L "$d/l" ]] || rc=1
+  rm -rf "$d"
+  return "$rc"
+}
+_fs_supports_modes_and_symlinks() { _fs_supports_modes && _fs_supports_symlinks; }
+
+# _chown_other <path>...: give the paths to another user (nobody), as root or by
+# passwordless sudo; false where neither is possible.
+_chown_other() {
+  local who="nobody"
+  id "$who" >/dev/null 2>&1 || return 1
+  if [[ "$(id -u)" -eq 0 ]]; then chown -h "$who" "$@" 2>/dev/null
+  elif sudo -n true 2>/dev/null; then sudo -n chown -h "$who" "$@" 2>/dev/null
+  else return 1; fi
+}
+
+# _unsafe_cache_steps <steps>: run each named step below in a fresh cache
+#   directory and append any failure to _UNSAFE_BAD. Each step plants a list
+#   claiming gpt-50-sol, makes the cache unsafe in one way and runs --model sol:
+#   (a) other-writable-dir: directory mode 757 (others, not group, can write);
+#   (b) symlink-file: cache file is a symlink to the planted list;
+#   (c) group-writable-file: cache file mode 664 in a 755 directory;
+#   (d) stale-unsafe-fail: directory 775, list over a day old, codex query fails;
+#   (e) find-error: directory 755, a find shim fails whenever asked about
+#       permissions;
+#   (f) trailing-slash: the cache directory is a symlink, named with a trailing
+#       slash;
+#   (g) target-is-a-dir-link: the cache file is a symlink to a directory (mv
+#       would put the list in it);
+#   (h) file-of-another-user: the cache file, and (i) dir-of-another-user: only
+#       its directory, belong to another user.
+#   Asserts gpt-50-sol is never picked and the planted list never changes; for
+#   (a), (d), (e), (f) and (i), where nothing may be written, that the cache file
+#   still holds gpt-50-sol and the directory holds nothing else; for (g) that the
+#   linked directory stays empty.
+_UNSAFE_BAD=""
+_unsafe_cache_steps() {
+  local steps="$1" bin fbin work brief list log root d f out rc step want real_find cdir
+  _UNSAFE_BAD=""
+  root="$(mktemp -d)"
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  fbin="$(mktemp -d)"; real_find="$(command -v find)"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -perm ]] && exit 1; done\nexec %q "$@"\n' "$real_find" > "$fbin/find"
+  chmod +x "$fbin/find"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: unsafe cache test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"
+  printf '%s\n' 'gpt-6.4-sol' > "$list"
+  local chowned=0
+  for step in $steps; do
+    d="$root/$step/cache"; mkdir -p "$d"; chmod 755 "$d"
+    f="$d/codex-models-codex-cli_9.9.9_.txt"
+    printf '%s\n' 'gpt-50-sol' > "$root/$step/planted"; chmod 644 "$root/$step/planted"
+    want="gpt-6.4-sol"; cdir="$d"
+    local -a extra=()
+    case "$step" in
+      other-writable-dir) cp "$root/$step/planted" "$f"; chmod 757 "$d" ;;
+      symlink-file) ln -s "$root/$step/planted" "$f" ;;
+      group-writable-file) cp "$root/$step/planted" "$f"; chmod 664 "$f" ;;
+      stale-unsafe-fail) cp "$root/$step/planted" "$f"; touch -t 200001010000 "$f"; chmod 775 "$d"
+        extra=(FAKE_CODEX_FAIL=1); want="gpt-6.2-sol" ;;
+      find-error) cp "$root/$step/planted" "$f"; extra=(PATH="$fbin:$bin:$PATH") ;;
+      trailing-slash) cp "$root/$step/planted" "$f"; ln -s "$d" "$root/$step/link"; cdir="$root/$step/link/" ;;
+      target-is-a-dir-link) mkdir -p "$root/$step/elsewhere"; ln -s "$root/$step/elsewhere" "$f" ;;
+      file-of-another-user) cp "$root/$step/planted" "$f"; chowned=1
+        _chown_other "$f" || _UNSAFE_BAD+=" $step-setup(chown)" ;;
+      dir-of-another-user) cp "$root/$step/planted" "$f"; chowned=1
+        _chown_other "$d" || _UNSAFE_BAD+=" $step-setup(chown)" ;;
+    esac
+    rc=0
+    out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_DISPATCH_CACHE_DIR="$cdir" "${extra[@]}" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
+    [[ "$rc" -eq 0 && "$out" == *"-m $want "* && "$out" != *gpt-50-sol* && "$(cat "$root/$step/planted")" == gpt-50-sol ]] \
+      || _UNSAFE_BAD+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
+    case "$step" in
+      other-writable-dir|stale-unsafe-fail|find-error|trailing-slash|dir-of-another-user)
+        [[ ! -L "$f" && "$(cat "$f" 2>/dev/null)" == gpt-50-sol && "$(ls -A "$d")" == "${f##*/}" ]] \
+          || _UNSAFE_BAD+=" $step-written($(ls -A "$d" | tr '\n' ' '))" ;;
+      target-is-a-dir-link)
+        [[ -L "$f" && -z "$(ls -A "$root/$step/elsewhere")" ]] \
+          || _UNSAFE_BAD+=" $step-written($(ls -A "$root/$step/elsewhere" | tr '\n' ' '))" ;;
+    esac
+    chmod 755 "$d" 2>/dev/null || true
+  done
+  if (( chowned )) && [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -rf "$root" 2>/dev/null || true; fi
+  rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
+}
+
+# Behavior: the model-list cache is used only when both the file and its
+#   directory are safe; otherwise the run ignores it, and a query failure falls
+#   back to the tier pin instead of an unsafe stale list. A find error while
+#   checking permissions counts as unsafe, and a trailing slash on the cache
+#   directory does not hide that it is a symlink. A directory that is not safe is
+#   not written either.
+# Steps: _unsafe_cache_steps with (a) to (g). Steps the filesystem cannot set up
+#   (native Windows keeps no POSIX modes or symlinks) do not run, and the case is
+#   then a platform skip. The other-user steps are the next case.
+case_model_alias_tier_cache_rejects_unsafe_entries() {
+  local name="model-alias/codex list cache rejects unsafe files and directories"
+  local steps
+  should_run "$name" || return 0
+  steps="find-error"
+  _fs_supports_modes && steps+=" other-writable-dir group-writable-file stale-unsafe-fail"
+  _fs_supports_symlinks && steps+=" symlink-file trailing-slash target-is-a-dir-link"
+  _unsafe_cache_steps "$steps"
+  if [[ -n "$_UNSAFE_BAD" ]]; then
+    fail "$name" "failed:$_UNSAFE_BAD"
+  elif ! _fs_supports_modes_and_symlinks; then
+    # Native Windows keeps no POSIX modes or symlinks by design; elsewhere it is this host's setup.
+    case "${OSTYPE:-}" in
+      msys*|cygwin*) skip_platform "$name" "this filesystem keeps no POSIX modes or symlinks; the steps it supports ran and passed: $steps" ;;
+      *) skip "$name" "this host's filesystem lacks POSIX modes or symlinks; the steps it supports ran and passed: $steps" ;;
+    esac
+  else
+    pass "$name"
+  fi
+}
+
+# Behavior: a cache file, or a cache directory, that belongs to another user is
+#   not used, and that directory is not written.
+# Steps: _unsafe_cache_steps with (h) and (i). Giving a file to another user
+#   needs root or passwordless sudo (as on CI); without either, or on native
+#   Windows (no POSIX owners), the case is a skip that says why.
+case_model_alias_tier_cache_rejects_another_users_entries() {
+  local name="model-alias/codex list cache rejects another user's file and directory"
+  local probe
+  should_run "$name" || return 0
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) skip_platform "$name" "this filesystem keeps no POSIX owners"; return 0 ;;
+  esac
+  probe="$(mktemp)"
+  if ! _fs_supports_modes || ! _chown_other "$probe"; then
+    if [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -f "$probe" 2>/dev/null || true; fi
+    rm -f "$probe"
+    skip "$name" "needs root or passwordless sudo to give a file to another user"
+    return 0
+  fi
+  if [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -f "$probe" 2>/dev/null || true; fi
+  rm -f "$probe"
+  _unsafe_cache_steps "file-of-another-user dir-of-another-user"
+  if [[ -n "$_UNSAFE_BAD" ]]; then fail "$name" "failed:$_UNSAFE_BAD"; else pass "$name"; fi
+}
+
+# Behavior: PM_CODEX_MODELS_TIMEOUT overrides the query bounds only when it is a
+#   whole number of seconds from 1 to 99999, after any leading zeros; 0, a
+#   negative, a non-number or a larger value keeps the defaults (10 s for
+#   --version, 30 s for the list) instead of disabling the limit.
+# Steps: put a timeout shim first on PATH that logs its arguments and runs the
+#   real timeout; run --model sol with the variable set to 0, 000, -5, abc,
+#   100000, 7, 07, 000007 and 99999; assert the logged bounds for each.
+case_model_alias_tier_timeout_value_is_validated() {
+  local name="model-alias/PM_CODEX_MODELS_TIMEOUT accepts only 1 to 99999 seconds"
+  local bin work brief list log tlog v want bad="" rc real_timeout
+  should_run "$name" || return 0
+  real_timeout="$(command -v timeout || command -v gtimeout || true)"
+  if [[ -z "$real_timeout" ]]; then
+    skip "$name" "needs a timeout command to bound the codex query"
+    return 0
+  fi
+  bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
+  tlog="$(mktemp)"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$tlog" "$real_timeout" > "$bin/timeout"
+  chmod +x "$bin/timeout"
+  work="$(mktemp -d)"; git init -q "$work"
+  brief="$(mktemp --suffix=.md)"; printf 'goal: timeout value test\n' > "$brief"
+  list="$(mktemp)"; log="$(mktemp)"
+  printf '%s\n' 'gpt-6.4-sol' > "$list"
+  for v in 0:10/30 000:10/30 -5:10/30 abc:10/30 100000:10/30 7:7/7 07:7/7 000007:7/7 99999:99999/99999; do
+    want="${v#*:}"; v="${v%%:*}"
+    : > "$tlog"; rc=0
+    env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
+      PM_CODEX_MODELS_TIMEOUT="$v" PM_DISPATCH_CACHE_DIR="$work/cache-$v" \
+      "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd >/dev/null 2>&1 || rc=$?
+    [[ "$rc" -eq 0 ]] \
+      && grep -qx -- "-k 5 ${want%/*} codex --version" "$tlog" \
+      && grep -qx -- "-k 5 ${want#*/} codex debug models" "$tlog" || bad+=" $v(rc=$rc:$(tr '\n' '|' < "$tlog"))"
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "wrong bounds:$bad"; fi
+  rm -rf "$bin" "$work"; rm -f "$brief" "$list" "$log" "$tlog"
 }
 
 # Behavior: the footer, which pmctl records as the run's model, names the wire
@@ -1503,6 +1733,9 @@ case_model_alias_light
 case_model_alias_tier_picks_newest_listed
 case_model_alias_tier_queries_and_caches_codex_list
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked
+case_model_alias_tier_cache_rejects_unsafe_entries
+case_model_alias_tier_cache_rejects_another_users_entries
+case_model_alias_tier_timeout_value_is_validated
 case_footer_records_resolved_codex_model
 
 # ---- trace-dir/--trace-dir routes trace out of repo ----

@@ -153,7 +153,8 @@ _resolve_model_alias() {
 # models whose visibility is not "hide"; for any other text, the text itself.
 # The ids are cached per CLI version for a day under $PM_DISPATCH_CACHE_DIR
 # (default ${XDG_CACHE_HOME:-~/.cache}/pm-dispatch). Each CLI call is bounded
-# (PM_CODEX_MODELS_TIMEOUT seconds; default 10 for --version, 30 for the list)
+# (PM_CODEX_MODELS_TIMEOUT seconds when it is a whole number from 1 to 99999; default
+# 10 for --version, 30 for the list)
 # and killed 5 s after TERM if it ignores it; with no timeout command the CLI
 # is not asked.
 # When a fresh query fails, a cache older than a day is used; with none, the
@@ -185,6 +186,27 @@ _codex_models_ids() {
   fi
 }
 
+# _codex_no_shared_write <path>: true only when find succeeds and reports that
+# neither the group nor others can write <path>; a find error counts as unsafe.
+_codex_no_shared_write() {
+  local hit
+  hit="$(find "$1" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null)" || return 1
+  [[ -z "$hit" ]]
+}
+
+# _codex_cache_dir_safe <dir>: true when this user owns <dir> and neither its
+# group nor others can write it, so nobody else can plant or swap a model list.
+_codex_cache_dir_safe() {
+  [[ -d "$1" && ! -L "$1" && -O "$1" ]] && _codex_no_shared_write "$1"
+}
+
+# _codex_cache_readable <file>: a non-empty regular file this user owns, not a
+# symlink, that neither its group nor others can write, in a safe directory.
+_codex_cache_readable() {
+  [[ -f "$1" && ! -L "$1" && -O "$1" && -s "$1" ]] \
+    && _codex_no_shared_write "$1" && _codex_cache_dir_safe "${1%/*}"
+}
+
 _codex_models_list() {
   # PM_CODEX_MODELS_FILE replaces the CLI query with a file's contents (tests;
   # an offline host can point it at a saved `codex debug models` listing).
@@ -197,22 +219,35 @@ _codex_models_list() {
     CODEX_LIST_NOTE="no timeout command to bound the codex query"
     return 0
   fi
-  local ver cache_dir cache_file raw ids tmp out rc=0
+  local ver cache_dir cache_file raw ids tmp out rc=0 t_ver=10 t_list=30 t_req
+  # Only a whole number of seconds from 1 to 99999 (any leading zeros are
+  # dropped first) overrides the bounds; 0, a negative or a non-number would
+  # otherwise disable or break the time limit.
+  t_req="${PM_CODEX_MODELS_TIMEOUT:-}"
+  if [[ "$t_req" =~ ^[0-9]+$ ]]; then
+    t_req="${t_req#"${t_req%%[!0]*}"}"
+    if [[ "$t_req" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      t_ver="$t_req"; t_list="$t_req"
+    fi
+  fi
   # Each query writes to a file, not a pipe: a process codex leaves behind after
   # the time limit would hold a pipe open, and some timeout implementations
   # (uutils) signal only the direct child, not its process group.
   out="$(mktemp)" || return 0
-  _codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-10}" codex --version > "$out" 2>/dev/null || true
+  _codex_bounded "$t_ver" codex --version > "$out" 2>/dev/null || true
   ver="$(head -n 1 "$out" | tr -c 'A-Za-z0-9._-' '_')" || ver=""
   [[ -n "$ver" ]] || ver="unknown"
   cache_dir="${PM_DISPATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pm-dispatch}"
+  # Without its trailing slashes: "link/" names the directory a symlink points
+  # to, so the symlink check would pass. The root stays "/".
+  while [[ "$cache_dir" == ?*/ ]]; do cache_dir="${cache_dir%/}"; done
   cache_file="$cache_dir/codex-models-$ver.txt"
-  if [[ -s "$cache_file" && -n "$(find "$cache_file" -mmin -1440 2>/dev/null)" ]]; then
+  if _codex_cache_readable "$cache_file" && [[ -n "$(find "$cache_file" -mmin -1440 2>/dev/null)" ]]; then
     rm -f "$out"
     cat "$cache_file"
     return 0
   fi
-  _codex_bounded "${PM_CODEX_MODELS_TIMEOUT:-30}" codex debug models > "$out" 2>/dev/null || rc=$?
+  _codex_bounded "$t_list" codex debug models > "$out" 2>/dev/null || rc=$?
   raw="$(cat "$out" 2>/dev/null)" || raw=""
   rm -f "$out"
   ids=""
@@ -223,16 +258,18 @@ _codex_models_list() {
       0) CODEX_LIST_NOTE="codex debug models listed no models" ;;
       *) CODEX_LIST_NOTE="codex debug models failed (exit $rc)" ;;
     esac
-    if [[ -s "$cache_file" ]]; then
+    if _codex_cache_readable "$cache_file"; then
       CODEX_LIST_NOTE="$CODEX_LIST_NOTE; using the model list cached over a day ago"
       cat "$cache_file"
     fi
     return 0
   fi
-  # Write the cache only into a directory this user owns that others cannot
-  # write, through a mktemp file renamed over the target.
-  if mkdir -p "$cache_dir" 2>/dev/null && [[ -O "$cache_dir" ]] \
-     && [[ -z "$(find "$cache_dir" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; then
+  # Write the cache only into a directory this user owns that no one else can
+  # write, through a mktemp file renamed over the target. A new directory is
+  # created private (umask 077) so it qualifies.
+  # The target must not be a directory (or a symlink to one): mv would move the
+  # temp file into it instead of replacing it.
+  if [[ ! -d "$cache_file" ]] && (umask 077; mkdir -p "$cache_dir") 2>/dev/null && _codex_cache_dir_safe "$cache_dir"; then
     tmp="$(mktemp "$cache_dir/.codex-models.XXXXXX" 2>/dev/null)" || tmp=""
     if [[ -n "$tmp" ]]; then
       if printf '%s\n' "$ids" > "$tmp" 2>/dev/null && mv -f "$tmp" "$cache_file" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null; fi

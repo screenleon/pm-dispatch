@@ -162,6 +162,8 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-717 | ✅ closed 2026-12-30 | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
 | CC-718 | ✅ closed 2026-12-30 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
 | CC-719 | 🟢 someday | **[main 上還有幾處「主機準備不了」的略過用了 `skip_platform`]** `test-memory-hook` 建不出 FIFO、`test-pmctl-memory` 建不出 linked worktree 或 separate git directory 時記成平台限制，Windows 完整測試漏跑也算合格。改成 `skip`，或在 Windows 上讓案例能跑。 | ops/test | 2026-12-30 | feedback:2026-12-30 pr:#813 | P3 | hygiene |
+| CC-720 | 🟢 someday | **[codex 模型清單快取只檢查最後一層資料夾]** 上層若是其他人可寫，別人能換掉整個快取資料夾，讓 tier 別名選錯模型；預設路徑在家目錄下才不受影響。檢查到家目錄或根目錄為止，任一層不安全就不用快取。 | connector/security | 2026-12-31 | feedback:2026-12-31 pr:#819 | P3 | hygiene |
+| CC-721 | 🟢 someday | **[codex 模型清單快取還新但讀不到時不會重新查詢]** 自己擁有但沒有讀取權限（例如 0200）的快取檔仍被當成可用，`cat` 失敗後不查 codex，直接用備用固定版本。讀取失敗時應當作沒有快取，照常查詢。 | connector | 2027-01-01 | feedback:2027-01-01 pr:#819 | P3 | hygiene |
 
 ---
 
@@ -3015,3 +3017,25 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：這幾處不再用 `skip_platform`，或寫明它們是平台刻意不同的行為。
 
 **See**: [[CC-709]]。
+
+---
+
+## CC-720 — codex 模型清單快取只檢查最後一層資料夾 🟢 someday
+
+**Problem**：#819 的 gate（`gate-20261231-093140-a252cb`）security-reviewer-F001：`adapters/codex/dispatch.sh` 的快取只檢查快取資料夾本身（擁有者、群組與其他人不可寫、不是 symlink），不檢查上層。上層若是其他人可寫（例如 777），別人可以把整個快取資料夾換掉；reviewer 重現：上層 777、快取資料夾 700 時，預放的清單仍被採用。影響限於選錯 codex 模型。預設路徑在使用者家目錄下（`$XDG_CACHE_HOME` 或 `~/.cache`），要使用者自己指到其他人可寫的位置才會發生。
+
+**Requirement**：從快取資料夾往上檢查到家目錄（或根目錄），任何一層群組或其他人可寫（sticky 的 `/tmp` 另議）就不用快取，並說明原因。
+
+**Done-when**：有案例重現上層 777 的情況，且不採用預放的清單。
+
+**See**: [[CC-716]]；#819。
+
+## CC-721 — codex 模型清單快取還新但讀不到時不會重新查詢 🟢 someday
+
+**Problem**：#819 的 gate（`gate-20270101-003316-466591`）critic-F001：`adapters/codex/dispatch.sh` 的 `_codex_cache_readable` 檢查擁有者、不是 symlink、沒有共用寫入，但不檢查能不能讀。快取檔是使用者自己的、權限 0200 時，`cat` 報 Permission denied，codex 查詢 0 次，最後用備用的 `gpt-6.2-sol`。main 也一樣，不是 #819 造成的。
+
+**Requirement**：快取檔讀不到時當作沒有快取：照常查詢 codex，查詢成功就覆寫快取。
+
+**Done-when**：有案例以非 root 使用者重現 0200 的新快取，且會查詢 codex、選到清單裡最新的模型（root 一律可讀，該步驟在 root 下略過並寫明原因）。
+
+**See**: [[CC-720]]；#819。
