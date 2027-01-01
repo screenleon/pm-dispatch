@@ -157,6 +157,10 @@ for _line in "${_index_lines[@]}"; do
   fi
 done
 printf '%s\n' "${_allowed[@]+"${_allowed[@]}"}" > "$_allow_file"
+# The snapshot ranks the lines read above, not a second read of MEMORY.md: an index rewritten between the two
+# reads used to rank cards from the new file against the pins and count of the old one. printf -v builds the
+# text without a process; the here-string's extra newline is an empty line, which the snapshot skips.
+printf -v _index_text '%s\n' "${_index_lines[@]}"
 
 # Tier1 = manual pin only (`priority: always`). `status` is lifecycle metadata (used for GC), not an
 # injection priority, so it no longer forces always-inject.
@@ -207,7 +211,7 @@ while IFS=$'\037' read -r _tier _is_degraded score card_rel _line; do
   printf -v _row '%d\t%010d\t%05d\t%s' "$_is_degraded" "$composite" "$tier2_count" "$_line"
   tier2_rows+=("$_row")
   tier2_count=$((tier2_count + 1))
-done < <(memory_index_snapshot "$memory_dir" "$memory_path" "$_kw_file" "$_allow_file")
+done < <(memory_index_snapshot "$memory_dir" - "$_kw_file" "$_allow_file" <<<"$_index_text")
 [[ "$total_count" -gt 0 ]] || exit 0
 
 # Sort tier2 entries by composite score descending (keyword tier first, then

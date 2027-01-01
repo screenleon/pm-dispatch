@@ -25,6 +25,40 @@ _run_hook() {
     | sed -E 's#^Memory dir: [^|]*\|#Memory dir: <DIR> |#; s#project_key: [0-9a-f]+#project_key: <KEY>#'
 }
 
+# _path_without_sqlite3 <dir>: print a PATH on which sqlite3 is not found, so a run takes the usage store's
+#   TSV fallback. Each PATH directory without sqlite3 stays as it is; the ones with it are replaced by <dir>,
+#   which holds links to their other commands. Where sqlite3 is not installed, print PATH as is.
+_path_without_sqlite3() {
+  local out="$1" d f n new=""
+  command -v sqlite3 >/dev/null 2>&1 || { printf '%s\n' "$PATH"; return 0; }
+  mkdir -p "$out"
+  local IFS=:
+  for d in $PATH; do
+    [[ -n "$d" ]] || continue
+    if [[ ! -e "$d/sqlite3" ]]; then new+="${new:+:}$d"; continue; fi
+    for f in "$d"/*; do
+      n="${f##*/}"
+      [[ "$n" == sqlite3* || -e "$out/$n" || ! -x "$f" || -d "$f" ]] && continue
+      ln -s "$f" "$out/$n" 2>/dev/null || true
+    done
+    [[ ":$new:" == *":$out:"* ]] || new+="${new:+:}$out"
+  done
+  printf '%s\n' "$new"
+}
+
+# _counting_stubs <dir> <log> <tool>...: a stub for each tool that logs its name and runs the real one.
+_counting_stubs() {
+  local dir="$1" log="$2" tool real
+  shift 2
+  mkdir -p "$dir"
+  for tool in "$@"; do
+    real="$(command -v "$tool" || true)"
+    [[ -n "$real" ]] || continue
+    printf '#!/bin/sh\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$tool" "$log" "$real" > "$dir/$tool"
+    chmod +x "$dir/$tool"
+  done
+}
+
 # _plain_cards <dir> <n>: n ordinary cards and an index, nothing pinned.
 _plain_cards() {
   local dir="$1" n="$2" i
@@ -332,14 +366,19 @@ test_an_index_without_card_lines_starts_no_process() {
 }
 
 # Behavior: a keyword hit records today's UTC epoch day as the card's last access (the hook takes the day from
-#   bash's own clock now, not from date).
+#   bash's own clock now, not from date), and each hit adds one to the card's count.
 # Steps: one card whose topic matches the prompt; take the UTC epoch day before and after the hook run; read the
-#   usage store back and assert the card's day lies between the two (so a run across midnight still passes).
-#   Run it again with counting stubs for date, grep, dirname and mkdir first on PATH: none is started.
+#   SQLite usage store back and assert the card's day lies between the two (so a run across midnight still
+#   passes) and its count is 1. Run it again with counting stubs for date, grep, dirname and mkdir first on
+#   PATH: none is started, and the count is 2. Needs sqlite3; the next case covers the TSV store.
 test_a_keyword_hit_records_todays_day() {
   local name="memory-hook/a-keyword-hit-records-todays-day"
   should_run "$name" || return 0
-  local mem before after rows rel acc last
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    skip "$name" "needs sqlite3 for the SQLite usage store; the TSV case covers this host"
+    return 0
+  fi
+  local mem before after rows rel acc last acc2
   mem="$(mktemp -d "$tmp_root/day-mem.XXXXXX")"; _plain_cards "$mem" 1
   before=$(( $(date -u +%s) / 86400 ))
   _run_hook "$mem" "topic1 matters here" "" >/dev/null
@@ -348,24 +387,101 @@ test_a_keyword_hit_records_todays_day() {
   IFS=$'\t' read -r rel acc last < <(grep -v '^#' <<<"$rows" | grep -m1 'p1.md' || true)
   # A second hit, with the usage directory there, starts no date, grep, dirname or mkdir of the hook's own
   # (date only where bash's printf has %(%s)T, as on bash 4.2 and later).
-  local stubs log tool real starts bad=""
+  local stubs log starts bad=""
   stubs="$(mktemp -d "$tmp_root/day-stubs.XXXXXX")"; log="$stubs/log"
-  for tool in date grep dirname mkdir; do
-    real="$(command -v "$tool" || true)"
-    [[ -n "$real" ]] || continue
-    printf '#!/bin/sh\necho "%s" >> "%s"\nexec "%s" "$@"\n' "$tool" "$log" "$real" > "$stubs/$tool"
-    chmod +x "$stubs/$tool"
-  done
+  _counting_stubs "$stubs" "$log" date grep dirname mkdir
   : > "$log"
   _run_hook "$mem" "topic1 matters here" "$stubs" >/dev/null
   printf -v _probe '%(%s)T' -1 2>/dev/null || sed -i '/^date$/d' "$log"
   starts="$(sort "$log" | uniq -c | tr -s ' ' | tr '\n' ';')"
   [[ -z "$starts" ]] || bad+=" second-run-starts=$starts"
+  rows="$(bash -c '. "$1/runtime/lib/memory.sh"; memory_usage_read "$(memory_usage_sidecar_path "$2")"' _ "$REPO_ROOT" "$mem" 2>/dev/null || true)"
+  IFS=$'\t' read -r _ acc2 _ < <(grep -v '^#' <<<"$rows" | grep -m1 'p1.md' || true)
+  [[ "$acc2" == 2 ]] || bad+=" second-hit-count=$acc2"
   if [[ "$rel" == p1.md && "$acc" == 1 && "$last" =~ ^[0-9]+$ && -z "$bad" ]] && (( last >= before && last <= after )); then
     pass "$name"
   else
     fail "$name" "rel=$rel acc=$acc last=$last want a day from $before to $after;$bad rows=$(tr '\n' '|' <<<"$rows")"
   fi
+}
+
+# Behavior: without sqlite3 the hook keeps usage in the TSV store: the first hit creates the store's directory
+#   and records a count of 1, and the next hit records 2; both runs exit 0 and inject the card.
+# Steps: PATH without sqlite3 (links to every other command); a memory dir with no usage directory and one card
+#   whose topic matches; run the hook twice, the second time with counting stubs for date, grep, dirname and
+#   mkdir first on PATH. Assert exit 0 and the card injected each time, the TSV count 1 then 2, and that the
+#   second run starts no dirname, mkdir or date (date only where bash's printf has %(%s)T) and at most the one
+#   grep that reads the TSV store's format line. Native Windows has no symlinks to build that PATH from.
+test_a_keyword_hit_without_sqlite3_records_in_tsv() {
+  local name="memory-hook/a-keyword-hit-without-sqlite3-records-in-tsv"
+  should_run "$name" || return 0
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) skip_platform "$name" "a PATH without sqlite3 is built from symlinks, which native Windows does not make"; return 0 ;;
+  esac
+  local nosql mem payload rc out bad="" rows acc stubs log starts tsv
+  nosql="$(_path_without_sqlite3 "$tmp_root/nosql-bin")"
+  if PATH="$nosql" command -v sqlite3 >/dev/null 2>&1; then
+    fail "$name" "sqlite3 is still on the PATH built without it"; return 0
+  fi
+  mem="$(mktemp -d "$tmp_root/tsv-mem.XXXXXX")"; _plain_cards "$mem" 1
+  [[ ! -e "$mem/.pm-dispatch" ]] || bad+=" usage-dir-there-before"
+  payload="$(jq -cn --arg c "$REPO_ROOT" --arg p "topic1 matters here" '{cwd:$c,prompt:$p}')"
+  _tsv_count() {
+    rows="$(PATH="$nosql" bash -c '. "$1/runtime/lib/memory.sh"; memory_usage_read "$(memory_usage_sidecar_path "$2")"' _ "$REPO_ROOT" "$mem" 2>/dev/null || true)"
+    IFS=$'\t' read -r _ acc _ < <(grep -v '^#' <<<"$rows" | grep -m1 'p1.md' || true)
+    printf '%s' "${acc:-none}"
+  }
+  rc=0; out="$(PATH="$nosql" PM_MEMORY_DIR="$mem" bash "$HOOK" --host claude <<<"$payload" 2>/dev/null)" || rc=$?
+  [[ "$rc" -eq 0 && "$out" == *'- [c1](p1.md) — plain card 1'* ]] || bad+=" first-run(rc=$rc)"
+  tsv="$(PATH="$nosql" bash -c '. "$1/runtime/lib/memory.sh"; memory_usage_sidecar_path "$2"' _ "$REPO_ROOT" "$mem" 2>/dev/null || true)"
+  [[ "$tsv" == *.tsv && -f "$tsv" ]] || bad+=" no-tsv-store($tsv)"
+  [[ "$(_tsv_count)" == 1 ]] || bad+=" first-count=$(_tsv_count)"
+  stubs="$(mktemp -d "$tmp_root/tsv-stubs.XXXXXX")"; log="$stubs/log"
+  _counting_stubs "$stubs" "$log" date grep dirname mkdir
+  : > "$log"
+  rc=0; out="$(PATH="$stubs:$nosql" PM_MEMORY_DIR="$mem" bash "$HOOK" --host claude <<<"$payload" 2>/dev/null)" || rc=$?
+  [[ "$rc" -eq 0 && "$out" == *'- [c1](p1.md) — plain card 1'* ]] || bad+=" second-run(rc=$rc)"
+  printf -v _probe '%(%s)T' -1 2>/dev/null || sed -i '/^date$/d' "$log"
+  starts="$(grep -v '^grep$' "$log" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+  [[ -z "$starts" ]] || bad+=" second-run-starts=$starts"
+  (( $(grep -c '^grep$' "$log") <= 1 )) || bad+=" second-run-greps=$(grep -c '^grep$' "$log")"
+  [[ "$(_tsv_count)" == 2 ]] || bad+=" second-count=$(_tsv_count)"
+  unset -f _tsv_count
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad rows=$(tr '\n' '|' <<<"$rows")"; fi
+}
+
+# Behavior: the hook ranks the index lines it read first, so an index rewritten while the hook runs cannot mix
+#   the two versions (cards ranked from the new file against the card count and pins of the old one).
+# Steps: one plain card in the index and a keyword hit on it, so a usage store exists; a sqlite3 stub first on PATH rewrites MEMORY.md on its first call (the
+#   usage read, after the hook has read the index) to add a pinned card, then runs the real sqlite3. Assert that
+#   run injects exactly the old index's card and counts one card, and the next run puts the pinned card first.
+#   Needs sqlite3.
+test_an_index_rewritten_during_a_run_is_ranked_as_first_read() {
+  local name="memory-hook/an-index-rewritten-during-a-run-is-ranked-as-first-read"
+  should_run "$name" || return 0
+  local real mem stubs out cards bad="" first
+  real="$(command -v sqlite3 || true)"
+  if [[ -z "$real" ]]; then skip "$name" "needs sqlite3, whose first call the case uses as the moment to rewrite the index"; return 0; fi
+  mem="$(mktemp -d "$tmp_root/rewrite-mem.XXXXXX")"
+  printf -- '---\nname: plain\nstatus: active\n---\nbody\n' > "$mem/plain.md"
+  printf -- '---\nname: pin\npriority: always\nstatus: active\n---\nbody\n' > "$mem/pin.md"
+  printf -- '- [plain](plain.md) — the plain card\n' > "$mem/MEMORY.md"
+  printf -- '- [plain](plain.md) — the plain card\n- [pin](pin.md) — the pinned card\n' > "$mem/MEMORY.new"
+  # A keyword hit first, so the usage store exists and the next run reads it with sqlite3.
+  _run_hook "$mem" "plain matters" "" >/dev/null
+  stubs="$(mktemp -d "$tmp_root/rewrite-stubs.XXXXXX")"
+  printf '#!/bin/sh\nif [ ! -e "%s/done" ]; then : > "%s/done"; cp "%s/MEMORY.new" "%s/MEMORY.md"; fi\nexec "%s" "$@"\n' \
+    "$stubs" "$stubs" "$mem" "$mem" "$real" > "$stubs/sqlite3"
+  chmod +x "$stubs/sqlite3"
+  out="$(_run_hook "$mem" "nothing matches" "$stubs")"
+  [[ -e "$stubs/done" ]] || bad+=" [the stub was not called, so nothing was rewritten]"
+  cards="$(grep -E '^- \[' <<<"$out" | tr '\n' '|')"
+  [[ "$cards" == '- [plain](plain.md) — the plain card|' && "$out" == *'| 1 cards total |'* ]] \
+    || bad+=" [during: cards=$cards]"
+  out="$(_run_hook "$mem" "nothing matches" "")"
+  first="$(grep -m1 -E '^- \[' <<<"$out" || true)"
+  [[ "$first" == '- [pin](pin.md) — the pinned card' ]] || bad+=" [next: first=$first]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
 # Behavior: an index with a NUL byte on its heading line is still read line by line, so its cards' metadata,
@@ -488,6 +604,8 @@ test_edge_cards_print_what_the_hook_always_printed
 test_no_memory_path_starts_no_process_bash_can_do
 test_an_index_without_card_lines_starts_no_process
 test_a_keyword_hit_records_todays_day
+test_a_keyword_hit_without_sqlite3_records_in_tsv
+test_an_index_rewritten_during_a_run_is_ranked_as_first_read
 test_an_index_with_a_nul_byte_keeps_its_pins
 test_memory_path_walk_matches_dirname_and_tr
 test_a_project_path_with_dots_underscores_and_spaces_is_injected

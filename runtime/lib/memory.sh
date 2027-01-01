@@ -576,6 +576,7 @@ memory_age_bucket_var() {
 # <allow_file> lists, one per line, the linked cards that are REGULAR files: awk opens only those. The old
 # hook tested `[[ -f ]]` before reading a card, and getline would block forever on a FIFO with no writer or
 # read without end from a link to a device, so the test stays and is made by the caller.
+# <memory_md> may be "-" for the index lines on stdin (the hook passes the lines it has already read).
 #   memory_index_snapshot <memory_dir> <memory_md> <keyword_file> <allow_file>
 memory_index_snapshot() {
   MEM_DIR="$1" KW_FILE="$3" ALLOW_FILE="$4" LC_ALL=C awk '
