@@ -41,6 +41,11 @@ case "$GROUP" in
   ""|core|guards) ;;
   *) printf 'test-install: --group must be core or guards (got: %s)\n' "$GROUP" >&2; exit 2 ;;
 esac
+# A shard's positions count every case, whichever group it is in, so the two cannot be combined.
+if [[ -n "$GROUP" ]] && (( SHARD_TOTAL > 0 )); then
+  printf 'test-install: --group and --shard cannot be combined\n' >&2
+  exit 2
+fi
 
 _TI_PLATFORM="$(detect_platform)"
 _ti_is_windows() { [[ "$_TI_PLATFORM" == "windows" ]]; }
@@ -143,12 +148,24 @@ export PATH="$_codex_stub_bin:$PATH"
 # Group-aware should_run: when --group is set, skip tests that belong to the
 # other group. Hooks-group tests are identified by well-known name prefixes;
 # everything else is considered core. Without --group all tests run normally.
+# --shard N/M (parsed by th_init) keeps every M-th case, counted by the
+# position of the should_run call as the harness's own should_run does, so the
+# full runner can split this suite into test-install-shard-1..3 (CC-713). The
+# counter moves on every call, before the filter and the group, so each shard
+# process keeps the same positions.
 _ti_should_run_base() {
+  if (( SHARD_TOTAL > 0 )); then
+    SHARD_COUNTER=$((SHARD_COUNTER + 1))
+  fi
+  [[ -z "$FILTER" || "$1" == *"$FILTER"* ]] || return 1
+  if (( SHARD_TOTAL > 0 )); then
+    (( (SHARD_COUNTER - 1) % SHARD_TOTAL + 1 == SHARD_INDEX )) || return 1
+  fi
   if $LIST; then
     ALL_CASES+=("$1")
     return 1
   fi
-  [[ -z "$FILTER" || "$1" == *"$FILTER"* ]]
+  return 0
 }
 
 should_run() {

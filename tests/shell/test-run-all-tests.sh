@@ -715,26 +715,29 @@ STUB
 }
 
 test_dispatch_install_running_flag() {
-  # Behavior: aggregator sets CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 when invoking test-install.
-  # Steps: write a test-install stub that exits 0 iff the flag is set; run aggregator;
-  #        assert PASS test-install in output.
+  # Behavior: aggregator sets CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 when invoking each test-install shard.
+  # Steps: write a stub for each of the three shard scripts that exits 0 iff the flag is set; run aggregator;
+  #        assert PASS for each shard in output.
   local name="dispatch-install-running-flag"
-  local repo="$TMP_ROOT/$name" path out status=0
+  local repo="$TMP_ROOT/$name" path out status=0 n install_path
   make_fixture_repo "$repo"
-  write_pass_stubs "$repo" test-install
+  write_pass_stubs "$repo"
 
-  local install_path="$repo/tests/shell/test-install.sh"
-  mkdir -p "$(dirname "$install_path")"
-  cat > "$install_path" <<'STUB'
+  for n in 1 2 3; do
+    install_path="$repo/tests/shell/test-install-shard-$n.sh"
+    mkdir -p "$(dirname "$install_path")"
+    cat > "$install_path" <<'STUB'
 #!/bin/sh
 [ "${CLAUDE_CONFIG_TEST_INSTALL_RUNNING:-0}" = "1" ] || exit 1
 exit 0
 STUB
-  chmod +x "$install_path"
+    chmod +x "$install_path"
+  done
 
   path="$(make_path_with_codex "$repo/bin")"
   out=$(PATH="$path" run_aggregator "$repo" 2>&1) || status=$?
-  if [[ "$status" -eq 0 && "$out" == *"PASS test-install"* ]]; then
+  if [[ "$status" -eq 0 && "$out" == *"PASS test-install-shard-1"* && "$out" == *"PASS test-install-shard-2"* \
+        && "$out" == *"PASS test-install-shard-3"* ]]; then
     pass_case "$name"
   else
     fail_case "$name" "status=$status out=$out"
@@ -920,8 +923,8 @@ test_pr_gate_shard_default_timeout_is_2400() {
 }
 
 test_install_default_timeout_is_1800() {
-  # Behavior: without an explicit override, test-install uses 1800s.
-  # Steps: wrap timeout to log argv; run a pass-stub install suite; assert 1800s.
+  # Behavior: without an explicit override, each test-install shard uses 1800s.
+  # Steps: wrap timeout to log argv; run the three pass-stub install shards; assert 1800s for each.
   local name="install-default-timeout-is-1800"
   local repo="$TMP_ROOT/$name" bin="$TMP_ROOT/$name-bin" log="$TMP_ROOT/$name.timeout-args"
   local path out status=0 timeout_bin
@@ -933,8 +936,8 @@ test_install_default_timeout_is_1800() {
   chmod +x "$bin/timeout"
   path="$bin:$PATH"
   out=$(PATH="$path" bash "$repo/tests/lib/test-suite-runner.sh" \
-    --suite test-install --jobs 1 2>&1) || status=$?
-  if [[ "$status" -eq 0 && -f "$log" && "$(cat "$log")" == *'1800s'* && "$(cat "$log")" != *'900s'* ]]; then
+    --suite test-install-shard-1 --suite test-install-shard-2 --suite test-install-shard-3 --jobs 1 2>&1) || status=$?
+  if [[ "$status" -eq 0 && -f "$log" && "$(grep -o '1800s' "$log" | wc -l)" -eq 3 && "$(cat "$log")" != *'900s'* ]]; then
     pass_case "$name"
   else
     fail_case "$name" "status=$status log=$(cat "$log" 2>/dev/null) out=$out"

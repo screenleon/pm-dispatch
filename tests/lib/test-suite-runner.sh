@@ -7,7 +7,10 @@
 # PM_DISPATCH_TEST_MAX_JOBS or 4; falls back to 1 if nproc unavailable).
 # Each suite has a 15-minute deadline by default. The four pr-gate shards
 # default to 40 minutes: shard-1 alone is ~11 minutes, and four shards
-# sharing the job cap take longer than 15 minutes. Use --suite-timeout N
+# sharing the job cap take longer than 15 minutes. The three test-install
+# shards keep test-install's 30 minutes: the whole suite took about 27 of them
+# on WSL2 with four suites at once (CC-713), and a third of it leaves the same
+# headroom on slower hosts. Use --suite-timeout N
 # or PM_DISPATCH_TEST_SUITE_TIMEOUT_SECS to override every suite.
 # By default a Phase 0 structural precheck (lint/registry/schema suites) runs
 # first; any Phase 0 failure skips all remaining suites and reports FAIL
@@ -41,7 +44,9 @@ SUITE_NAMES=(
   test-guard-framework
   test-migrate
   test-migrate-to-events
-  test-install
+  test-install-shard-1
+  test-install-shard-2
+  test-install-shard-3
   test-uninstall
   test-usage-weekly
   test-usage-tracker
@@ -181,7 +186,9 @@ declare -A SUITE_PATHS=(
   [test-guard-framework]="tests/shell/test-guard-framework.sh"
   [test-migrate]="tests/shell/test-migrate-routing-log.sh"
   [test-migrate-to-events]="tests/shell/test-migrate-routing-to-events.sh"
-  [test-install]="tests/shell/test-install.sh"
+  [test-install-shard-1]="tests/shell/test-install-shard-1.sh"
+  [test-install-shard-2]="tests/shell/test-install-shard-2.sh"
+  [test-install-shard-3]="tests/shell/test-install-shard-3.sh"
   [test-uninstall]="tests/shell/test-uninstall.sh"
   [test-usage-weekly]="tests/shell/test-usage-weekly.sh"
   [test-usage-tracker]="tests/shell/test-usage-tracker.sh"
@@ -522,7 +529,7 @@ suite_timeout_secs() {
   fi
   case "$name" in
     test-pr-gate-shard-*) printf '2400\n' ;;
-    test-install) printf '1800\n' ;;
+    test-install-shard-*) printf '1800\n' ;;
     *) printf '%s\n' "$SUITE_TIMEOUT_SECS" ;;
   esac
 }
@@ -583,7 +590,7 @@ run_suite() {
           TEST_GUARDS_PROGRESS="${TEST_GUARDS_PROGRESS:-1}" \
           run_with_suite_timeout "$name" "$script"
         ;;
-      test-install)
+      test-install-shard-*)
         CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 run_with_suite_timeout "$name" bash "$script"
         ;;
       test-pm-scripts)
