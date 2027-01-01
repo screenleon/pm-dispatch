@@ -155,7 +155,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
-| CC-713 | 🔵 active | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-713 | ✅ closed 2027-01-01 | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。已拆成三片，WSL2 上最長一片 513 秒。 | ops/test | 2026-12-27 | feedback:2026-12-27 pr:#823 pr:#824 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-716 | 🔵 active | **[gate 的 reviewer 發現沒有回流成確定性檢查，也不知道哪個 reviewer 值得派]** `gate stats` 已有每個 reviewer 的參與次數與「有發現的比例」；下一步是讓重複出現的發現能被歸類並提案成 lint／型別／測試，以及用比例資料檢討 tier 預設的 reviewer 名單。 | ops/gate | 2026-11-19 | — | P3 | design |
@@ -165,6 +165,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-720 | 🟢 someday | **[codex 模型清單快取只檢查最後一層資料夾]** 上層若是其他人可寫，別人能換掉整個快取資料夾，讓 tier 別名選錯模型；預設路徑在家目錄下才不受影響。檢查到家目錄或根目錄為止，任一層不安全就不用快取。 | connector/security | 2026-12-31 | feedback:2026-12-31 pr:#819 | P3 | hygiene |
 | CC-721 | 🟢 someday | **[codex 模型清單快取還新但讀不到時不會重新查詢]** 自己擁有但沒有讀取權限（例如 0200）的快取檔仍被當成可用，`cat` 失敗後不查 codex，直接用備用固定版本。讀取失敗時應當作沒有快取，照常查詢。 | connector | 2027-01-01 | feedback:2027-01-01 pr:#819 | P3 | hygiene |
 | CC-722 | 🟢 someday | **[main 前進後，gate 不能沿用上一輪審查]** 每合併一個 PR，下一個 PR 的 base 就變了，targeted 重審因為 base 不同而無效，只能重跑完整初審；初審若有一項不阻擋的 finding 決定接受不修，targeted 也永遠發布不了 GO。兩者都讓已經修好的 PR 多花一輪 Codex 額度與一兩個小時。 | ops/gate | 2027-01-01 | feedback:2027-01-01 pr:#819 pr:#821 pr:#822 | P2 | design |
+| CC-723 | 🟢 someday | **[分片入口檔是 CRLF 或含 NUL 時，registry lint 仍通過]** 比對前先去掉行尾的 CR，Bash 讀檔也會丟掉 NUL，所以 `#!/usr/bin/env bash\r` 或 shebang 裡的 NUL 都能通過，直接執行卻是 exit 127。`.gitattributes` 已讓 `*.sh` 用 LF，一般只出現在本機工作檔，而且執行時會失敗，不會被當成通過。 | ops/test | 2027-01-01 | pr:#824 | P3 | hygiene |
 
 ---
 
@@ -2935,7 +2936,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Done-when**：照清單逐字執行可得到 exit 2 且沒有產生檔案。
 
-## CC-713 — `test-install` 在預設設定下已接近 1800 秒上限 🟢 someday
+## CC-713 — `test-install` 在預設設定下已接近 1800 秒上限 ✅ 2027-01-01
 
 **Problem**：`tests/lib/test-suite-runner.sh` 給 `test-install` 1800 秒。2026-12-27 在 WSL2 實測：同時 4 個為 1634 與 1638 秒；`PM_DISPATCH_TEST_MAX_JOBS=6` 時兩次都在接近尾聲逾時，跑到的案例都通過。同一次也讓一個 pr-gate 大型 diff 案例超過 120 秒（單獨跑 44 秒）。較慢的電腦會在程式沒有錯的情況下拿到 NO-GO。
 
@@ -2943,7 +2944,9 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **已做 2027-01-01（拆成三片）**：先量成本分布：雲端 4 核上 `--group core` 57 個案例 190 秒、`--group guards` 61 個案例 70 秒，最慢的一個案例 15 秒，成本平均分散在各案例，沒有單一個可以拿掉的大案例，按名稱分組也分不平均。所以照 `test-pr-gate` 的做法：`test-install.sh` 接受 harness 的 `--shard N/M`（它自己的 `should_run` 蓋掉了 harness 的版本，所以在 `_ti_should_run_base` 補上同樣依呼叫位置輪流分配的計數），完整 runner 改跑 `test-install-shard-1..3`（各 40 或 41 個案例，三片合起來與原本的案例集合相同），每片沿用 1800 秒上限。`--group` 與 `--shard` 不能同時用（有案例釘住）。舊名稱 `test-install` 在 `--suite`、`--skip` 仍可用，代表三片。改到 `test-install.sh` 或任一片時，`run-tests.sh` 會選三片（有案例釘住）。CI 的兩個 `--group` job 改成一片一個 job（`test-install-shard-1..3`）。新增 `meta/shards-cover-every-case-once`：三片合起來剛好是整個 suite 的案例，各一次。`run-tests.sh` 原本選 `test-install` 的 7 處改選三片。
 
-**還沒做**：在 WSL2 預設設定（同時 4 個）下量三片各自的時間，確認最長一片低於 1260 秒（上限的 70%）；照 1635 秒平均分三份約 545 秒。
+**量測 2027-01-01**：WSL2 預設設定（同時 4 個）跑完整 runner，三片各 417、467、513 秒（#823 留言），最長一片約上限的 29%，低於 1260 秒（70%）。
+
+**後續 2027-01-01（#824）**：`tools/lint/lint-test-suite-registry.sh` 從分片外檢查入口檔：必須剛好是 `#!/usr/bin/env bash` 加一行 `exec "<suite>.sh" --shard N/M "$@"`，執行自己 suite 的腳本，編號與檔名一致，各片的 total 相同且剛好登記 1 到 total 片；共用腳本必須存在、是一般檔案且可執行；`-shard-` 路徑的 suite 名稱只能用 `[A-Za-z0-9._-]`、編號不能補零。剩下兩個不阻擋的問題記成 [[CC-723]]。
 
 **Done-when**：預設設定下 `test-install` 最長的一片不超過上限的 70%。
 
@@ -3060,3 +3063,13 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：重現上面兩種情況，都能以 targeted 取得可驗證的 GO；main 改到 PR 檔案、或把阻擋的 finding 標成接受時，仍要求完整初審或被拒絕。
 
 **See**：[[CC-691]]（gate 收尾的其他步驟）；#819、#821、#822。
+
+## CC-723 — 分片入口檔是 CRLF 或含 NUL 時，registry lint 仍通過 🟢 someday
+
+**Problem**：#824 最後一輪審查（`gate-20270101-153857-3136d2`）的兩個不阻擋 finding。`tools/lint/lint-test-suite-registry.sh` 讀入口檔時去掉每行結尾的 CR，所以 CRLF 的入口檔照樣通過；直接執行時 shebang 變成 `bash\r`，exit 127。shebang 裡有 NUL 時，Bash 讀檔會丟掉 NUL，lint 也通過，直接執行同樣 exit 127。兩者都會讓 CI 失敗，不會讓沒跑的分片被當成通過；`.gitattributes` 已讓 `*.sh` 用 LF。
+
+**Requirement**：比對入口檔時不去掉 CR；讀檔前先確認檔案不含 NUL。各加一個測試輸入。
+
+**Done-when**：CRLF 與含 NUL 的入口檔都讓 lint 失敗並說明原因；現有入口檔照樣通過。
+
+**See**：[[CC-713]]；#824。
