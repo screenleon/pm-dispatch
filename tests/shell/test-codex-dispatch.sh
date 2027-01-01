@@ -1543,40 +1543,30 @@ _chown_other() {
   else return 1; fi
 }
 
-# Behavior: the model-list cache is used only when both the file and its
-#   directory are safe; otherwise the run ignores it, and a query failure falls
-#   back to the tier pin instead of an unsafe stale list. A find error while
-#   checking permissions counts as unsafe, and a trailing slash on the cache
-#   directory does not hide that it is a symlink. A directory that is not safe is
-#   not written either.
-# Steps: in a fresh cache directory each time, plant a list claiming gpt-50-sol
-#   and run --model sol:
-#   (a) directory mode 757 (others, not group, can write);
-#   (b) cache file is a symlink to the planted list;
-#   (c) cache file mode 664 in a 755 directory;
-#   (d) directory 775, planted list over a day old, codex query fails;
-#   (e) directory 755, a find shim fails whenever asked about permissions;
-#   (f) the cache directory is a symlink, named with a trailing slash;
-#   (g) the cache file is a symlink to a directory (mv would put the list in it);
-#   (h) the cache file, and (i) only its directory, belong to another user (only
-#       as root or with passwordless sudo, as on CI).
-#   Assert gpt-50-sol is never picked and the planted list never changes; for
-#   (a), (d), (e), (f) and (i), where nothing may be written, assert the cache
-#   file still holds gpt-50-sol and the directory holds nothing else; for (g)
-#   that the linked directory stays empty. Steps the filesystem cannot set up
-#   (native Windows keeps no POSIX modes or symlinks) do not run, and the case is
-#   then a platform skip.
-case_model_alias_tier_cache_rejects_unsafe_entries() {
-  local name="model-alias/codex list cache rejects unsafe files and directories"
-  local bin fbin work brief list log root d f out rc bad="" step want real_find steps cdir
-  should_run "$name" || return 0
-  steps="find-error"
-  _fs_supports_modes && steps+=" other-writable-dir group-writable-file stale-unsafe-fail"
-  _fs_supports_symlinks && steps+=" symlink-file trailing-slash target-is-a-dir-link"
+# _unsafe_cache_steps <steps>: run each named step below in a fresh cache
+#   directory and append any failure to _UNSAFE_BAD. Each step plants a list
+#   claiming gpt-50-sol, makes the cache unsafe in one way and runs --model sol:
+#   (a) other-writable-dir: directory mode 757 (others, not group, can write);
+#   (b) symlink-file: cache file is a symlink to the planted list;
+#   (c) group-writable-file: cache file mode 664 in a 755 directory;
+#   (d) stale-unsafe-fail: directory 775, list over a day old, codex query fails;
+#   (e) find-error: directory 755, a find shim fails whenever asked about
+#       permissions;
+#   (f) trailing-slash: the cache directory is a symlink, named with a trailing
+#       slash;
+#   (g) target-is-a-dir-link: the cache file is a symlink to a directory (mv
+#       would put the list in it);
+#   (h) file-of-another-user: the cache file, and (i) dir-of-another-user: only
+#       its directory, belong to another user.
+#   Asserts gpt-50-sol is never picked and the planted list never changes; for
+#   (a), (d), (e), (f) and (i), where nothing may be written, that the cache file
+#   still holds gpt-50-sol and the directory holds nothing else; for (g) that the
+#   linked directory stays empty.
+_UNSAFE_BAD=""
+_unsafe_cache_steps() {
+  local steps="$1" bin fbin work brief list log root d f out rc step want real_find cdir
+  _UNSAFE_BAD=""
   root="$(mktemp -d)"
-  local other_owner=0
-  : > "$root/.owner-probe"; _chown_other "$root/.owner-probe" && other_owner=1
-  (( other_owner )) && steps+=" file-of-another-user dir-of-another-user"
   bin="$(mktemp -d)"; _install_fake_codex_lister "$bin"
   fbin="$(mktemp -d)"; real_find="$(command -v find)"
   printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == -perm ]] && exit 1; done\nexec %q "$@"\n' "$real_find" > "$fbin/find"
@@ -1585,6 +1575,7 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
   brief="$(mktemp --suffix=.md)"; printf 'goal: unsafe cache test\n' > "$brief"
   list="$(mktemp)"; log="$(mktemp)"
   printf '%s\n' 'gpt-6.4-sol' > "$list"
+  local chowned=0
   for step in $steps; do
     d="$root/$step/cache"; mkdir -p "$d"; chmod 755 "$d"
     f="$d/codex-models-codex-cli_9.9.9_.txt"
@@ -1600,26 +1591,49 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
       find-error) cp "$root/$step/planted" "$f"; extra=(PATH="$fbin:$bin:$PATH") ;;
       trailing-slash) cp "$root/$step/planted" "$f"; ln -s "$d" "$root/$step/link"; cdir="$root/$step/link/" ;;
       target-is-a-dir-link) mkdir -p "$root/$step/elsewhere"; ln -s "$root/$step/elsewhere" "$f" ;;
-      file-of-another-user) cp "$root/$step/planted" "$f"; _chown_other "$f" ;;
-      dir-of-another-user) cp "$root/$step/planted" "$f"; _chown_other "$d" ;;
+      file-of-another-user) cp "$root/$step/planted" "$f"; chowned=1
+        _chown_other "$f" || _UNSAFE_BAD+=" $step-setup(chown)" ;;
+      dir-of-another-user) cp "$root/$step/planted" "$f"; chowned=1
+        _chown_other "$d" || _UNSAFE_BAD+=" $step-setup(chown)" ;;
     esac
     rc=0
     out="$(env -u PM_CODEX_MODELS_FILE PATH="$bin:$PATH" FAKE_CODEX_LIST="$list" FAKE_CODEX_LOG="$log" \
       PM_DISPATCH_CACHE_DIR="$cdir" "${extra[@]}" "$DISPATCH" --cd "$work" --brief-file "$brief" --model sol --print-cmd 2>&1)" || rc=$?
     [[ "$rc" -eq 0 && "$out" == *"-m $want "* && "$out" != *gpt-50-sol* && "$(cat "$root/$step/planted")" == gpt-50-sol ]] \
-      || bad+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
+      || _UNSAFE_BAD+=" $step(rc=$rc:$(grep -m1 'model:' <<<"$out"))"
     case "$step" in
       other-writable-dir|stale-unsafe-fail|find-error|trailing-slash|dir-of-another-user)
         [[ ! -L "$f" && "$(cat "$f" 2>/dev/null)" == gpt-50-sol && "$(ls -A "$d")" == "${f##*/}" ]] \
-          || bad+=" $step-written($(ls -A "$d" | tr '\n' ' '))" ;;
+          || _UNSAFE_BAD+=" $step-written($(ls -A "$d" | tr '\n' ' '))" ;;
       target-is-a-dir-link)
         [[ -L "$f" && -z "$(ls -A "$root/$step/elsewhere")" ]] \
-          || bad+=" $step-written($(ls -A "$root/$step/elsewhere" | tr '\n' ' '))" ;;
+          || _UNSAFE_BAD+=" $step-written($(ls -A "$root/$step/elsewhere" | tr '\n' ' '))" ;;
     esac
     chmod 755 "$d" 2>/dev/null || true
   done
-  if [[ -n "$bad" ]]; then
-    fail "$name" "failed:$bad"
+  if (( chowned )) && [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -rf "$root" 2>/dev/null || true; fi
+  rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
+}
+
+# Behavior: the model-list cache is used only when both the file and its
+#   directory are safe; otherwise the run ignores it, and a query failure falls
+#   back to the tier pin instead of an unsafe stale list. A find error while
+#   checking permissions counts as unsafe, and a trailing slash on the cache
+#   directory does not hide that it is a symlink. A directory that is not safe is
+#   not written either.
+# Steps: _unsafe_cache_steps with (a) to (g). Steps the filesystem cannot set up
+#   (native Windows keeps no POSIX modes or symlinks) do not run, and the case is
+#   then a platform skip. The other-user steps are the next case.
+case_model_alias_tier_cache_rejects_unsafe_entries() {
+  local name="model-alias/codex list cache rejects unsafe files and directories"
+  local steps
+  should_run "$name" || return 0
+  steps="find-error"
+  _fs_supports_modes && steps+=" other-writable-dir group-writable-file stale-unsafe-fail"
+  _fs_supports_symlinks && steps+=" symlink-file trailing-slash target-is-a-dir-link"
+  _unsafe_cache_steps "$steps"
+  if [[ -n "$_UNSAFE_BAD" ]]; then
+    fail "$name" "failed:$_UNSAFE_BAD"
   elif ! _fs_supports_modes_and_symlinks; then
     # Native Windows keeps no POSIX modes or symlinks by design; elsewhere it is this host's setup.
     case "${OSTYPE:-}" in
@@ -1627,13 +1641,33 @@ case_model_alias_tier_cache_rejects_unsafe_entries() {
       *) skip "$name" "this host's filesystem lacks POSIX modes or symlinks; the steps it supports ran and passed: $steps" ;;
     esac
   else
-    (( other_owner )) || printf 'NOTE: %s: no root or passwordless sudo; the other-user steps did not run\n' "$name"
     pass "$name"
   fi
-  if (( other_owner )); then
-    if [[ "$(id -u)" -eq 0 ]]; then rm -rf "$root"; else sudo -n rm -rf "$root" 2>/dev/null || true; fi
+}
+
+# Behavior: a cache file, or a cache directory, that belongs to another user is
+#   not used, and that directory is not written.
+# Steps: _unsafe_cache_steps with (h) and (i). Giving a file to another user
+#   needs root or passwordless sudo (as on CI); without either, or on native
+#   Windows (no POSIX owners), the case is a skip that says why.
+case_model_alias_tier_cache_rejects_another_users_entries() {
+  local name="model-alias/codex list cache rejects another user's file and directory"
+  local probe
+  should_run "$name" || return 0
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) skip_platform "$name" "this filesystem keeps no POSIX owners"; return 0 ;;
+  esac
+  probe="$(mktemp)"
+  if ! _fs_supports_modes || ! _chown_other "$probe"; then
+    if [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -f "$probe" 2>/dev/null || true; fi
+    rm -f "$probe"
+    skip "$name" "needs root or passwordless sudo to give a file to another user"
+    return 0
   fi
-  rm -rf "$bin" "$fbin" "$work" "$root"; rm -f "$brief" "$list" "$log"
+  if [[ "$(id -u)" -ne 0 ]]; then sudo -n rm -f "$probe" 2>/dev/null || true; fi
+  rm -f "$probe"
+  _unsafe_cache_steps "file-of-another-user dir-of-another-user"
+  if [[ -n "$_UNSAFE_BAD" ]]; then fail "$name" "failed:$_UNSAFE_BAD"; else pass "$name"; fi
 }
 
 # Behavior: PM_CODEX_MODELS_TIMEOUT overrides the query bounds only when it is a
@@ -1700,6 +1734,7 @@ case_model_alias_tier_picks_newest_listed
 case_model_alias_tier_queries_and_caches_codex_list
 case_model_alias_tier_query_is_bounded_and_cache_dir_checked
 case_model_alias_tier_cache_rejects_unsafe_entries
+case_model_alias_tier_cache_rejects_another_users_entries
 case_model_alias_tier_timeout_value_is_validated
 case_footer_records_resolved_codex_model
 
