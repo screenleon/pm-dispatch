@@ -97,6 +97,8 @@ done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.s
 
 # A registered suite the runner cannot execute (CC-709). In a git checkout the index mode is the record,
 # since a Windows checkout does not keep the executable bit on disk; elsewhere the file's own bit is.
+# The script that shard entry points exec (tests/shell/<suite>.sh for <suite>-shard-<N>) is checked too,
+# since a shard that cannot exec it fails only when it runs.
 in_git=0
 git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=1
 while IFS=$'\t' read -r name path; do
@@ -108,14 +110,22 @@ while IFS=$'\t' read -r name path; do
   elif [[ ! -x "$repo_root/$path" ]]; then
     fail "registered suite is not executable (chmod +x $path): $name"
   fi
-done < "$paths"
+done < <(
+  cat "$paths"
+  declare -A shared_scripts=()
+  while IFS=$'\t' read -r _ path; do
+    [[ "$path" =~ ^tests/shell/([^/]+)-shard-[1-9][0-9]*\.sh$ ]] && shared_scripts["${BASH_REMATCH[1]}"]=1
+  done < "$paths"
+  for base in "${!shared_scripts[@]}"; do printf '%s\t%s\n' "$base" "tests/shell/$base.sh"; done | LC_ALL=C sort
+)
 
 # A shard entry point (tests/shell/<suite>-shard-<N>.sh) must run its own shard: its --shard value names
 # index N, every shard of one suite names the same total, and the registered shards are exactly 1 to that
 # total (CC-713). A shard that ran another shard's cases would leave its own untested, including any
 # coverage case that happens to sit in it, so the check lives here, outside every shard. An entry point
 # must be a regular file directly under tests/shell/ (not a link, which could point at a FIFO and hang the
-# read) holding exactly two lines: a shebang and `exec "<dir of $0>/<suite>.sh" --shard N/M "$@"`, where <suite>.sh is
+# read) holding exactly two lines: `#!/usr/bin/env bash` (another interpreter line could run nothing and
+# exit 0, as `#!/bin/bash -n` does) and `exec "<dir of $0>/<suite>.sh" --shard N/M "$@"`, where <suite>.sh is
 # the suite the entry point's name says it shards. Any other shape fails,
 # so a comment or a second command cannot hide what the entry point really runs.
 declare -A shard_total=() shard_seen=() shard_count=()
@@ -131,8 +141,8 @@ while IFS=$'\t' read -r name path; do
   fi
   lines=()
   while IFS= read -r line || [[ -n "$line" ]]; do lines+=("${line%$'\r'}"); done < "$file"
-  if [[ "${#lines[@]}" -ne 2 || "${lines[0]}" != '#!'* || ! "${lines[1]}" =~ $shard_exec_re ]]; then
-    fail "shard entry point must be a shebang and one line exec \"<script>\" --shard N/M \"\$@\": $name ($path)"; continue
+  if [[ "${#lines[@]}" -ne 2 || "${lines[0]}" != '#!/usr/bin/env bash' || ! "${lines[1]}" =~ $shard_exec_re ]]; then
+    fail "shard entry point must be the line #!/usr/bin/env bash and one line exec \"<script>\" --shard N/M \"\$@\": $name ($path)"; continue
   fi
   target="${BASH_REMATCH[2]}"; spec_index="${BASH_REMATCH[3]}"; spec_total="${BASH_REMATCH[4]}"
   if [[ "$target" != "$base.sh" ]]; then

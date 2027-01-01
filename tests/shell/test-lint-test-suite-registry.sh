@@ -297,6 +297,7 @@ _shard_fixture() {
   local root="$1" n spec
   make_fixture "$root"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$root/tests/shell/test-beta.sh"
+  chmod +x "$root/tests/shell/test-beta.sh"
   printf '%s\t%s\n' 'tests/shell/test-beta.sh' 'shared cases for the shards' >> "$root/tests/test-suite-exclusions.tsv"
   for n in 1 2; do
     spec="$2"; [[ "$n" == 2 ]] && spec="$3"
@@ -325,7 +326,8 @@ EOF
 # Steps: a fixture with test-beta-shard-1 and -2; pass with 1/2 and 2/2; fail with 1/2 and 1/2, with 1/2
 # and 2/3, with 1/3 and 2/3 (shard 3 not registered), with a comment line or a trailing comment naming
 # --shard 2/2 or text after the exec line (any shape but a shebang and one exec line fails), with shard 2
-# running test-alpha.sh with the right numbers, with a total of 1000000000 (fails at once,
+# running test-alpha.sh with the right numbers, with shard 2's first line #!/bin/bash -n (runs nothing and
+# exits 0), with test-beta.sh not executable, with a total of 1000000000 (fails at once,
 # within 20 s), and, where links can be made, with shard 2 a link; each failure names the problem.
 test_shard_entry_points_run_their_own_shard() {
   local name="lint-test-suite-registry/shard-entry-points-run-their-own-shard" root output status bad=""
@@ -346,7 +348,7 @@ test_shard_entry_points_run_their_own_shard() {
   [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 3' \
     || bad+=" [missing shard: status=$status output=$output]"
   # shellcheck disable=SC2016  # the lint's message quotes "$@" literally
-  local shape='lint-test-suite-registry: shard entry point must be a shebang and one line exec "<script>" --shard N/M "$@": test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)'
+  local shape='lint-test-suite-registry: shard entry point must be the line #!/usr/bin/env bash and one line exec "<script>" --shard N/M "$@": test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)'
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
   sed -i '2i # runs --shard 2/2' "$root/tests/shell/test-beta-shard-2.sh"
   output="$(run_linter "$root")"; status=$?
@@ -364,6 +366,15 @@ test_shard_entry_points_run_their_own_shard() {
   output="$(run_linter "$root")"; status=$?
   [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: shard entry point runs test-alpha.sh instead of test-beta.sh: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
     || bad+=" [other script: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+  sed -i '1s|.*|#!/bin/bash -n|' "$root/tests/shell/test-beta-shard-2.sh"
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" "$shape" || bad+=" [other shebang: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+  chmod -x "$root/tests/shell/test-beta.sh"
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable (chmod +x tests/shell/test-beta.sh): test-beta' \
+    || bad+=" [shared script not executable: status=$status output=$output]"
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/1000000000 2/1000000000
   output="$(timeout 20 bash "$LINTER" --repo-root "$root" 2>&1)"; status=$?
   [[ "$status" -ne 0 && "$status" -ne 124 ]] \
