@@ -3917,6 +3917,24 @@ test_install_sh_no_banner_dry_run() {
   pass "$name"
 }
 
+test_group_and_shard_together_are_refused() {
+  # Behavior: --group and --shard cannot be combined, because a shard's positions count every case whichever
+  #   group it is in (CC-713); the suite says so and runs or lists nothing.
+  # Steps:
+  #   1. Run this suite with --group core --shard 1/3 --list.
+  #   2. Assert exit 2, the error names both flags, and no case name is printed.
+  local name="meta/group-and-shard-together-are-refused"
+  should_run "$name" || return 0
+  local out status=0
+  out="$(bash "$REPO_ROOT/tests/shell/test-install.sh" --group core --shard 1/3 --list 2>&1)" || status=$?
+  if [[ "$status" -eq 2 && "$out" == *"--group and --shard cannot be combined"* \
+        && "$(grep -c . <<<"$out")" -eq 1 ]]; then
+    pass "$name"
+  else
+    fail "$name" "status=$status out=${out:0:300}"
+  fi
+}
+
 test_shards_cover_every_case_once() {
   # Behavior: the three shard entry points the full runner registers (CC-713) run every case of this suite
   #   exactly once between them, so a shard cannot skip or repeat another's cases unnoticed.
@@ -3971,6 +3989,7 @@ test_install_sh_jq_missing_exits_early
 test_install_sh_copy_fallback_banner
 test_install_sh_no_banner_dry_run
 test_filter_no_match_exits_nonzero
+test_group_and_shard_together_are_refused
 test_shards_cover_every_case_once
 test_install_manifest_atomic
 

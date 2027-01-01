@@ -551,6 +551,32 @@ case_guard_family_maps_to_guard_suite() {
   fi
 }
 
+# Behavior: a change to tests/shell/test-install.sh or to any of its shard entry points selects all three
+# test-install shards (CC-713), so a change to the shared cases is never run in one shard only.
+# Steps:
+#   1. Arrange a runner fixture with argument and diagnostic capture files.
+#   2. Act by listing suites selected for test-install.sh and, separately, for test-install-shard-2.sh.
+#   3. Assert each list holds the three shards once each, zero execution, successful status, and no
+#      coverage-gap diagnostic.
+case_install_suite_change_selects_every_shard() {
+  local name=install-suite-change-selects-every-shard repo out status args diagnostics changed bad=""
+  args="$TMP_ROOT/$name.args"
+  diagnostics="$TMP_ROOT/$name.diagnostics"
+  repo="$(make_fixture "$name")"
+  for changed in tests/shell/test-install.sh tests/shell/test-install-shard-2.sh; do
+    status=0
+    out=$(RUN_TESTS_ARGS_LOG="$args" "$repo/tests/bin/run-tests.sh" \
+      --path "$changed" --list 2>"$diagnostics") || status=$?
+    [[ "$status" -eq 0 ]] || bad+=" [$changed: status=$status]"
+    [[ "$(grep -c '^test-install-shard-[123]$' <<<"$out" || true)" -eq 3 \
+        && "$({ grep '^test-install-shard-' <<<"$out" || true; } | LC_ALL=C sort -u | wc -l)" -eq 3 ]] \
+      || bad+=" [$changed: shards=$({ grep '^test-install' <<<"$out" || true; } | tr '\n' ' ')]"
+    [[ "$(<"$diagnostics")" != *"coverage gaps"* ]] || bad+=" [$changed: coverage gap]"
+  done
+  [[ ! -s "$args" ]] || bad+=" [a suite was executed]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 case_prompt_context_timeout_contract_maps_all_consumers() {
   local name=prompt-context-timeout-contract-maps-all-consumers repo out status=0 args
   args="$TMP_ROOT/$name.args"
@@ -1080,6 +1106,7 @@ case_command_mapping_uses_registered_frontmatter_suite
 case_skill_mapping_uses_registered_frontmatter_suite
 case_guard_family_maps_to_guard_suite
 case_prompt_context_timeout_contract_maps_all_consumers
+case_install_suite_change_selects_every_shard
 case_evidence_contract_maps_to_runner_regression
 case_gate_assurance_policy_maps_gate_consumers
 case_gate_assurance_contract_maps_runtime_verifiers

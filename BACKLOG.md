@@ -2941,7 +2941,7 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Requirement**：先量哪些案例最花時間，減少重複的完整安裝或拆成 shard；若只調高上限，要寫明量測依據。
 
-**已做 2027-01-01（拆成三片）**：先量成本分布：雲端 4 核上 `--group core` 57 個案例 190 秒、`--group guards` 61 個案例 70 秒，最慢的一個案例 15 秒，成本平均分散在各案例，沒有單一個可以拿掉的大案例，按名稱分組也分不平均。所以照 `test-pr-gate` 的做法：`test-install.sh` 接受 harness 的 `--shard N/M`（它自己的 `should_run` 蓋掉了 harness 的版本，所以在 `_ti_should_run_base` 補上同樣依呼叫位置輪流分配的計數），完整 runner 改跑 `test-install-shard-1..3`（各 40 或 41 個案例，三片合起來與原本的案例集合相同），每片沿用 1800 秒上限。`--group` 與 `--shard` 不能同時用。CI 的兩個 `--group` job 改成一片一個 job（`test-install-shard-1..3`）。新增 `meta/shards-cover-every-case-once`：三片合起來剛好是整個 suite 的案例，各一次。`run-tests.sh` 原本選 `test-install` 的 7 處改選三片。
+**已做 2027-01-01（拆成三片）**：先量成本分布：雲端 4 核上 `--group core` 57 個案例 190 秒、`--group guards` 61 個案例 70 秒，最慢的一個案例 15 秒，成本平均分散在各案例，沒有單一個可以拿掉的大案例，按名稱分組也分不平均。所以照 `test-pr-gate` 的做法：`test-install.sh` 接受 harness 的 `--shard N/M`（它自己的 `should_run` 蓋掉了 harness 的版本，所以在 `_ti_should_run_base` 補上同樣依呼叫位置輪流分配的計數），完整 runner 改跑 `test-install-shard-1..3`（各 40 或 41 個案例，三片合起來與原本的案例集合相同），每片沿用 1800 秒上限。`--group` 與 `--shard` 不能同時用（有案例釘住）。舊名稱 `test-install` 在 `--suite`、`--skip` 仍可用，代表三片。改到 `test-install.sh` 或任一片時，`run-tests.sh` 會選三片（有案例釘住）。CI 的兩個 `--group` job 改成一片一個 job（`test-install-shard-1..3`）。新增 `meta/shards-cover-every-case-once`：三片合起來剛好是整個 suite 的案例，各一次。`run-tests.sh` 原本選 `test-install` 的 7 處改選三片。
 
 **還沒做**：在 WSL2 預設設定（同時 4 個）下量三片各自的時間，確認最長一片低於 1260 秒（上限的 70%）；照 1635 秒平均分三份約 545 秒。
 
