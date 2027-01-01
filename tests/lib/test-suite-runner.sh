@@ -417,7 +417,7 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --suite requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      for _alias_name in $(suite_alias_names "$2"); do SUITE_REQUESTED["$_alias_name"]=1; done
+      while IFS= read -r _alias_name; do SUITE_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
       SUITE_FILTER=1
       shift 2
       ;;
@@ -427,7 +427,7 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --skip requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      for _alias_name in $(suite_alias_names "$2"); do SKIP_REQUESTED["$_alias_name"]=1; done
+      while IFS= read -r _alias_name; do SKIP_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
       shift 2
       ;;
     --list)

@@ -1,4 +1,4 @@
 # test path\treason
 tests/shell/test-e2e.sh\tlive adapter smoke is release-only and intentionally excluded from the deterministic full runner
 tests/shell/test-pr-gate.sh\tshared case implementation sourced by tests/shell/test-pr-gate-shard-{1,2,3,4}.sh via --shard N/4; not an independently registered suite
-tests/shell/test-install.sh\tshared case implementation run by tests/shell/test-install-shard-{1,2,3}.sh via --shard N/3 (CC-713) and by CI as --group core and --group guards; not an independently registered suite
+tests/shell/test-install.sh\tshared case implementation run by tests/shell/test-install-shard-{1,2,3}.sh via --shard N/3 (CC-713), in the full runner and in one CI job per shard; not an independently registered suite

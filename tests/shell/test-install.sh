@@ -3940,8 +3940,9 @@ test_shards_cover_every_case_once() {
   #   exactly once between them, so a shard cannot skip or repeat another's cases unnoticed.
   # Steps:
   #   1. List the cases of this suite, and of each of tests/shell/test-install-shard-{1,2,3}.sh.
-  #   2. Assert each shard lists at least one case, no case is listed twice, and together they list
-  #      exactly the suite's cases.
+  #   2. Assert each shard lists at least one case, the sizes differ by at most one, no case is listed
+  #      twice, together they list exactly the suite's cases, and with --filter guards each shard lists
+  #      exactly its own cases that match.
   local name="meta/shards-cover-every-case-once"
   should_run "$name" || return 0
   local all shards n out bad=""
@@ -3951,6 +3952,18 @@ test_shards_cover_every_case_once() {
     out="$(bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null)"
     [[ -n "$out" ]] || bad+=" shard-$n-lists-nothing"
     shards+="$out"$'\n'
+  done
+  # Sizes differ by at most one, as round-robin by position gives.
+  local sizes min max
+  sizes="$(for n in 1 2 3; do bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null | grep -c . || true; done)"
+  min="$(sort -n <<<"$sizes" | head -1)"; max="$(sort -n <<<"$sizes" | tail -1)"
+  (( max - min <= 1 )) || bad+=" uneven:$(tr '\n' '/' <<<"$sizes")"
+  # A filter does not move a case to another shard: each shard lists exactly its own cases that match.
+  local want got
+  for n in 1 2 3; do
+    want="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null || true; } | { grep guards || true; })"
+    got="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --filter guards --list 2>/dev/null || true; } | { grep -v '^$' || true; })"
+    [[ "$got" == "$want" ]] || bad+=" shard-$n-filter-moved-cases"
   done
   shards="$(grep -v '^$' <<<"$shards" | LC_ALL=C sort)"
   [[ -z "$(uniq -d <<<"$shards")" ]] || bad+=" repeated:$(uniq -d <<<"$shards" | head -3 | tr '\n' ' ')"

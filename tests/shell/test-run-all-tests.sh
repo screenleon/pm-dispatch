@@ -516,6 +516,29 @@ test_old_install_name_stands_for_its_shards() {
   if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad out=${out: -400}"; fi
 }
 
+test_suite_name_with_a_space_stays_one_name() {
+  local name="suite-name-with-a-space-stays-one-name"
+  # Behavior: a --suite or --skip name holding a space is one name, as before the test-install alias (CC-713):
+  #   it is never split into several names.
+  # Steps: --suite " " and --suite "lint-pmctl-commands lint-jq-lf" exit 2 as unknown suites; with pass stubs,
+  #   --suite lint-jq-lf --skip "lint-pmctl-commands lint-jq-lf" runs lint-jq-lf and skips nothing.
+  local repo="$TMP_ROOT/$name" path out status bad="" arg
+  make_fixture_repo "$repo"
+  write_pass_stubs "$repo"
+  for arg in " " "lint-pmctl-commands lint-jq-lf"; do
+    status=0
+    out="$(bash "$repo/tests/lib/test-suite-runner.sh" --suite "$arg" --list 2>&1)" || status=$?
+    [[ "$status" -eq 2 && "$out" == *"unknown suite requested by --suite"* ]] || bad+=" [suite '$arg': status=$status out=${out:0:120}]"
+  done
+  path="$(make_path_with_codex "$repo/bin")"
+  status=0
+  out=$(PATH="$path" bash "$repo/tests/lib/test-suite-runner.sh" --suite lint-jq-lf \
+    --skip "lint-pmctl-commands lint-jq-lf" --jobs 1 2>&1) || status=$?
+  [[ "$status" -eq 0 && "$out" == *"PASS lint-jq-lf"* && "$out" == *"1 passed, 0 failed, 0 skipped"* ]] \
+    || bad+=" [skip with a space: status=$status out=${out: -200}]"
+  if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad"; fi
+}
+
 test_suite_not_found_skip() {
   local name="suite-not-found-skip"
   # Behavior: a registered suite whose file is missing or non-executable produces FAIL not SKIP.
@@ -1543,6 +1566,7 @@ test_suite_filter_rejects_unknown
 test_skip_unknown_suite
 test_skip_known_suite
 test_old_install_name_stands_for_its_shards
+test_suite_name_with_a_space_stays_one_name
 test_suite_not_found_skip
 test_codex_missing_skips_codex_dispatch
 test_fail_on_suite_error
