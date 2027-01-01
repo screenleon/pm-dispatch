@@ -300,6 +300,7 @@ _shard_fixture() {
   printf '%s\t%s\n' 'tests/shell/test-beta.sh' 'shared cases for the shards' >> "$root/tests/test-suite-exclusions.tsv"
   for n in 1 2; do
     spec="$2"; [[ "$n" == 2 ]] && spec="$3"
+    # shellcheck disable=SC2016  # $0 and $@ belong to the generated entry point, not to this shell
     printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/test-beta.sh" --shard %s "$@"\n' "$spec" > "$root/tests/shell/test-beta-shard-$n.sh"
     chmod +x "$root/tests/shell/test-beta-shard-$n.sh"
     printf 'run: bash tests/shell/test-beta-shard-%s.sh\n' "$n" >> "$root/.github/workflows/lint.yml"
