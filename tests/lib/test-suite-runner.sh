@@ -400,6 +400,15 @@ write_suite_results() {
   SUITE_RESULTS_TMP=""
 }
 
+# suite_alias_names <name>: the suites a --suite or --skip name stands for. test-install, the suite's name
+# before it was split (CC-713), stands for its three shards; any other name stands for itself.
+suite_alias_names() {
+  case "$1" in
+    test-install) printf '%s\n' test-install-shard-1 test-install-shard-2 test-install-shard-3 ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --suite)
@@ -408,7 +417,7 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --suite requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      SUITE_REQUESTED["$2"]=1
+      for _alias_name in $(suite_alias_names "$2"); do SUITE_REQUESTED["$_alias_name"]=1; done
       SUITE_FILTER=1
       shift 2
       ;;
@@ -418,7 +427,7 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --skip requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      SKIP_REQUESTED["$2"]=1
+      for _alias_name in $(suite_alias_names "$2"); do SKIP_REQUESTED["$_alias_name"]=1; done
       shift 2
       ;;
     --list)

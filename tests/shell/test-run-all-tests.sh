@@ -495,6 +495,27 @@ test_skip_known_suite() {
   fi
 }
 
+test_old_install_name_stands_for_its_shards() {
+  local name="old-install-name-stands-for-its-shards"
+  # Behavior: test-install, the suite's name before it was split (CC-713), still works with --suite and --skip:
+  #   it stands for test-install-shard-1, -2 and -3.
+  # Steps: --suite test-install --list prints exactly the three shards; --skip test-install with pass stubs
+  #   skips each shard as requested and passes the rest.
+  local repo="$TMP_ROOT/$name" path out status=0 listed n bad=""
+  make_fixture_repo "$repo"
+  write_pass_stubs "$repo"
+  listed="$(bash "$repo/tests/lib/test-suite-runner.sh" --suite test-install --list 2>&1)" || bad+=" list-status"
+  [[ "$listed" == $'test-install-shard-1\ntest-install-shard-2\ntest-install-shard-3' ]] || bad+=" list=[$listed]"
+  path="$(make_path_with_codex "$repo/bin")"
+  out=$(PATH="$path" run_aggregator "$repo" --skip test-install 2>&1) || status=$?
+  [[ "$status" -eq 0 ]] || bad+=" skip-status=$status"
+  for n in 1 2 3; do
+    [[ "$out" == *"SKIP test-install-shard-$n (requested)"* ]] || bad+=" shard-$n-not-skipped"
+  done
+  [[ "$out" == *"$(( ${#SUITE_NAMES[@]} - 3 )) passed, 0 failed, 3 skipped"* ]] || bad+=" counts"
+  if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad out=${out: -400}"; fi
+}
+
 test_suite_not_found_skip() {
   local name="suite-not-found-skip"
   # Behavior: a registered suite whose file is missing or non-executable produces FAIL not SKIP.
@@ -1521,6 +1542,7 @@ test_suite_filter_runs_only_selected
 test_suite_filter_rejects_unknown
 test_skip_unknown_suite
 test_skip_known_suite
+test_old_install_name_stands_for_its_shards
 test_suite_not_found_skip
 test_codex_missing_skips_codex_dispatch
 test_fail_on_suite_error
