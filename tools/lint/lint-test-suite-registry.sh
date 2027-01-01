@@ -163,16 +163,14 @@ while IFS=$'\t' read -r name path; do
 done < "$paths"
 for base in "${!shard_total[@]}"; do
   total="${shard_total[$base]}"
-  # Compare counts first, so a huge total fails at once instead of being expanded into a list.
-  ok=1
-  if [[ "${#total}" -gt 4 || "${shard_count[$base]}" -ne "$total" ]]; then
-    ok=0
-  else
-    read -ra seen_indexes <<<"${shard_seen[$base]}"
-    for index in "${seen_indexes[@]}"; do (( index >= 1 && index <= total )) || ok=0; done
-  fi
+  shared="$repo_root/tests/shell/$base.sh"
+  [[ -f "$shared" && ! -L "$shared" ]] || fail "shared script of the shards is missing or not a regular file: $base (tests/shell/$base.sh)"
+  # Count up to the number of registered shards, never to the total or an index, and compare as text, so a
+  # huge number is neither expanded into a list nor wrapped by 64-bit arithmetic.
+  want=""; for ((index = 1; index <= shard_count[$base]; index++)); do want+="$index "; done
   got="$(tr ' ' '\n' <<<"${shard_seen[$base]}" | grep -v '^$' | sort -n | tr '\n' ' ')"
-  [[ "$ok" -eq 1 ]] || fail "registered shards of $base are ${got% } but --shard names a total of $total"
+  [[ "$total" == "${shard_count[$base]}" && "$got" == "$want" ]] \
+    || fail "registered shards of $base are ${got% } but --shard names a total of $total"
 done
 
 # A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode

@@ -327,7 +327,8 @@ EOF
 # and 2/3, with 1/3 and 2/3 (shard 3 not registered), with a comment line or a trailing comment naming
 # --shard 2/2 or text after the exec line (any shape but a shebang and one exec line fails), with shard 2
 # running test-alpha.sh with the right numbers, with shard 2's first line #!/bin/bash -n (runs nothing and
-# exits 0), with test-beta.sh not executable, with a total of 1000000000 (fails at once,
+# exits 0), with test-beta.sh not executable in git (an index mode, so it holds where chmod -x does nothing),
+# with test-beta.sh removed or a link, with shards 1 and 3 or 1 and 18446744073709551618 of 2, with a total of 1000000000 (fails at once,
 # within 20 s), and, where links can be made, with shard 2 a link; each failure names the problem.
 test_shard_entry_points_run_their_own_shard() {
   local name="lint-test-suite-registry/shard-entry-points-run-their-own-shard" root output status bad=""
@@ -371,16 +372,34 @@ test_shard_entry_points_run_their_own_shard() {
   output="$(run_linter "$root")"; status=$?
   [[ "$status" -ne 0 ]] && has_output_line "$output" "$shape" || bad+=" [other shebang: status=$status output=$output]"
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
-  chmod -x "$root/tests/shell/test-beta.sh"
+  # The index mode is what a git checkout records, so this input works where chmod -x has no effect.
+  git -C "$root" init -q && git -C "$root" add -A \
+    && git -C "$root" ls-files -z | xargs -0 git -C "$root" update-index --chmod=+x -- \
+    && git -C "$root" update-index --chmod=-x tests/shell/test-beta.sh
   output="$(run_linter "$root")"; status=$?
-  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable (chmod +x tests/shell/test-beta.sh): test-beta' \
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered suite is not executable in git (mode 100644; git update-index --chmod=+x tests/shell/test-beta.sh): test-beta' \
     || bad+=" [shared script not executable: status=$status output=$output]"
+  local missing='lint-test-suite-registry: shared script of the shards is missing or not a regular file: test-beta (tests/shell/test-beta.sh)'
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+  rm "$root/tests/shell/test-beta.sh"; sed -i '/test-beta\.sh/d' "$root/tests/test-suite-exclusions.tsv"
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" "$missing" || bad+=" [shared script missing: status=$status output=$output]"
+  # The right number of shards with the wrong indexes: 1 and 3 of 2, and an index that wraps to 2 in 64 bits.
+  local other
+  for other in 3 18446744073709551618; do
+    root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 "$other/2"
+    mv "$root/tests/shell/test-beta-shard-2.sh" "$root/tests/shell/test-beta-shard-$other.sh"
+    sed -i "s/test-beta-shard-2/test-beta-shard-$other/g" "$root/tests/lib/test-suite-runner.sh" "$root/.github/workflows/lint.yml"
+    output="$(run_linter "$root")"; status=$?
+    [[ "$status" -ne 0 ]] && has_output_line "$output" "lint-test-suite-registry: registered shards of test-beta are 1 $other but --shard names a total of 2" \
+      || bad+=" [index $other of 2: status=$status output=$output]"
+  done
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/1000000000 2/1000000000
   output="$(timeout 20 bash "$LINTER" --repo-root "$root" 2>&1)"; status=$?
   [[ "$status" -ne 0 && "$status" -ne 124 ]] \
     && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 1000000000' \
     || bad+=" [huge total: status=$status output=${output:0:200}]"
-  if ln -s /dev/null "$tmp_root/probe-link" 2>/dev/null && [[ -L "$tmp_root/probe-link" ]]; then
+  if : > "$tmp_root/probe-file" && ln -s probe-file "$tmp_root/probe-link" 2>/dev/null && [[ -L "$tmp_root/probe-link" ]]; then
     root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
     mv "$root/tests/shell/test-beta-shard-2.sh" "$root/tests/shell/real-shard-2"
     ln -s real-shard-2 "$root/tests/shell/test-beta-shard-2.sh"
@@ -388,6 +407,10 @@ test_shard_entry_points_run_their_own_shard() {
     [[ "$status" -ne 0 && "$status" -ne 124 ]] \
       && has_output_line "$output" 'lint-test-suite-registry: shard entry point is not a regular file: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
       || bad+=" [link: status=$status output=${output:0:200}]"
+    root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+    mv "$root/tests/shell/test-beta.sh" "$root/real-beta"; ln -s ../../real-beta "$root/tests/shell/test-beta.sh"
+    output="$(run_linter "$root")"; status=$?
+    [[ "$status" -ne 0 ]] && has_output_line "$output" "$missing" || bad+=" [shared script is a link: status=$status output=$output]"
   fi
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
