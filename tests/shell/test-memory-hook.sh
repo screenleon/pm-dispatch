@@ -370,7 +370,8 @@ test_an_index_without_card_lines_starts_no_process() {
 # Steps: one card whose topic matches the prompt; take the UTC epoch day before and after the hook run; read the
 #   SQLite usage store back and assert the card's day lies between the two (so a run across midnight still
 #   passes) and its count is 1. Run it again with counting stubs for date, grep, dirname and mkdir first on
-#   PATH: none is started, and the count is 2. Needs sqlite3; the next case covers the TSV store.
+#   PATH: it exits 0 and injects the card, none of those is started, and the count is 2. Needs sqlite3; the
+#   next case covers the TSV store.
 test_a_keyword_hit_records_todays_day() {
   local name="memory-hook/a-keyword-hit-records-todays-day"
   should_run "$name" || return 0
@@ -391,7 +392,10 @@ test_a_keyword_hit_records_todays_day() {
   stubs="$(mktemp -d "$tmp_root/day-stubs.XXXXXX")"; log="$stubs/log"
   _counting_stubs "$stubs" "$log" date grep dirname mkdir
   : > "$log"
-  _run_hook "$mem" "topic1 matters here" "$stubs" >/dev/null
+  local payload rc2=0 out2
+  payload="$(jq -cn --arg c "$REPO_ROOT" --arg p "topic1 matters here" '{cwd:$c,prompt:$p}')"
+  out2="$(PATH="$stubs:$PATH" PM_MEMORY_DIR="$mem" bash "$HOOK" --host claude <<<"$payload" 2>/dev/null)" || rc2=$?
+  [[ "$rc2" -eq 0 && "$out2" == *'- [c1](p1.md) — plain card 1'* ]] || bad+=" second-run(rc=$rc2)"
   printf -v _probe '%(%s)T' -1 2>/dev/null || sed -i '/^date$/d' "$log"
   starts="$(sort "$log" | uniq -c | tr -s ' ' | tr '\n' ';')"
   [[ -z "$starts" ]] || bad+=" second-run-starts=$starts"
