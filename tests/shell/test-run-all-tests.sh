@@ -495,6 +495,50 @@ test_skip_known_suite() {
   fi
 }
 
+test_old_install_name_stands_for_its_shards() {
+  local name="old-install-name-stands-for-its-shards"
+  # Behavior: test-install, the suite's name before it was split (CC-713), still works with --suite and --skip:
+  #   it stands for test-install-shard-1, -2 and -3.
+  # Steps: --suite test-install --list prints exactly the three shards; --skip test-install with pass stubs
+  #   skips each shard as requested and passes the rest.
+  local repo="$TMP_ROOT/$name" path out status=0 listed n bad=""
+  make_fixture_repo "$repo"
+  write_pass_stubs "$repo"
+  listed="$(bash "$repo/tests/lib/test-suite-runner.sh" --suite test-install --list 2>&1)" || bad+=" list-status"
+  [[ "$listed" == $'test-install-shard-1\ntest-install-shard-2\ntest-install-shard-3' ]] || bad+=" list=[$listed]"
+  path="$(make_path_with_codex "$repo/bin")"
+  out=$(PATH="$path" run_aggregator "$repo" --skip test-install 2>&1) || status=$?
+  [[ "$status" -eq 0 ]] || bad+=" skip-status=$status"
+  for n in 1 2 3; do
+    [[ "$out" == *"SKIP test-install-shard-$n (requested)"* ]] || bad+=" shard-$n-not-skipped"
+  done
+  [[ "$out" == *"$(( SUITE_TOTAL - 3 )) passed, 0 failed, 3 skipped"* ]] || bad+=" counts"
+  if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad out=${out: -400}"; fi
+}
+
+test_suite_name_with_a_space_stays_one_name() {
+  local name="suite-name-with-a-space-stays-one-name"
+  # Behavior: a --suite or --skip name holding a space is one name, as before the test-install alias (CC-713):
+  #   it is never split into several names.
+  # Steps: --suite " " and --suite "lint-pmctl-commands lint-jq-lf" exit 2 as unknown suites; with pass stubs,
+  #   --suite lint-jq-lf --skip "lint-pmctl-commands lint-jq-lf" runs lint-jq-lf and skips nothing.
+  local repo="$TMP_ROOT/$name" path out status bad="" arg
+  make_fixture_repo "$repo"
+  write_pass_stubs "$repo"
+  for arg in " " "lint-pmctl-commands lint-jq-lf"; do
+    status=0
+    out="$(bash "$repo/tests/lib/test-suite-runner.sh" --suite "$arg" --list 2>&1)" || status=$?
+    [[ "$status" -eq 2 && "$out" == *"unknown suite requested by --suite"* ]] || bad+=" [suite '$arg': status=$status out=${out:0:120}]"
+  done
+  path="$(make_path_with_codex "$repo/bin")"
+  status=0
+  out=$(PATH="$path" bash "$repo/tests/lib/test-suite-runner.sh" --suite lint-jq-lf \
+    --skip "lint-pmctl-commands lint-jq-lf" --jobs 1 2>&1) || status=$?
+  [[ "$status" -eq 0 && "$out" == *"PASS lint-jq-lf"* && "$out" == *"1 passed, 0 failed, 0 skipped"* ]] \
+    || bad+=" [skip with a space: status=$status out=${out: -200}]"
+  if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad"; fi
+}
+
 test_suite_not_found_skip() {
   local name="suite-not-found-skip"
   # Behavior: a registered suite whose file is missing or non-executable produces FAIL not SKIP.
@@ -715,26 +759,29 @@ STUB
 }
 
 test_dispatch_install_running_flag() {
-  # Behavior: aggregator sets CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 when invoking test-install.
-  # Steps: write a test-install stub that exits 0 iff the flag is set; run aggregator;
-  #        assert PASS test-install in output.
+  # Behavior: aggregator sets CLAUDE_CONFIG_TEST_INSTALL_RUNNING=1 when invoking each test-install shard.
+  # Steps: write a stub for each of the three shard scripts that exits 0 iff the flag is set; run aggregator;
+  #        assert PASS for each shard in output.
   local name="dispatch-install-running-flag"
-  local repo="$TMP_ROOT/$name" path out status=0
+  local repo="$TMP_ROOT/$name" path out status=0 n install_path
   make_fixture_repo "$repo"
-  write_pass_stubs "$repo" test-install
+  write_pass_stubs "$repo"
 
-  local install_path="$repo/tests/shell/test-install.sh"
-  mkdir -p "$(dirname "$install_path")"
-  cat > "$install_path" <<'STUB'
+  for n in 1 2 3; do
+    install_path="$repo/tests/shell/test-install-shard-$n.sh"
+    mkdir -p "$(dirname "$install_path")"
+    cat > "$install_path" <<'STUB'
 #!/bin/sh
 [ "${CLAUDE_CONFIG_TEST_INSTALL_RUNNING:-0}" = "1" ] || exit 1
 exit 0
 STUB
-  chmod +x "$install_path"
+    chmod +x "$install_path"
+  done
 
   path="$(make_path_with_codex "$repo/bin")"
   out=$(PATH="$path" run_aggregator "$repo" 2>&1) || status=$?
-  if [[ "$status" -eq 0 && "$out" == *"PASS test-install"* ]]; then
+  if [[ "$status" -eq 0 && "$out" == *"PASS test-install-shard-1"* && "$out" == *"PASS test-install-shard-2"* \
+        && "$out" == *"PASS test-install-shard-3"* ]]; then
     pass_case "$name"
   else
     fail_case "$name" "status=$status out=$out"
@@ -920,8 +967,8 @@ test_pr_gate_shard_default_timeout_is_2400() {
 }
 
 test_install_default_timeout_is_1800() {
-  # Behavior: without an explicit override, test-install uses 1800s.
-  # Steps: wrap timeout to log argv; run a pass-stub install suite; assert 1800s.
+  # Behavior: without an explicit override, each test-install shard uses 1800s.
+  # Steps: wrap timeout to log argv; run the three pass-stub install shards; assert 1800s for each.
   local name="install-default-timeout-is-1800"
   local repo="$TMP_ROOT/$name" bin="$TMP_ROOT/$name-bin" log="$TMP_ROOT/$name.timeout-args"
   local path out status=0 timeout_bin
@@ -933,8 +980,8 @@ test_install_default_timeout_is_1800() {
   chmod +x "$bin/timeout"
   path="$bin:$PATH"
   out=$(PATH="$path" bash "$repo/tests/lib/test-suite-runner.sh" \
-    --suite test-install --jobs 1 2>&1) || status=$?
-  if [[ "$status" -eq 0 && -f "$log" && "$(cat "$log")" == *'1800s'* && "$(cat "$log")" != *'900s'* ]]; then
+    --suite test-install-shard-1 --suite test-install-shard-2 --suite test-install-shard-3 --jobs 1 2>&1) || status=$?
+  if [[ "$status" -eq 0 && -f "$log" && "$(grep -o '1800s' "$log" | wc -l)" -eq 3 && "$(cat "$log")" != *'900s'* ]]; then
     pass_case "$name"
   else
     fail_case "$name" "status=$status log=$(cat "$log" 2>/dev/null) out=$out"
@@ -1518,6 +1565,8 @@ test_suite_filter_runs_only_selected
 test_suite_filter_rejects_unknown
 test_skip_unknown_suite
 test_skip_known_suite
+test_old_install_name_stands_for_its_shards
+test_suite_name_with_a_space_stays_one_name
 test_suite_not_found_skip
 test_codex_missing_skips_codex_dispatch
 test_fail_on_suite_error

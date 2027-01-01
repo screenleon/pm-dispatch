@@ -155,7 +155,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-710 | ✅ closed 2026-12-29 | **[`doctor.sh` 在 Claude Code 沒登入時仍報已登入]** `executor_authed` 只看憑證檔存在且不是空的，沒有看內容。WSL 上 `claude auth status` 為 `loggedIn: false`，doctor 仍報 available and authenticated。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-711 | ✅ closed 2026-12-29 | **[`uninstall.sh` 會移除屬於另一個 checkout 的 Codex `AGENTS.md` 記憶說明]** hook 以完整路徑比對，只移除自己的；記憶說明區塊只看標記，不看是哪個 checkout 寫的，所以會一起移除（有備份）。 | ops/install | 2026-12-27 | feedback:2026-12-27 pr:#809 | P2 | hygiene |
 | CC-712 | 🟢 someday | **[RELEASE_CHECKLIST §2d 的 write-guard 步驟照做不會被擋]** 清單叫人在一般 session 要求寫 `/tmp/test-hook-write.txt`，但 guard 只管 `project-pm`，主對話寫檔會成功。 | process | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
-| CC-713 | 🟢 someday | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
+| CC-713 | 🔵 active | **[`test-install` 在預設設定下已接近 1800 秒上限]** WSL2（8 核、預設同時 4 個）約 1635 秒，剩約 9%；同時 6 個時逾時，連帶讓 `install.sh --verify` 和 release-verify 失敗。 | ops/test | 2026-12-27 | feedback:2026-12-27 | P2 | hygiene |
 | CC-714 | 🟢 someday | **[專案路徑超過約 200 字元時找不到記憶目錄]** Claude Code 會截短過長的目錄名並加上雜湊；`_memory_claude_name_var` 只做字元替換，所以對不上，也不會提示。 | memory | 2026-12-27 | feedback:2026-12-27 | P3 | hygiene |
 | CC-715 | ✅ closed 2026-12-29 | **[gate 就緒逾時可能提早最多一秒，`test-gate-lifecycle` 在 CI 偶發失敗]** `pmctl gate run` 用 bash 的 `SECONDS` 計時，它只數整秒；等待若在某一秒的尾端開始，下一次跳秒就算滿 1 秒。比較由 `>=` 改為 `>`，保證至少等滿 `PM_GATE_READY_TIMEOUT`，最多多等一秒。 | ops/gate | 2026-12-28 | feedback:2026-12-28 pr:#807 | P2 | hygiene |
 | CC-716 | 🔵 active | **[gate 的 reviewer 發現沒有回流成確定性檢查，也不知道哪個 reviewer 值得派]** `gate stats` 已有每個 reviewer 的參與次數與「有發現的比例」；下一步是讓重複出現的發現能被歸類並提案成 lint／型別／測試，以及用比例資料檢討 tier 預設的 reviewer 名單。 | ops/gate | 2026-11-19 | — | P3 | design |
@@ -164,6 +164,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-719 | 🟢 someday | **[main 上還有幾處「主機準備不了」的略過用了 `skip_platform`]** `test-memory-hook` 建不出 FIFO、`test-pmctl-memory` 建不出 linked worktree 或 separate git directory 時記成平台限制，Windows 完整測試漏跑也算合格。改成 `skip`，或在 Windows 上讓案例能跑。 | ops/test | 2026-12-30 | feedback:2026-12-30 pr:#813 | P3 | hygiene |
 | CC-720 | 🟢 someday | **[codex 模型清單快取只檢查最後一層資料夾]** 上層若是其他人可寫，別人能換掉整個快取資料夾，讓 tier 別名選錯模型；預設路徑在家目錄下才不受影響。檢查到家目錄或根目錄為止，任一層不安全就不用快取。 | connector/security | 2026-12-31 | feedback:2026-12-31 pr:#819 | P3 | hygiene |
 | CC-721 | 🟢 someday | **[codex 模型清單快取還新但讀不到時不會重新查詢]** 自己擁有但沒有讀取權限（例如 0200）的快取檔仍被當成可用，`cat` 失敗後不查 codex，直接用備用固定版本。讀取失敗時應當作沒有快取，照常查詢。 | connector | 2027-01-01 | feedback:2027-01-01 pr:#819 | P3 | hygiene |
+| CC-722 | 🟢 someday | **[main 前進後，gate 不能沿用上一輪審查]** 每合併一個 PR，下一個 PR 的 base 就變了，targeted 重審因為 base 不同而無效，只能重跑完整初審；初審若有一項不阻擋的 finding 決定接受不修，targeted 也永遠發布不了 GO。兩者都讓已經修好的 PR 多花一輪 Codex 額度與一兩個小時。 | ops/gate | 2027-01-01 | feedback:2027-01-01 pr:#819 pr:#821 pr:#822 | P2 | design |
 
 ---
 
@@ -2940,6 +2941,10 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **Requirement**：先量哪些案例最花時間，減少重複的完整安裝或拆成 shard；若只調高上限，要寫明量測依據。
 
+**已做 2027-01-01（拆成三片）**：先量成本分布：雲端 4 核上 `--group core` 57 個案例 190 秒、`--group guards` 61 個案例 70 秒，最慢的一個案例 15 秒，成本平均分散在各案例，沒有單一個可以拿掉的大案例，按名稱分組也分不平均。所以照 `test-pr-gate` 的做法：`test-install.sh` 接受 harness 的 `--shard N/M`（它自己的 `should_run` 蓋掉了 harness 的版本，所以在 `_ti_should_run_base` 補上同樣依呼叫位置輪流分配的計數），完整 runner 改跑 `test-install-shard-1..3`（各 40 或 41 個案例，三片合起來與原本的案例集合相同），每片沿用 1800 秒上限。`--group` 與 `--shard` 不能同時用（有案例釘住）。舊名稱 `test-install` 在 `--suite`、`--skip` 仍可用，代表三片。改到 `test-install.sh` 或任一片時，`run-tests.sh` 會選三片（有案例釘住）。CI 的兩個 `--group` job 改成一片一個 job（`test-install-shard-1..3`）。新增 `meta/shards-cover-every-case-once`：三片合起來剛好是整個 suite 的案例，各一次。`run-tests.sh` 原本選 `test-install` 的 7 處改選三片。
+
+**還沒做**：在 WSL2 預設設定（同時 4 個）下量三片各自的時間，確認最長一片低於 1260 秒（上限的 70%）；照 1635 秒平均分三份約 545 秒。
+
 **Done-when**：預設設定下 `test-install` 最長的一片不超過上限的 70%。
 
 ## CC-714 — 專案路徑超過約 200 字元時找不到記憶目錄 🟢 someday
@@ -3042,3 +3047,16 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：有案例以非 root 使用者重現 0200 的新快取，且會查詢 codex、選到清單裡最新的模型（root 一律可讀，該步驟在 root 下略過並寫明原因）。
 
 **See**: [[CC-720]]；#819。
+
+## CC-722 — main 前進後，gate 不能沿用上一輪審查 🟢 someday
+
+**Problem**：2027-01-01 依序合併 #821、#819、#822 時，每合併一個，下一個 PR 的 base 就變了。targeted 重審要求與前一次初審同一個 base 和 clone，否則 `gate verify` 回 `protected_attestation_invalid`（#821 的 `gate-20261231-172854-05b27d`），所以只能重跑完整初審。另外，#822 的 targeted 重審（`gate-20270101-051048-e29470`）三位 reviewer 都沒有 block，但初審有一項由 PR 造成、不阻擋的 finding（超大索引多用記憶體）在 BACKLOG 已決定接受不修，targeted 無法確認它，合併結果時以 `remediation confirmation set mismatch` 結束，同樣只能重跑完整初審。兩種情況都讓已經修好的 PR 多花一輪 Codex 額度與一兩個小時。
+
+**Requirement**：
+1. base 前進、但 PR 自己改到的檔案在新舊 base 之間沒有被 main 改過時，允許 targeted 沿用上一輪的結果與 finding，只審合併進來的差異；main 改到 PR 的檔案時維持現行要求。
+2. 不阻擋的 finding 可以標成「接受不修」，並附上理由或 BACKLOG 票號；targeted 發布 GO 時，這類 finding 不必確認修好。阻擋的 finding 不能這樣標。
+3. 兩者都不弱化 protocol、parity、assurance 檢查；結果檔要記下沿用了哪一輪、哪幾項被接受。
+
+**Done-when**：重現上面兩種情況，都能以 targeted 取得可驗證的 GO；main 改到 PR 檔案、或把阻擋的 finding 標成接受時，仍要求完整初審或被拒絕。
+
+**See**：[[CC-691]]（gate 收尾的其他步驟）；#819、#821、#822。

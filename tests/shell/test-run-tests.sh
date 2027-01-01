@@ -43,7 +43,7 @@ make_fixture() {
   cat > "$repo/tests/lib/test-suite-runner.sh" <<'RUNNER'
 #!/usr/bin/env bash
 set -euo pipefail
-suites=(lint-agents lint-scripts lint-jq-lf test-lint-jq-lf test-jq-lf lint-script-domain-inventory lint-deprecation-sunset lint-doc-wikilinks lint-readme-surface-lists lint-portable-repo-paths lint-awk-portability test-lint-awk-portability test-lint-shellcheck test-script-domain-inventory test-lint-portable-repo-paths test-lint-frontmatter test-commands test-check-docs-freshness test-guards test-migrate test-portable test-install test-uninstall test-doctor test-hook-profile-parity test-pmctl-dispatch test-pmctl-context test-pmctl-memory test-pmctl-gate test-pmctl-adapter-generate test-executor-router test-runner-kind test-release-verify test-dispatch-lifecycle test-runtime-lib-coverage test-e2e-script test-pr-gate-shard-1 test-pr-gate-shard-2 test-pr-gate-shard-3 test-pr-gate-shard-4 test-pr-gate-profile test-gate-protocol test-gate-structural-verify test-gate-options test-gate-policy test-gate-reviewer-protocol test-gate-scope test-pmctl-operation test-host-manifest test-host-write-codex test-codex-dispatch-continuation test-host-write-parity test-core-schemas test-layer-boundaries test-pm-scripts test-run-tests test-setup-project test-state-store test-state-layout-parity test-check-planning-status-consistency test-lint-permanent-test-admissions test-lint-deprecation-sunset test-lint-doc-wikilinks test-lint-readme-surface-lists test-gate-subprocess-census test-schema-task-mirrors-backlog test-pmctl-backlog test-archive-closed-backlog)
+suites=(lint-agents lint-scripts lint-jq-lf test-lint-jq-lf test-jq-lf lint-script-domain-inventory lint-deprecation-sunset lint-doc-wikilinks lint-readme-surface-lists lint-portable-repo-paths lint-awk-portability test-lint-awk-portability test-lint-shellcheck test-script-domain-inventory test-lint-portable-repo-paths test-lint-frontmatter test-commands test-check-docs-freshness test-guards test-migrate test-portable test-install-shard-1 test-install-shard-2 test-install-shard-3 test-uninstall test-doctor test-hook-profile-parity test-pmctl-dispatch test-pmctl-context test-pmctl-memory test-pmctl-gate test-pmctl-adapter-generate test-executor-router test-runner-kind test-release-verify test-dispatch-lifecycle test-runtime-lib-coverage test-e2e-script test-pr-gate-shard-1 test-pr-gate-shard-2 test-pr-gate-shard-3 test-pr-gate-shard-4 test-pr-gate-profile test-gate-protocol test-gate-structural-verify test-gate-options test-gate-policy test-gate-reviewer-protocol test-gate-scope test-pmctl-operation test-host-manifest test-host-write-codex test-codex-dispatch-continuation test-host-write-parity test-core-schemas test-layer-boundaries test-pm-scripts test-run-tests test-setup-project test-state-store test-state-layout-parity test-check-planning-status-consistency test-lint-permanent-test-admissions test-lint-deprecation-sunset test-lint-doc-wikilinks test-lint-readme-surface-lists test-gate-subprocess-census test-schema-task-mirrors-backlog test-pmctl-backlog test-archive-closed-backlog)
 for arg in "$@"; do
   if [[ "$arg" == --list ]]; then printf '%s\n' "${suites[@]}"; exit 0; fi
 done
@@ -171,7 +171,7 @@ case_shellcheck_toolchain_mapping_is_complete() {
 # Steps:
 #   1. Arrange a runner fixture with argument and diagnostic capture files.
 #   2. Act by listing suites selected for runtime/lib/adapter-manifest.sh.
-#   3. Assert the exact 24-suite set, zero execution, successful status, and no coverage-gap diagnostic.
+#   3. Assert the exact 26-suite set (test-install as its three shards), zero execution, successful status, and no coverage-gap diagnostic.
 case_adapter_manifest_mapping_covers_consumers() {
   local name=adapter-manifest-mapping-covers-consumers repo out status=0 args diagnostics
   local actual expected
@@ -192,7 +192,9 @@ case_adapter_manifest_mapping_covers_consumers() {
     test-executor-router \
     test-guards \
     test-hook-profile-parity \
-    test-install \
+    test-install-shard-1 \
+    test-install-shard-2 \
+    test-install-shard-3 \
     test-layer-boundaries \
     test-lint-portable-repo-paths \
     test-pmctl-adapter-generate \
@@ -207,7 +209,7 @@ case_adapter_manifest_mapping_covers_consumers() {
     test-runtime-lib-coverage \
     test-uninstall | LC_ALL=C sort)"
   if [[ "$status" -eq 0 && "$actual" == "$expected" \
-      && $(wc -l <<< "$out") -eq 24 \
+      && $(wc -l <<< "$out") -eq 26 \
       && ! -s "$args" \
       && "$(<"$diagnostics")" != *"coverage gaps"* ]]; then
     pass "$name"
@@ -221,7 +223,7 @@ case_adapter_manifest_mapping_covers_consumers() {
 # Steps:
 #   1. Arrange a runner fixture with argument and diagnostic capture files.
 #   2. Act by listing suites selected for runtime/lib/install-receipt.sh.
-#   3. Assert the exact nine-suite set, zero execution, successful status, and no coverage-gap diagnostic.
+#   3. Assert the exact 12-suite set (test-install as its three shards), zero execution, successful status, and no coverage-gap diagnostic.
 case_install_receipt_mapping_covers_consumers() {
   local name=install-receipt-mapping-covers-consumers repo out status=0 args diagnostics
   local actual expected
@@ -237,13 +239,15 @@ case_install_receipt_mapping_covers_consumers() {
     lint-script-domain-inventory \
     lint-scripts \
     test-doctor \
-    test-install \
+    test-install-shard-1 \
+    test-install-shard-2 \
+    test-install-shard-3 \
     test-layer-boundaries \
     test-lint-portable-repo-paths \
     test-portable \
     test-uninstall | LC_ALL=C sort)"
   if [[ "$status" -eq 0 && "$actual" == "$expected" \
-      && $(wc -l <<< "$out") -eq 10 \
+      && $(wc -l <<< "$out") -eq 12 \
       && ! -s "$args" \
       && "$(<"$diagnostics")" != *"coverage gaps"* ]]; then
     pass "$name"
@@ -257,7 +261,7 @@ case_install_receipt_mapping_covers_consumers() {
 # Steps:
 #   1. Arrange a runner fixture with argument and diagnostic capture files.
 #   2. Act by listing suites selected for runtime/lib/executor-router.sh.
-#   3. Assert the exact 12-suite set, zero execution, successful status, and no coverage-gap diagnostic.
+#   3. Assert the exact 15-suite set (test-install as its three shards), zero execution, successful status, and no coverage-gap diagnostic.
 case_executor_router_mapping_covers_gate_deployments() {
   local name=executor-router-mapping-covers-gate-deployments repo out status=0 args diagnostics
   local actual expected
@@ -273,7 +277,9 @@ case_executor_router_mapping_covers_gate_deployments() {
     lint-script-domain-inventory \
     lint-scripts \
     test-executor-router \
-    test-install \
+    test-install-shard-1 \
+    test-install-shard-2 \
+    test-install-shard-3 \
     test-layer-boundaries \
     test-lint-portable-repo-paths \
     test-pr-gate-profile \
@@ -282,7 +288,7 @@ case_executor_router_mapping_covers_gate_deployments() {
     test-pr-gate-shard-3 \
     test-pr-gate-shard-4 | LC_ALL=C sort)"
   if [[ "$status" -eq 0 && "$actual" == "$expected" \
-      && $(wc -l <<< "$out") -eq 13 \
+      && $(wc -l <<< "$out") -eq 15 \
       && ! -s "$args" \
       && "$(<"$diagnostics")" != *"coverage gaps"* ]]; then
     pass "$name"
@@ -545,6 +551,32 @@ case_guard_family_maps_to_guard_suite() {
   fi
 }
 
+# Behavior: a change to tests/shell/test-install.sh or to any of its shard entry points selects all three
+# test-install shards (CC-713), so a change to the shared cases is never run in one shard only.
+# Steps:
+#   1. Arrange a runner fixture with argument and diagnostic capture files.
+#   2. Act by listing suites selected for test-install.sh and, separately, for test-install-shard-2.sh.
+#   3. Assert each list holds the three shards once each, zero execution, successful status, and no
+#      coverage-gap diagnostic.
+case_install_suite_change_selects_every_shard() {
+  local name=install-suite-change-selects-every-shard repo out status args diagnostics changed bad=""
+  args="$TMP_ROOT/$name.args"
+  diagnostics="$TMP_ROOT/$name.diagnostics"
+  repo="$(make_fixture "$name")"
+  for changed in tests/shell/test-install.sh tests/shell/test-install-shard-2.sh; do
+    status=0
+    out=$(RUN_TESTS_ARGS_LOG="$args" "$repo/tests/bin/run-tests.sh" \
+      --path "$changed" --list 2>"$diagnostics") || status=$?
+    [[ "$status" -eq 0 ]] || bad+=" [$changed: status=$status]"
+    [[ "$(grep -c '^test-install-shard-[123]$' <<<"$out" || true)" -eq 3 \
+        && "$({ grep '^test-install-shard-' <<<"$out" || true; } | LC_ALL=C sort -u | wc -l)" -eq 3 ]] \
+      || bad+=" [$changed: shards=$({ grep '^test-install' <<<"$out" || true; } | tr '\n' ' ')]"
+    [[ "$(<"$diagnostics")" != *"coverage gaps"* ]] || bad+=" [$changed: coverage gap]"
+  done
+  [[ ! -s "$args" ]] || bad+=" [a suite was executed]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 case_prompt_context_timeout_contract_maps_all_consumers() {
   local name=prompt-context-timeout-contract-maps-all-consumers repo out status=0 args
   args="$TMP_ROOT/$name.args"
@@ -552,7 +584,8 @@ case_prompt_context_timeout_contract_maps_all_consumers() {
   out=$(RUN_TESTS_ARGS_LOG="$args" "$repo/tests/bin/run-tests.sh" \
     --path hosts/claude/lib/prompt-context-timeouts.sh 2>&1) || status=$?
   if [[ "$status" -eq 0 ]] && grep -qx 'lint-scripts' "$args" &&
-     grep -qx 'test-guards' "$args" && grep -qx 'test-install' "$args" &&
+     grep -qx 'test-guards' "$args" && grep -qx 'test-install-shard-1' "$args" && grep -qx 'test-install-shard-2' "$args" &&
+     grep -qx 'test-install-shard-3' "$args" &&
      grep -qx 'test-doctor' "$args" && [[ "$out" != *"coverage gaps"* ]]; then
     pass "$name"
   else
@@ -1073,6 +1106,7 @@ case_command_mapping_uses_registered_frontmatter_suite
 case_skill_mapping_uses_registered_frontmatter_suite
 case_guard_family_maps_to_guard_suite
 case_prompt_context_timeout_contract_maps_all_consumers
+case_install_suite_change_selects_every_shard
 case_evidence_contract_maps_to_runner_regression
 case_gate_assurance_policy_maps_gate_consumers
 case_gate_assurance_contract_maps_runtime_verifiers

@@ -194,6 +194,13 @@ add_pr_gate_shards() {
   add_suite test-pr-gate-shard-4
 }
 
+# test-install runs as three shards of tests/shell/test-install.sh (CC-713).
+add_install_shards() {
+  add_suite test-install-shard-1
+  add_suite test-install-shard-2
+  add_suite test-install-shard-3
+}
+
 mark_full() {
   ESCALATE_FULL=1
   if [[ -z "$ESCALATE_REASON" ]]; then
@@ -218,6 +225,8 @@ map_path() {
   case "$path" in
     tests/shell/test-pr-gate.sh|tests/shell/test-pr-gate-shard-*.sh)
       add_pr_gate_shards; behavioral=1 ;;
+    tests/shell/test-install.sh|tests/shell/test-install-shard-*.sh)
+      add_install_shards; behavioral=1 ;;
     tests/shell/test-*.sh)
       stem="${path#tests/shell/}"
       stem="${stem%.sh}"
@@ -332,19 +341,19 @@ map_path() {
       add_suite test-executor-router; add_suite test-pmctl-dispatch
       add_suite test-runner-kind; add_suite test-e2e-script
       add_suite test-pmctl-adapter-generate; add_suite test-release-verify
-      add_suite test-install; add_suite test-doctor
+      add_install_shards; add_suite test-doctor
       add_suite test-dispatch-lifecycle; add_suite test-pr-gate-profile
       add_suite test-guards; add_suite test-uninstall; add_suite test-hook-profile-parity
       add_pr_gate_shards; add_suite test-runtime-lib-coverage; behavioral=1 ;;
     runtime/lib/executor-router.sh)
-      add_suite test-executor-router; add_suite test-install
+      add_suite test-executor-router; add_install_shards
       add_pr_gate_shards; add_suite test-pr-gate-profile; behavioral=1 ;;
     runtime/lib/adapter-enum.sh)
       add_suite test-release-verify; add_suite test-e2e-script; behavioral=1 ;;
     runtime/lib/allowlist.sh)
-      add_suite test-install; add_suite test-uninstall; add_suite test-doctor; behavioral=1 ;;
+      add_install_shards; add_suite test-uninstall; add_suite test-doctor; behavioral=1 ;;
     runtime/lib/install-receipt.sh)
-      add_suite test-portable; add_suite test-install
+      add_suite test-portable; add_install_shards
       add_suite test-uninstall; add_suite test-doctor; behavioral=1 ;;
     runtime/lib/memory.sh|runtime/lib/memory-dir.sh)
       add_suite test-pmctl-memory; add_suite test-pmctl-context; add_suite test-migrate; add_suite test-guards; behavioral=1 ;;
@@ -358,7 +367,7 @@ map_path() {
     runtime/lib/pmctl-memory-config.sh)
       add_suite test-pmctl-memory; behavioral=1 ;;
     hosts/claude/lib/prompt-context-timeouts.sh|hosts/claude/hooks/inject-context.sh)
-      add_suite test-guards; add_suite test-install; add_suite test-doctor; behavioral=1 ;;
+      add_suite test-guards; add_install_shards; add_suite test-doctor; behavioral=1 ;;
     scripts/install-guards-codex.sh|scripts/uninstall-guards-codex.sh|scripts/hook-codex-command-guard.sh|hosts/codex/bin/install.sh|hosts/codex/bin/uninstall.sh|hosts/codex/bin/wait-dispatch.sh|hosts/codex/bin/continue-dispatch.sh|hosts/codex/lib/doctor.sh|hosts/codex/lib/memory-contract.sh|hosts/codex/hooks/command-guard.sh|hosts/codex/host.yaml)
       add_suite test-host-write-codex; add_suite test-codex-dispatch-continuation; add_suite test-host-write-parity; add_suite test-doctor; add_suite test-host-resolver; behavioral=1 ;;
     scripts/install-host-opencode.sh|scripts/uninstall-host-opencode.sh|hosts/opencode/bin/install.sh|hosts/opencode/bin/uninstall.sh|hosts/opencode/lib/doctor.sh|hosts/opencode/host.yaml)
@@ -373,10 +382,10 @@ map_path() {
       add_suite test-host-resolver; add_suite test-host-manifest; add_suite test-host-write-codex
       add_suite test-host-write-opencode; add_suite test-host-write-parity; add_suite test-doctor; behavioral=1 ;;
     scripts/install-guards.sh|scripts/uninstall-guards.sh|hosts/claude/bin/install-guards.sh|hosts/claude/bin/uninstall-guards.sh|hosts/claude/lib/doctor.sh|hosts/claude/host.yaml)
-      add_suite test-install; add_suite test-uninstall; add_suite test-doctor
+      add_install_shards; add_suite test-uninstall; add_suite test-doctor
       add_suite test-hook-profile-parity; add_suite test-host-write-parity; behavioral=1 ;;
     scripts/guard-log-claude-usage.sh|scripts/guard-save-rate-limits.sh|hosts/claude/hooks/log-usage.sh|hosts/claude/hooks/save-rate-limits.sh)
-      add_suite test-install; add_suite test-doctor; add_suite test-guards; behavioral=1 ;;
+      add_install_shards; add_suite test-doctor; add_suite test-guards; behavioral=1 ;;
     tools/lint/lint-scripts.sh)
       add_suite lint-scripts; add_suite test-run-tests; behavioral=1 ;;
   esac

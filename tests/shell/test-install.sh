@@ -19,8 +19,8 @@ REAL_HOME="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)"
 . "$REPO_ROOT/runtime/lib/adapter-manifest.sh"
 th_init "$@"
 
-# --group core|guards — run only one subset so CI can fan out two parallel jobs
-# while run-all-tests.sh (no --group) still runs the full suite unchanged.
+# --group core|guards — run only one subset (CI used two group jobs before it ran
+# one job per shard, CC-713); without --group all cases run.
 # th_init silently ignores unknown flags, so --group passes through without error.
 GROUP=""
 _ti_prev=""
@@ -41,6 +41,11 @@ case "$GROUP" in
   ""|core|guards) ;;
   *) printf 'test-install: --group must be core or guards (got: %s)\n' "$GROUP" >&2; exit 2 ;;
 esac
+# A shard's positions count every case, whichever group it is in, so the two cannot be combined.
+if [[ -n "$GROUP" ]] && (( SHARD_TOTAL > 0 )); then
+  printf 'test-install: --group and --shard cannot be combined\n' >&2
+  exit 2
+fi
 
 _TI_PLATFORM="$(detect_platform)"
 _ti_is_windows() { [[ "$_TI_PLATFORM" == "windows" ]]; }
@@ -143,12 +148,24 @@ export PATH="$_codex_stub_bin:$PATH"
 # Group-aware should_run: when --group is set, skip tests that belong to the
 # other group. Hooks-group tests are identified by well-known name prefixes;
 # everything else is considered core. Without --group all tests run normally.
+# --shard N/M (parsed by th_init) keeps every M-th case, counted by the
+# position of the should_run call as the harness's own should_run does, so the
+# full runner can split this suite into test-install-shard-1..3 (CC-713). The
+# counter moves on every call, before the filter and the group, so each shard
+# process keeps the same positions.
 _ti_should_run_base() {
+  if (( SHARD_TOTAL > 0 )); then
+    SHARD_COUNTER=$((SHARD_COUNTER + 1))
+  fi
+  [[ -z "$FILTER" || "$1" == *"$FILTER"* ]] || return 1
+  if (( SHARD_TOTAL > 0 )); then
+    (( (SHARD_COUNTER - 1) % SHARD_TOTAL + 1 == SHARD_INDEX )) || return 1
+  fi
   if $LIST; then
     ALL_CASES+=("$1")
     return 1
   fi
-  [[ -z "$FILTER" || "$1" == *"$FILTER"* ]]
+  return 0
 }
 
 should_run() {
@@ -3900,6 +3917,60 @@ test_install_sh_no_banner_dry_run() {
   pass "$name"
 }
 
+test_group_and_shard_together_are_refused() {
+  # Behavior: --group and --shard cannot be combined, because a shard's positions count every case whichever
+  #   group it is in (CC-713); the suite says so and runs or lists nothing.
+  # Steps:
+  #   1. Run this suite with --group core --shard 1/3 --list.
+  #   2. Assert exit 2, the error names both flags, and no case name is printed.
+  local name="meta/group-and-shard-together-are-refused"
+  should_run "$name" || return 0
+  local out status=0
+  out="$(bash "$REPO_ROOT/tests/shell/test-install.sh" --group core --shard 1/3 --list 2>&1)" || status=$?
+  if [[ "$status" -eq 2 && "$out" == *"--group and --shard cannot be combined"* \
+        && "$(grep -c . <<<"$out")" -eq 1 ]]; then
+    pass "$name"
+  else
+    fail "$name" "status=$status out=${out:0:300}"
+  fi
+}
+
+test_shards_cover_every_case_once() {
+  # Behavior: the three shard entry points the full runner registers (CC-713) run every case of this suite
+  #   exactly once between them, so a shard cannot skip or repeat another's cases unnoticed.
+  # Steps:
+  #   1. List the cases of this suite, and of each of tests/shell/test-install-shard-{1,2,3}.sh.
+  #   2. Assert each shard lists at least one case, the sizes differ by at most one, no case is listed
+  #      twice, together they list exactly the suite's cases, and with --filter guards each shard lists
+  #      exactly its own cases that match.
+  local name="meta/shards-cover-every-case-once"
+  should_run "$name" || return 0
+  local all shards n out bad=""
+  all="$(bash "$REPO_ROOT/tests/shell/test-install.sh" --list 2>/dev/null | LC_ALL=C sort)"
+  shards=""
+  for n in 1 2 3; do
+    out="$(bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null)"
+    [[ -n "$out" ]] || bad+=" shard-$n-lists-nothing"
+    shards+="$out"$'\n'
+  done
+  # Sizes differ by at most one, as round-robin by position gives.
+  local sizes min max
+  sizes="$(for n in 1 2 3; do bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null | grep -c . || true; done)"
+  min="$(sort -n <<<"$sizes" | head -1)"; max="$(sort -n <<<"$sizes" | tail -1)"
+  (( max - min <= 1 )) || bad+=" uneven:$(tr '\n' '/' <<<"$sizes")"
+  # A filter does not move a case to another shard: each shard lists exactly its own cases that match.
+  local want got
+  for n in 1 2 3; do
+    want="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null || true; } | { grep guards || true; })"
+    got="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --filter guards --list 2>/dev/null || true; } | { grep -v '^$' || true; })"
+    [[ "$got" == "$want" ]] || bad+=" shard-$n-filter-moved-cases"
+  done
+  shards="$(grep -v '^$' <<<"$shards" | LC_ALL=C sort)"
+  [[ -z "$(uniq -d <<<"$shards")" ]] || bad+=" repeated:$(uniq -d <<<"$shards" | head -3 | tr '\n' ' ')"
+  [[ -n "$all" && "$(uniq <<<"$shards")" == "$all" ]] || bad+=" union-differs:$({ diff <(uniq <<<"$shards") <(printf '%s\n' "$all") || true; } | head -4 | tr '\n' ' ')"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 test_filter_no_match_exits_nonzero() {
   # Verifies --filter with a pattern that matches no cases exits nonzero
   # and emits a diagnostic rather than silently reporting 0 passed.
@@ -3931,6 +4002,8 @@ test_install_sh_jq_missing_exits_early
 test_install_sh_copy_fallback_banner
 test_install_sh_no_banner_dry_run
 test_filter_no_match_exits_nonzero
+test_group_and_shard_together_are_refused
+test_shards_cover_every_case_once
 test_install_manifest_atomic
 
 test_install_share_asset_installed() {
