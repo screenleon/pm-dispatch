@@ -97,6 +97,8 @@ done < <(cd "$repo_root" && find tests/shell -maxdepth 1 -type f -name 'test-*.s
 
 # A registered suite the runner cannot execute (CC-709). In a git checkout the index mode is the record,
 # since a Windows checkout does not keep the executable bit on disk; elsewhere the file's own bit is.
+# The script that shard entry points exec (tests/shell/<suite>.sh for <suite>-shard-<N>) is checked too,
+# since a shard that cannot exec it fails only when it runs.
 in_git=0
 git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=1
 while IFS=$'\t' read -r name path; do
@@ -108,7 +110,73 @@ while IFS=$'\t' read -r name path; do
   elif [[ ! -x "$repo_root/$path" ]]; then
     fail "registered suite is not executable (chmod +x $path): $name"
   fi
+done < <(
+  cat "$paths"
+  declare -A shared_scripts=()
+  while IFS=$'\t' read -r _ path; do
+    [[ "$path" =~ ^tests/shell/([A-Za-z0-9._-]+)-shard-[1-9][0-9]*\.sh$ ]] && shared_scripts["${BASH_REMATCH[1]}"]=1
+  done < "$paths"
+  for base in "${!shared_scripts[@]}"; do printf '%s\t%s\n' "$base" "tests/shell/$base.sh"; done | LC_ALL=C sort
+)
+
+# A shard entry point (tests/shell/<suite>-shard-<N>.sh) must run its own shard: its --shard value names
+# index N, every shard of one suite names the same total, and the registered shards are exactly 1 to that
+# total (CC-713). A shard that ran another shard's cases would leave its own untested, including any
+# coverage case that happens to sit in it, so the check lives here, outside every shard. An entry point
+# must be a regular file directly under tests/shell/ (not a link, which could point at a FIFO and hang the
+# read) holding exactly two lines: `#!/usr/bin/env bash` (another interpreter line could run nothing and
+# exit 0, as `#!/bin/bash -n` does) and `exec "<dir of $0>/<suite>.sh" --shard N/M "$@"`, where <suite>.sh is
+# the suite the entry point's name says it shards. Any other shape fails,
+# so a comment or a second command cannot hide what the entry point really runs.
+declare -A shard_total=() shard_seen=() shard_count=()
+# The script is named relative to the entry point's own directory, in one of the two spellings in use.
+# shellcheck disable=SC2016  # a regex: $ and the quotes are matched literally, nothing expands
+shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/([A-Za-z0-9._-]+\.sh)" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
+# The suite name is an array key below, so it is limited to plain characters first, and keys stay out of
+# arithmetic: Bash before 5.2 evaluates a key again there and would run a $(...) in it.
+while IFS=$'\t' read -r name path; do
+  [[ "$path" == *-shard-* ]] || continue
+  if [[ ! "$path" =~ ^tests/shell/([A-Za-z0-9._-]+)-shard-([1-9][0-9]*)\.sh$ ]]; then
+    fail "shard entry point path must be tests/shell/<suite>-shard-<N>.sh, <suite> in [A-Za-z0-9._-] and N without leading zeros: $name ($path)"; continue
+  fi
+  base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
+  file="$repo_root/$path"
+  if [[ -L "$file" || ! -f "$file" ]]; then
+    fail "shard entry point is not a regular file: $name ($path)"; continue
+  fi
+  lines=()
+  while IFS= read -r line || [[ -n "$line" ]]; do lines+=("${line%$'\r'}"); done < "$file"
+  if [[ "${#lines[@]}" -ne 2 || "${lines[0]}" != '#!/usr/bin/env bash' || ! "${lines[1]}" =~ $shard_exec_re ]]; then
+    fail "shard entry point must be the line #!/usr/bin/env bash and one line exec \"<script>\" --shard N/M \"\$@\": $name ($path)"; continue
+  fi
+  target="${BASH_REMATCH[2]}"; spec_index="${BASH_REMATCH[3]}"; spec_total="${BASH_REMATCH[4]}"
+  if [[ "$target" != "$base.sh" ]]; then
+    fail "shard entry point runs $target instead of $base.sh: $name ($path)"
+  fi
+  if [[ "$spec_index" != "$index" ]]; then
+    fail "shard entry point runs shard ${spec_index}/${spec_total} instead of ${index}/${spec_total}: $name ($path)"
+  fi
+  if [[ -n "${shard_total[$base]:-}" && "${shard_total[$base]}" != "$spec_total" ]]; then
+    fail "shard entry points of $base disagree on the shard total (${shard_total[$base]} and ${spec_total}): $name"
+  fi
+  shard_total[$base]="$spec_total"
+  if [[ " ${shard_seen[$base]:-} " == *" $index "* ]]; then
+    fail "shard $index of $base is registered twice: $name"
+  fi
+  shard_seen[$base]+=" $index"
+  count="${shard_count[$base]:-0}"; shard_count[$base]=$((count + 1))
 done < "$paths"
+for base in "${!shard_total[@]}"; do
+  total="${shard_total[$base]}"; count="${shard_count[$base]}"
+  shared="$repo_root/tests/shell/$base.sh"
+  [[ -f "$shared" && ! -L "$shared" ]] || fail "shared script of the shards is missing or not a regular file: $base (tests/shell/$base.sh)"
+  # Count up to the number of registered shards, never to the total or an index, and compare as text, so a
+  # huge number is neither expanded into a list nor wrapped by 64-bit arithmetic.
+  want=""; for ((index = 1; index <= count; index++)); do want+="$index "; done
+  got="$(tr ' ' '\n' <<<"${shard_seen[$base]}" | grep -v '^$' | sort -n | tr '\n' ' ')"
+  [[ "$total" == "$count" && "$got" == "$want" ]] \
+    || fail "registered shards of $base are ${got% } but --shard names a total of $total"
+done
 
 # A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode
 # never see it (CC-709). Cases skip with skip, skip_platform or a th_require_* probe; a whole-suite skip

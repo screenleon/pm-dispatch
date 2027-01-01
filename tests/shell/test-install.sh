@@ -3941,8 +3941,9 @@ test_shards_cover_every_case_once() {
   # Steps:
   #   1. List the cases of this suite, and of each of tests/shell/test-install-shard-{1,2,3}.sh.
   #   2. Assert each shard lists at least one case, the sizes differ by at most one, no case is listed
-  #      twice, together they list exactly the suite's cases, and with --filter guards each shard lists
-  #      exactly its own cases that match.
+  #      twice, together they list exactly the suite's cases, and with --filter guards each shard exits 0
+  #      and lists exactly its own cases that match. That the entry points run their own shard at all is
+  #      checked outside every shard, by tools/lint/lint-test-suite-registry.sh.
   local name="meta/shards-cover-every-case-once"
   should_run "$name" || return 0
   local all shards n out bad=""
@@ -3962,7 +3963,10 @@ test_shards_cover_every_case_once() {
   local want got
   for n in 1 2 3; do
     want="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --list 2>/dev/null || true; } | { grep guards || true; })"
-    got="$({ bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --filter guards --list 2>/dev/null || true; } | { grep -v '^$' || true; })"
+    local rc=0
+    got="$(bash "$REPO_ROOT/tests/shell/test-install-shard-$n.sh" --filter guards --list 2>/dev/null)" || rc=$?
+    got="$(grep -v '^$' <<<"$got" || true)"
+    [[ "$rc" -eq 0 ]] || bad+=" shard-$n-filter-list-exit=$rc"
     [[ "$got" == "$want" ]] || bad+=" shard-$n-filter-moved-cases"
   done
   shards="$(grep -v '^$' <<<"$shards" | LC_ALL=C sort)"
