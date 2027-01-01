@@ -401,7 +401,9 @@ write_suite_results() {
 }
 
 # suite_alias_names <name>: the suites a --suite or --skip name stands for. test-install, the suite's name
-# before it was split (CC-713), stands for its three shards; any other name stands for itself.
+# before it was split (CC-713), stands for its three shards; any other name stands for itself. Only the exact
+# name test-install is expanded; any other value is used as one key, so a value holding a space or a newline
+# is never split into several names.
 suite_alias_names() {
   case "$1" in
     test-install) printf '%s\n' test-install-shard-1 test-install-shard-2 test-install-shard-3 ;;
@@ -417,7 +419,11 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --suite requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      while IFS= read -r _alias_name; do SUITE_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
+      if [[ "$2" == test-install ]]; then
+        while IFS= read -r _alias_name; do SUITE_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
+      else
+        SUITE_REQUESTED["$2"]=1
+      fi
       SUITE_FILTER=1
       shift 2
       ;;
@@ -427,7 +433,11 @@ while [[ $# -gt 0 ]]; do
         printf 'error: --skip requires a non-empty suite name (got: %q)\n' "${2:-}" >&2
         exit 2
       fi
-      while IFS= read -r _alias_name; do SKIP_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
+      if [[ "$2" == test-install ]]; then
+        while IFS= read -r _alias_name; do SKIP_REQUESTED["$_alias_name"]=1; done < <(suite_alias_names "$2")
+      else
+        SKIP_REQUESTED["$2"]=1
+      fi
       shift 2
       ;;
     --list)

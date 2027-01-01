@@ -110,6 +110,34 @@ while IFS=$'\t' read -r name path; do
   fi
 done < "$paths"
 
+# A shard entry point (tests/shell/<suite>-shard-<N>.sh) must run its own shard: its --shard value names
+# index N, every shard of one suite names the same total, and the registered shards are exactly 1 to that
+# total (CC-713). A shard that ran another shard's cases would leave its own untested, including any
+# coverage case that happens to sit in it, so the check lives here, outside every shard.
+declare -A shard_total=() shard_seen=()
+while IFS=$'\t' read -r name path; do
+  [[ "$path" =~ ^(.*)-shard-([1-9][0-9]*)\.sh$ ]] || continue
+  base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
+  spec="$(grep -oE -- '--shard [0-9]+/[0-9]+' "$repo_root/$path" 2>/dev/null | head -1 || true)"
+  spec="${spec#--shard }"
+  if [[ -z "$spec" ]]; then
+    fail "shard entry point passes no --shard N/M: $name ($path)"; continue
+  fi
+  if [[ "${spec%/*}" != "$index" ]]; then
+    fail "shard entry point runs shard ${spec} instead of ${index}/${spec#*/}: $name ($path)"
+  fi
+  if [[ -n "${shard_total[$base]:-}" && "${shard_total[$base]}" != "${spec#*/}" ]]; then
+    fail "shard entry points of ${base##*/} disagree on the shard total (${shard_total[$base]} and ${spec#*/}): $name"
+  fi
+  shard_total[$base]="${spec#*/}"
+  shard_seen[$base]+=" $index"
+done < "$paths"
+for base in "${!shard_total[@]}"; do
+  want="$(seq 1 "${shard_total[$base]}" | tr '\n' ' ')"
+  got="$(tr ' ' '\n' <<<"${shard_seen[$base]}" | grep -v '^$' | sort -n | tr '\n' ' ')"
+  [[ "$got" == "$want" ]] || fail "registered shards of ${base##*/} are ${got% } but --shard names a total of ${shard_total[$base]}"
+done
+
 # A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode
 # never see it (CC-709). Cases skip with skip, skip_platform or a th_require_* probe; a whole-suite skip
 # before any case runs carries the marker "# suite-level skip" on its line.

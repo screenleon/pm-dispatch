@@ -291,8 +291,62 @@ test_unknown_ci_exemption_fails() {
   if [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: CI suite exemption names no registered suite: test-missing'; then pass "$name"; else fail "$name" "status=$status output=$output"; fi
 }
 
+# _shard_fixture <root> <spec for shard 1> <spec for shard 2>: register test-beta-shard-1 and -2, each an
+# entry point that passes the given --shard value to tests/shell/test-beta.sh (excluded), all run by CI.
+_shard_fixture() {
+  local root="$1" n spec
+  make_fixture "$root"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$root/tests/shell/test-beta.sh"
+  printf '%s\t%s\n' 'tests/shell/test-beta.sh' 'shared cases for the shards' >> "$root/tests/test-suite-exclusions.tsv"
+  for n in 1 2; do
+    spec="$2"; [[ "$n" == 2 ]] && spec="$3"
+    printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/test-beta.sh" --shard %s "$@"\n' "$spec" > "$root/tests/shell/test-beta-shard-$n.sh"
+    chmod +x "$root/tests/shell/test-beta-shard-$n.sh"
+    printf 'run: bash tests/shell/test-beta-shard-%s.sh\n' "$n" >> "$root/.github/workflows/lint.yml"
+  done
+  cat > "$root/tests/lib/test-suite-runner.sh" <<'EOF'
+SUITE_NAMES=(
+  test-alpha
+  test-beta-shard-1
+  test-beta-shard-2
+)
+declare -A SUITE_PATHS=(
+  [test-alpha]="tests/shell/test-alpha.sh"
+  [test-beta-shard-1]="tests/shell/test-beta-shard-1.sh"
+  [test-beta-shard-2]="tests/shell/test-beta-shard-2.sh"
+)
+EOF
+}
+
+# Behavior: shard entry points that each run their own shard pass; one that runs another shard's cases,
+# disagrees on the total, or leaves a shard unregistered fails (CC-713). A shard running the wrong cases
+# leaves its own untested, including any coverage case inside it, so the lint checks it from outside.
+# Steps: a fixture with test-beta-shard-1 and -2; pass with 1/2 and 2/2; fail with 1/2 and 1/2, with 1/2
+# and 2/3, and with 1/3 and 2/3 (shard 3 not registered); each failure names the problem.
+test_shard_entry_points_run_their_own_shard() {
+  local name="lint-test-suite-registry/shard-entry-points-run-their-own-shard" root output status bad=""
+  should_run "$name" || return 0
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -eq 0 ]] || bad+=" [ok: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: shard entry point runs shard 1/2 instead of 2/2: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
+    || bad+=" [wrong index: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/3
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: shard entry points of test-beta disagree on the shard total (2 and 3): test-beta-shard-2' \
+    || bad+=" [totals: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/3 2/3
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 3' \
+    || bad+=" [missing shard: status=$status output=$output]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 test_real_registry_passes
 test_non_executable_suite_fails
+test_shard_entry_points_run_their_own_shard
 test_non_executable_suite_in_git_fails
 test_hand_written_skip_fails
 test_unregistered_test_file_fails
