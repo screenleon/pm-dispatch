@@ -115,12 +115,13 @@ done < "$paths"
 # total (CC-713). A shard that ran another shard's cases would leave its own untested, including any
 # coverage case that happens to sit in it, so the check lives here, outside every shard. An entry point
 # must be a regular file directly under tests/shell/ (not a link, which could point at a FIFO and hang the
-# read) holding exactly two lines: a shebang and `exec "<dir of $0>/<script>.sh" --shard N/M "$@"`. Any other shape fails,
+# read) holding exactly two lines: a shebang and `exec "<dir of $0>/<suite>.sh" --shard N/M "$@"`, where <suite>.sh is
+# the suite the entry point's name says it shards. Any other shape fails,
 # so a comment or a second command cannot hide what the entry point really runs.
 declare -A shard_total=() shard_seen=() shard_count=()
 # The script is named relative to the entry point's own directory, in one of the two spellings in use.
 # shellcheck disable=SC2016  # a regex: $ and the quotes are matched literally, nothing expands
-shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/[A-Za-z0-9._-]+\.sh" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
+shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/([A-Za-z0-9._-]+\.sh)" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
 while IFS=$'\t' read -r name path; do
   [[ "$path" =~ ^tests/shell/([^/]+)-shard-([1-9][0-9]*)\.sh$ ]] || continue
   base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
@@ -133,7 +134,10 @@ while IFS=$'\t' read -r name path; do
   if [[ "${#lines[@]}" -ne 2 || "${lines[0]}" != '#!'* || ! "${lines[1]}" =~ $shard_exec_re ]]; then
     fail "shard entry point must be a shebang and one line exec \"<script>\" --shard N/M \"\$@\": $name ($path)"; continue
   fi
-  spec_index="${BASH_REMATCH[2]}"; spec_total="${BASH_REMATCH[3]}"
+  target="${BASH_REMATCH[2]}"; spec_index="${BASH_REMATCH[3]}"; spec_total="${BASH_REMATCH[4]}"
+  if [[ "$target" != "$base.sh" ]]; then
+    fail "shard entry point runs $target instead of $base.sh: $name ($path)"
+  fi
   if [[ "$spec_index" != "$index" ]]; then
     fail "shard entry point runs shard ${spec_index}/${spec_total} instead of ${index}/${spec_total}: $name ($path)"
   fi
