@@ -323,8 +323,9 @@ EOF
 # disagrees on the total, or leaves a shard unregistered fails (CC-713). A shard running the wrong cases
 # leaves its own untested, including any coverage case inside it, so the lint checks it from outside.
 # Steps: a fixture with test-beta-shard-1 and -2; pass with 1/2 and 2/2; fail with 1/2 and 1/2, with 1/2
-# and 2/3, with 1/3 and 2/3 (shard 3 not registered), and with 1/2 and 1/2 where shard 2 also carries a
-# comment naming --shard 2/2 (comments do not count); each failure names the problem.
+# and 2/3, with 1/3 and 2/3 (shard 3 not registered), with a comment line or a trailing comment naming
+# --shard 2/2 (any shape but a shebang and one exec line fails), with a total of 1000000000 (fails at once,
+# within 20 s), and, where links can be made, with shard 2 a link; each failure names the problem.
 test_shard_entry_points_run_their_own_shard() {
   local name="lint-test-suite-registry/shard-entry-points-run-their-own-shard" root output status bad=""
   should_run "$name" || return 0
@@ -343,11 +344,29 @@ test_shard_entry_points_run_their_own_shard() {
   output="$(run_linter "$root")"; status=$?
   [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 3' \
     || bad+=" [missing shard: status=$status output=$output]"
+  local shape='lint-test-suite-registry: shard entry point must be a shebang and one line exec "<script>" --shard N/M "$@": test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)'
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
   sed -i '2i # runs --shard 2/2' "$root/tests/shell/test-beta-shard-2.sh"
   output="$(run_linter "$root")"; status=$?
-  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: shard entry point runs shard 1/2 instead of 2/2: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
-    || bad+=" [comment hides the command: status=$status output=$output]"
+  [[ "$status" -ne 0 ]] && has_output_line "$output" "$shape" || bad+=" [comment line: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
+  sed -i '2i set -e # --shard 2/2' "$root/tests/shell/test-beta-shard-2.sh"
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" "$shape" || bad+=" [trailing comment: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/1000000000 2/1000000000
+  output="$(timeout 20 bash "$LINTER" --repo-root "$root" 2>&1)"; status=$?
+  [[ "$status" -ne 0 && "$status" -ne 124 ]] \
+    && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 1000000000' \
+    || bad+=" [huge total: status=$status output=${output:0:200}]"
+  if ln -s /dev/null "$tmp_root/probe-link" 2>/dev/null && [[ -L "$tmp_root/probe-link" ]]; then
+    root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 2/2
+    mv "$root/tests/shell/test-beta-shard-2.sh" "$root/tests/shell/real-shard-2"
+    ln -s real-shard-2 "$root/tests/shell/test-beta-shard-2.sh"
+    output="$(timeout 20 bash "$LINTER" --repo-root "$root" 2>&1)"; status=$?
+    [[ "$status" -ne 0 && "$status" -ne 124 ]] \
+      && has_output_line "$output" 'lint-test-suite-registry: shard entry point is not a regular file: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
+      || bad+=" [link: status=$status output=${output:0:200}]"
+  fi
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 

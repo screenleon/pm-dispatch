@@ -113,30 +113,51 @@ done < "$paths"
 # A shard entry point (tests/shell/<suite>-shard-<N>.sh) must run its own shard: its --shard value names
 # index N, every shard of one suite names the same total, and the registered shards are exactly 1 to that
 # total (CC-713). A shard that ran another shard's cases would leave its own untested, including any
-# coverage case that happens to sit in it, so the check lives here, outside every shard.
-declare -A shard_total=() shard_seen=()
+# coverage case that happens to sit in it, so the check lives here, outside every shard. An entry point
+# must be a regular file directly under tests/shell/ (not a link, which could point at a FIFO and hang the
+# read) holding exactly two lines: a shebang and `exec "<dir of $0>/<script>.sh" --shard N/M "$@"`. Any other shape fails,
+# so a comment or a second command cannot hide what the entry point really runs.
+declare -A shard_total=() shard_seen=() shard_count=()
+# The script is named relative to the entry point's own directory, in one of the two spellings in use.
+shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/[A-Za-z0-9._-]+\.sh" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
 while IFS=$'\t' read -r name path; do
-  [[ "$path" =~ ^(.*)-shard-([1-9][0-9]*)\.sh$ ]] || continue
+  [[ "$path" =~ ^tests/shell/([^/]+)-shard-([1-9][0-9]*)\.sh$ ]] || continue
   base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
-  # Comment lines do not count: a comment naming the right shard must not hide a wrong command.
-  spec="$({ grep -vE '^[[:space:]]*#' "$repo_root/$path" 2>/dev/null || true; } | { grep -oE -- '--shard [0-9]+/[0-9]+' || true; } | head -1)"
-  spec="${spec#--shard }"
-  if [[ -z "$spec" ]]; then
-    fail "shard entry point passes no --shard N/M: $name ($path)"; continue
+  file="$repo_root/$path"
+  if [[ -L "$file" || ! -f "$file" ]]; then
+    fail "shard entry point is not a regular file: $name ($path)"; continue
   fi
-  if [[ "${spec%/*}" != "$index" ]]; then
-    fail "shard entry point runs shard ${spec} instead of ${index}/${spec#*/}: $name ($path)"
+  lines=()
+  while IFS= read -r line || [[ -n "$line" ]]; do lines+=("${line%$'\r'}"); done < "$file"
+  if [[ "${#lines[@]}" -ne 2 || "${lines[0]}" != '#!'* || ! "${lines[1]}" =~ $shard_exec_re ]]; then
+    fail "shard entry point must be a shebang and one line exec \"<script>\" --shard N/M \"\$@\": $name ($path)"; continue
   fi
-  if [[ -n "${shard_total[$base]:-}" && "${shard_total[$base]}" != "${spec#*/}" ]]; then
-    fail "shard entry points of ${base##*/} disagree on the shard total (${shard_total[$base]} and ${spec#*/}): $name"
+  spec_index="${BASH_REMATCH[2]}"; spec_total="${BASH_REMATCH[3]}"
+  if [[ "$spec_index" != "$index" ]]; then
+    fail "shard entry point runs shard ${spec_index}/${spec_total} instead of ${index}/${spec_total}: $name ($path)"
   fi
-  shard_total[$base]="${spec#*/}"
+  if [[ -n "${shard_total[$base]:-}" && "${shard_total[$base]}" != "$spec_total" ]]; then
+    fail "shard entry points of $base disagree on the shard total (${shard_total[$base]} and ${spec_total}): $name"
+  fi
+  shard_total[$base]="$spec_total"
+  if [[ " ${shard_seen[$base]:-} " == *" $index "* ]]; then
+    fail "shard $index of $base is registered twice: $name"
+  fi
   shard_seen[$base]+=" $index"
+  shard_count[$base]=$(( ${shard_count[$base]:-0} + 1 ))
 done < "$paths"
 for base in "${!shard_total[@]}"; do
-  want="$(seq 1 "${shard_total[$base]}" | tr '\n' ' ')"
+  total="${shard_total[$base]}"
+  # Compare counts first, so a huge total fails at once instead of being expanded into a list.
+  ok=1
+  if [[ "${#total}" -gt 4 || "${shard_count[$base]}" -ne "$total" ]]; then
+    ok=0
+  else
+    read -ra seen_indexes <<<"${shard_seen[$base]}"
+    for index in "${seen_indexes[@]}"; do (( index >= 1 && index <= total )) || ok=0; done
+  fi
   got="$(tr ' ' '\n' <<<"${shard_seen[$base]}" | grep -v '^$' | sort -n | tr '\n' ' ')"
-  [[ "$got" == "$want" ]] || fail "registered shards of ${base##*/} are ${got% } but --shard names a total of ${shard_total[$base]}"
+  [[ "$ok" -eq 1 ]] || fail "registered shards of $base are ${got% } but --shard names a total of $total"
 done
 
 # A SKIP line a suite prints itself is not counted by the harness, so the runner and the strict CI mode
