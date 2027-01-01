@@ -118,7 +118,8 @@ declare -A shard_total=() shard_seen=()
 while IFS=$'\t' read -r name path; do
   [[ "$path" =~ ^(.*)-shard-([1-9][0-9]*)\.sh$ ]] || continue
   base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
-  spec="$(grep -oE -- '--shard [0-9]+/[0-9]+' "$repo_root/$path" 2>/dev/null | head -1 || true)"
+  # Comment lines do not count: a comment naming the right shard must not hide a wrong command.
+  spec="$({ grep -vE '^[[:space:]]*#' "$repo_root/$path" 2>/dev/null || true; } | { grep -oE -- '--shard [0-9]+/[0-9]+' || true; } | head -1)"
   spec="${spec#--shard }"
   if [[ -z "$spec" ]]; then
     fail "shard entry point passes no --shard N/M: $name ($path)"; continue

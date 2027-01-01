@@ -323,7 +323,8 @@ EOF
 # disagrees on the total, or leaves a shard unregistered fails (CC-713). A shard running the wrong cases
 # leaves its own untested, including any coverage case inside it, so the lint checks it from outside.
 # Steps: a fixture with test-beta-shard-1 and -2; pass with 1/2 and 2/2; fail with 1/2 and 1/2, with 1/2
-# and 2/3, and with 1/3 and 2/3 (shard 3 not registered); each failure names the problem.
+# and 2/3, with 1/3 and 2/3 (shard 3 not registered), and with 1/2 and 1/2 where shard 2 also carries a
+# comment naming --shard 2/2 (comments do not count); each failure names the problem.
 test_shard_entry_points_run_their_own_shard() {
   local name="lint-test-suite-registry/shard-entry-points-run-their-own-shard" root output status bad=""
   should_run "$name" || return 0
@@ -342,6 +343,11 @@ test_shard_entry_points_run_their_own_shard() {
   output="$(run_linter "$root")"; status=$?
   [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 3' \
     || bad+=" [missing shard: status=$status output=$output]"
+  root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
+  sed -i '2i # runs --shard 2/2' "$root/tests/shell/test-beta-shard-2.sh"
+  output="$(run_linter "$root")"; status=$?
+  [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: shard entry point runs shard 1/2 instead of 2/2: test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)' \
+    || bad+=" [comment hides the command: status=$status output=$output]"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
