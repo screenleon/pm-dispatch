@@ -114,7 +114,7 @@ done < <(
   cat "$paths"
   declare -A shared_scripts=()
   while IFS=$'\t' read -r _ path; do
-    [[ "$path" =~ ^tests/shell/([^/]+)-shard-[1-9][0-9]*\.sh$ ]] && shared_scripts["${BASH_REMATCH[1]}"]=1
+    [[ "$path" =~ ^tests/shell/([A-Za-z0-9._-]+)-shard-[1-9][0-9]*\.sh$ ]] && shared_scripts["${BASH_REMATCH[1]}"]=1
   done < "$paths"
   for base in "${!shared_scripts[@]}"; do printf '%s\t%s\n' "$base" "tests/shell/$base.sh"; done | LC_ALL=C sort
 )
@@ -132,8 +132,13 @@ declare -A shard_total=() shard_seen=() shard_count=()
 # The script is named relative to the entry point's own directory, in one of the two spellings in use.
 # shellcheck disable=SC2016  # a regex: $ and the quotes are matched literally, nothing expands
 shard_exec_re='^exec "\$\((cd "\$\(dirname "\$0"\)" && pwd|dirname "\$0")\)/([A-Za-z0-9._-]+\.sh)" --shard ([1-9][0-9]*)/([1-9][0-9]*) "\$@"$'
+# The suite name is an array key below, so it is limited to plain characters first, and keys stay out of
+# arithmetic: Bash before 5.2 evaluates a key again there and would run a $(...) in it.
 while IFS=$'\t' read -r name path; do
-  [[ "$path" =~ ^tests/shell/([^/]+)-shard-([1-9][0-9]*)\.sh$ ]] || continue
+  [[ "$path" == *-shard-* ]] || continue
+  if [[ ! "$path" =~ ^tests/shell/([A-Za-z0-9._-]+)-shard-([1-9][0-9]*)\.sh$ ]]; then
+    fail "shard entry point path must be tests/shell/<suite>-shard-<N>.sh, <suite> in [A-Za-z0-9._-] and N without leading zeros: $name ($path)"; continue
+  fi
   base="${BASH_REMATCH[1]}"; index="${BASH_REMATCH[2]}"
   file="$repo_root/$path"
   if [[ -L "$file" || ! -f "$file" ]]; then
@@ -159,17 +164,17 @@ while IFS=$'\t' read -r name path; do
     fail "shard $index of $base is registered twice: $name"
   fi
   shard_seen[$base]+=" $index"
-  shard_count[$base]=$(( ${shard_count[$base]:-0} + 1 ))
+  count="${shard_count[$base]:-0}"; shard_count[$base]=$((count + 1))
 done < "$paths"
 for base in "${!shard_total[@]}"; do
-  total="${shard_total[$base]}"
+  total="${shard_total[$base]}"; count="${shard_count[$base]}"
   shared="$repo_root/tests/shell/$base.sh"
   [[ -f "$shared" && ! -L "$shared" ]] || fail "shared script of the shards is missing or not a regular file: $base (tests/shell/$base.sh)"
   # Count up to the number of registered shards, never to the total or an index, and compare as text, so a
   # huge number is neither expanded into a list nor wrapped by 64-bit arithmetic.
-  want=""; for ((index = 1; index <= shard_count[$base]; index++)); do want+="$index "; done
+  want=""; for ((index = 1; index <= count; index++)); do want+="$index "; done
   got="$(tr ' ' '\n' <<<"${shard_seen[$base]}" | grep -v '^$' | sort -n | tr '\n' ' ')"
-  [[ "$total" == "${shard_count[$base]}" && "$got" == "$want" ]] \
+  [[ "$total" == "$count" && "$got" == "$want" ]] \
     || fail "registered shards of $base are ${got% } but --shard names a total of $total"
 done
 
