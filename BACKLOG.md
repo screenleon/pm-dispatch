@@ -2546,6 +2546,13 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **第 16 步已做（2026-12-31，`query` 只讀片段需要的文字）**：原生 Windows 的新量測（i7-1065G7、Git Bash、單機 5 次）：Claude hook 實際走的 `prompt-scan --defer-event --no-refresh` 中位數 1,235 ms，其中 `query` 912 ms，是最大的一段。原因：全文語句把整個 chunk（最多 2,000 字）送回 bash，但只用前 80 字當片段；bash 從管線一次讀一個位元組，8 個詞約 160 列、約 150 KB，在原生 Windows 每個位元組都是一次慢的 read。現在 SQL 只送前 100 字，並先把 Tab 換成空白。Linux 上同一個查詢：輸出 151,160 → 23,559 位元組，collect 69 → 25 ms；原生 Windows 待實測。**行為改變（修正）**：chunk 任何位置有 Tab 時，舊程式把該列切錯欄，分數的 bm25 變 0、line_end 退回起始行、片段停在 Tab 前；現在三者都正確。對本 repo 的索引以 7 組詞、三種 domain 比對 1,776 列，只有含 Tab 的 chunk 那列不同（`gate-policy.sh:61`：bm25 0 → 735，line_end 61 → 80）。原本釘住舊行為的案例改為 `case_batch_fts_text_is_a_short_prefix_without_tabs`。
 
+
+**第 17 步已做（2027-01-02，索引刷新的 setup、scan、stats）**：第 5 步留下的三段（原生 Windows 各約 270 毫秒）。一、setup：`.gitignore` 已經涵蓋 `.pm-dispatch/ctx` 時（第一次建索引後就會如此），`_ctx_ensure_gitignore` 在檢查連結數的 `stat` 與 `git check-ignore` 之前就返回，因為不需要寫入；`dirname` 改成參數展開；目錄已存在就不跑 `mkdir`。已經涵蓋的硬連結 `.gitignore` 從此不再印警告（反正不會寫入）。二、scan：`.pm-dispatch/ctx/ignore` 沒有模式時，`git ls-files` 的輸出改由一個 `awk` 過濾，取代逐位元組讀管線的 bash 迴圈；root 走環境變數、`LC_ALL=C` 逐位元組比對；有模式時仍走原本的迴圈。三、stats：`_ctx_stat_style` 改成 `_ctx_stat_style_init`，在呼叫端的 shell 設定快取，不再經 `$(...)` 在子殼層裡遺失。
+- 等價性：scan 的輸出與 main 逐位元組相同（本 repo 551 個路徑；巢狀的 node_modules、vendor、.cache、.pm-dispatch，近似名稱，被 git 加引號的名稱，root 含反斜線，`core.quotePath=false` 下的非 UTF-8 位元組）。
+- 量測（雲端 Linux，git 經過一層包裝，每次 git 呼叫較慢）：空刷新暖 p50 約 252 → 180 毫秒（交錯兩輪）；setup 46 → 3、scan 71 → 47 毫秒。原生 Windows 待量。
+- 測試：`test-context-index-plan.sh` 兩個新案例（已涵蓋的樹刷新時不跑 dirname、mkdir、git check-ignore 與連結數 stat；awk 掃描與模式迴圈留下相同路徑）；四種變異（拿掉涵蓋捷徑、一律 mkdir、awk 不排除 vendor、awk 漏掉 jsx）都會失敗；mawk 下 19 項全過。
+- 沒做：`_ctx_db_init` 與讀已存列的兩個 `sqlite3` 合併（pragma 會輸出、錯誤語意不同，原生 sqlite3 也不能在腳本裡讀 `/tmp` 路徑）；write 階段（約 160 毫秒）的 fts5 探測兩個 `sqlite3`。
+
 **沒做/代價**：每則提示都啟動一個背景工作者並雜湊全部候選檔案（沒有去抖，也沒有用 `git status` 指紋跳過：前者把過期期從一則提示拉長成一段時間，後者是否等價於內容判準未驗證）；沒有改用 `mkdir_lock`（它的擁有者 PID 是馬上結束的 hook，會被誤判為死亡）；沒有 `setsid`（原生 Windows 沒有）；工作者單次索引超過 3 分鐘會讓下一則提示接管而出現兩個並行工作者（資料安全，只是重複工作）；工作者收尾時「讀擁有者再刪鎖」兩步之間若剛好被接管，舊工作者可能刪掉新鎖（risk 審查，靜態推演，需要單次索引超過 3 分鐘；影響只是衍生快取的協調，下一則提示會重新建立鎖）；不可寫入 `.pm-dispatch/ctx` 時不刷新也沒有訊息；以字串「left for the next run」判斷是否還有剩（沒有機器可讀訊號）；宿主拆背景行程時工作者被打斷、下一則重來；初次建索引的總時間比同步更長（背景與前景共用 CPU），第一批之前沒有任何提示；同時兩則提示的單一建置者只用替身驗證，沒有在真實並行下量；回報者的機器沒量。
 
 ## CC-691 — pr-gate 在 reviewers 結束後的收尾階段太久 🔵 active
