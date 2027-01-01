@@ -158,6 +158,12 @@ _ctx_ensure_gitignore() {
     printf 'context index: .gitignore is not a regular file; skipping auto-patch\n' >&2
     return 0
   fi
+  # Already covered by the file itself (the usual case once an index has run here): nothing to write, so
+  # neither the link count nor git needs asking. artifact_gitignore_covers is pure bash; the `stat` and
+  # the `git check-ignore` below are a process each on every refresh (CC-690).
+  if [[ -f "$gitignore" ]] && artifact_gitignore_covers "$gitignore" "$PM_CTX_LEAF"; then
+    return 0
+  fi
   if [[ -f "$gitignore" ]]; then
     local nlink
     nlink="$(stat -c '%h' "$gitignore" 2>/dev/null || stat -f '%l' "$gitignore" 2>/dev/null || printf '1')"
@@ -469,7 +475,7 @@ _ctx_file_sha1() {
   _portable_sha1 < "$f" 2>/dev/null || _ctx_fallback unknown
 }
 
-# _ctx_stat_style
+# _ctx_stat_style_init
 # Probe once per process whether `stat` takes GNU (`-c`) or BSD (`-f`)
 # format flags, caching the answer in $_CTX_STAT_STYLE. A batch of files can
 # have some entries fail (unreadable, vanished mid-scan) while most succeed,
@@ -477,7 +483,10 @@ _ctx_file_sha1() {
 # "some of these files errored" -- probing once against a path known to
 # exist (the shell's own cwd) avoids ever needing to guess from a batch
 # call's mixed-outcome exit status.
-_ctx_stat_style() {
+# It sets the variable in the calling shell and prints nothing: it used to print the answer and be called
+# as $(_ctx_stat_style), whose subshell lost the cache on return, so every batched call probed again with
+# one more `stat` (CC-690).
+_ctx_stat_style_init() {
   if [[ -z "${_CTX_STAT_STYLE:-}" ]]; then
     if stat -c '%Y' . >/dev/null 2>&1; then
       _CTX_STAT_STYLE=gnu
@@ -485,7 +494,6 @@ _ctx_stat_style() {
       _CTX_STAT_STYLE=bsd
     fi
   fi
-  printf '%s' "$_CTX_STAT_STYLE"
 }
 
 # _ctx_batch_run <cmd...> -- <abs_path...>
@@ -541,7 +549,8 @@ _ctx_batch_run() {
 # reindex" rather than staying silently stale.
 _ctx_batch_mtimes() {
   [[ $# -gt 0 ]] || return 0
-  if [[ "$(_ctx_stat_style)" == gnu ]]; then
+  _ctx_stat_style_init
+  if [[ "$_CTX_STAT_STYLE" == gnu ]]; then
     _ctx_batch_run stat -c '%Y %n' -- "$@"
   else
     _ctx_batch_run stat -f '%m %N' -- "$@"
@@ -556,7 +565,8 @@ _ctx_batch_stat_records() {
   [[ $# -gt 0 ]] || return 0
   # LC_ALL=C: the file type is a word ("regular file"), and stat translates it to the user's language
   # (a Chinese locale prints another word entirely); the planner reads the English one.
-  if [[ "$(_ctx_stat_style)" == gnu ]]; then
+  _ctx_stat_style_init
+  if [[ "$_CTX_STAT_STYLE" == gnu ]]; then
     LC_ALL=C _ctx_batch_run stat -c $'%Y\x1f%s\x1f%F\x1f%n' -- "$@"
   else
     LC_ALL=C _ctx_batch_run stat -f $'%m\x1f%z\x1f%HT\x1f%N' -- "$@"
@@ -1048,6 +1058,19 @@ _ctx_find_index_files_git() {
       extra_patterns+=("$line")
     done < "$ignore_file"
   fi
+  if [[ "${#extra_patterns[@]}" -eq 0 ]]; then
+    # The same filter as the loop below, in one awk: the loop reads its pipe one byte at a time, which on
+    # native Windows made the scan phase about 280 ms for ~540 paths (CC-690). The root comes in through
+    # the environment (awk -v would decode backslashes in it), and LC_ALL=C keeps the match byte-wise for
+    # a path that is not valid in the user's locale.
+    git -C "$root" ls-files --cached --others --exclude-standard 2>/dev/null \
+      | PMCTL_SCAN_ROOT="$root" LC_ALL=C awk '
+          BEGIN { root = ENVIRON["PMCTL_SCAN_ROOT"] }
+          /(^|\/)(\.pm-dispatch|node_modules|vendor|\.cache)\// { next }
+          /\.(sh|bash|go|py|ts|tsx|js|jsx|md|yaml|yml|json|txt)$/ { print root "/" $0 }
+        ' | sort
+    return 0
+  fi
   git -C "$root" ls-files --cached --others --exclude-standard 2>/dev/null \
     | while IFS= read -r rel; do
         case "$rel" in
@@ -1128,9 +1151,16 @@ _ctx_index_tree() {
   _ctx_now_ms_var _ctx_start_ms
   pm_timing_phase index.setup
 
-  local db_dir
-  db_dir="$(dirname "$db")"
-  if ! mkdir -p "$db_dir" 2>/dev/null; then
+  # dirname without the process (no slash means ".", a leading-only slash means "/"), and no `mkdir`
+  # when the directory is already there: each is a process on every refresh (CC-690).
+  local db_dir="$db"
+  while [[ "$db_dir" == */ && "$db_dir" != "/" ]]; do db_dir="${db_dir%/}"; done
+  case "$db_dir" in
+    /) ;;
+    */*) db_dir="${db_dir%/*}"; [[ -n "$db_dir" ]] || db_dir="/" ;;
+    *)   db_dir="." ;;
+  esac
+  if [[ ! -d "$db_dir" ]] && ! mkdir -p "$db_dir" 2>/dev/null; then
     printf 'pmctl context index: cannot create %s\n' "$db_dir" >&2
     return 1
   fi

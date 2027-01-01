@@ -264,6 +264,74 @@ case_process_count_does_not_grow_with_the_number_of_files() {
   fi
 }
 
+# Behavior: once the .gitignore covers the index directory, a refresh that changes nothing starts no
+# `dirname`, no `mkdir`, no `git check-ignore` and no `stat` for the link count of the .gitignore (CC-690);
+# each was a process on every refresh.
+# Steps: index a repository twice (the first run writes the .gitignore entry), then refresh once more with
+# logging stubs for those tools; assert the refresh succeeds, none of them ran, and every `stat` was a
+# batched one.
+case_a_covered_tree_starts_no_setup_process() {
+  local name="index plan: a refresh of a covered tree starts no dirname, mkdir, git check-ignore or link-count stat"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/setup-stubs" log="$tmp_root/setup-calls" tool real rc=0 bad=""
+  repo="$(new_repo plan-setup 3)"
+  refresh "$repo" >/dev/null
+  grep -qxF '.pm-dispatch/ctx' "$repo/.gitignore" 2>/dev/null || { fail "$name" "the first refresh wrote no .gitignore entry"; return 0; }
+  : > "$log"
+  for tool in dirname mkdir stat git; do
+    real="$(command -v "$tool")" || continue
+    make_stub "$stubs" "$tool" "echo \"$tool \$*\" >> \"$log\"" "exec \"$real\" \"\$@\""
+  done
+  PATH="$stubs:$PATH" "$PMCTL" context index "$repo" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 0 ]] || bad+=" [rc=$rc]"
+  ! grep -qE '^(dirname|mkdir) ' "$log" || bad+=" [$(grep -E '^(dirname|mkdir) ' "$log" | head -2 | tr '\n' ';')]"
+  ! grep -qE '^git .*check-ignore' "$log" || bad+=" [git check-ignore ran]"
+  ! grep -qE '^stat .*%h' "$log" || bad+=" [link-count stat ran]"
+  grep -qE "^stat -c %Y.%s.%F.%n |^stat -f %m.%z.%HT.%N " "$log" || bad+=" [no batched stat: $(grep '^stat' "$log" | head -3 | tr '\n' ';')]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: the scan's one-awk filter (no .pm-dispatch/ctx/ignore file) keeps exactly the paths the bash
+# pattern loop keeps (used when an ignore file has patterns) (CC-690).
+# Steps: a repository with paths under node_modules, vendor, .cache and .pm-dispatch at the top and nested,
+# near-miss names (nodemodules.json, vendorx.ts, novendor/), every indexed extension, other extensions
+# (.SH, .md.bak), a name with a space and an untracked file; index it, then add an ignore file whose only
+# pattern matches nothing and index a fresh copy; assert both hold the same paths, and the expected ones.
+case_the_awk_scan_keeps_the_paths_of_the_pattern_loop() {
+  local name="index plan: the one-awk scan keeps the same paths as the pattern loop"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local a="$tmp_root/scan-awk" b="$tmp_root/scan-loop" f want got_a got_b
+  mkdir -p "$a"
+  for f in node_modules/n.js a/node_modules/x/m.js vendor/v.go b/vendor/w.go .cache/c.md b/.cache/d.md \
+    c/.pm-dispatch/p.md a/nodemodules.json d/vendorx.ts d/novendor/z.ts d/ok.sh d/.sh d/x.SH d/y.md.bak \
+    'd/sp ace.md' d/b.bash d/g.go d/p.py d/t.ts d/t.tsx d/j.js d/j.jsx d/y.yaml d/y.yml d/n.json d/t.txt; do
+    mkdir -p "$a/${f%/*}"
+    printf '%s\n' "# $f" > "$a/$f"
+  done
+  git init -q "$a"
+  git -C "$a" add -A >/dev/null 2>&1
+  git -C "$a" -c user.name=t -c user.email=t@example.invalid commit -q -m files
+  printf '%s\n' '# untracked' > "$a/d/untracked.md"
+  cp -R "$a" "$b"
+  mkdir -p "$b/.pm-dispatch/ctx"
+  printf '%s\n' 'no-such-name-anywhere' > "$b/.pm-dispatch/ctx/ignore"
+  refresh "$a" >/dev/null
+  refresh "$b" >/dev/null
+  got_a="$(db_paths "$a")"
+  got_b="$(db_paths "$b")"
+  want="$(printf '%s\n' a/nodemodules.json d/.sh d/b.bash d/g.go d/j.js d/j.jsx d/n.json d/novendor/z.ts d/ok.sh \
+    d/p.py 'd/sp ace.md' d/t.ts d/t.tsx d/t.txt d/untracked.md d/vendorx.ts d/y.yaml d/y.yml | LC_ALL=C sort)"
+  got_a="$(LC_ALL=C sort <<<"$got_a")"
+  got_b="$(LC_ALL=C sort <<<"$got_b")"
+  if [[ "$got_a" == "$want" && "$got_b" == "$want" ]]; then
+    pass "$name"
+  else
+    fail "$name" "awk scan: $(tr '\n' ' ' <<<"$got_a") | pattern loop: $(tr '\n' ' ' <<<"$got_b")"
+  fi
+}
+
 # make_stub <dir> <tool> <script line>...: an executable `tool` in <dir> (created if needed) made of a /bin/sh
 # shebang and the given lines, to put in front of the real one on PATH.
 make_stub() {
@@ -474,5 +542,7 @@ case_a_planner_that_cannot_run_keeps_the_index
 case_a_localized_stat_keeps_every_file
 case_a_stat_that_ignores_lc_all_still_keeps_every_file
 case_process_count_does_not_grow_with_the_number_of_files
+case_a_covered_tree_starts_no_setup_process
+case_the_awk_scan_keeps_the_paths_of_the_pattern_loop
 
 th_summary
