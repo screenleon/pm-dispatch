@@ -512,7 +512,7 @@ test_old_install_name_stands_for_its_shards() {
   for n in 1 2 3; do
     [[ "$out" == *"SKIP test-install-shard-$n (requested)"* ]] || bad+=" shard-$n-not-skipped"
   done
-  [[ "$out" == *"$(( ${#SUITE_NAMES[@]} - 3 )) passed, 0 failed, 3 skipped"* ]] || bad+=" counts"
+  [[ "$out" == *"$(( SUITE_TOTAL - 3 )) passed, 0 failed, 3 skipped"* ]] || bad+=" counts"
   if [[ -z "$bad" ]]; then pass_case "$name"; else fail_case "$name" "$bad out=${out: -400}"; fi
 }
 
