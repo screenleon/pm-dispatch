@@ -162,6 +162,8 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-717 | ✅ closed 2026-12-30 | **[CC-708 的 awk lint 有漏抓與誤報，且 Ubuntu 22.04 的 mawk 完全不支援區間]** PR #808 gate 的三個不擋的 finding：字串裡的 `0x20`、gensub 等字被當成程式而誤報；`match (` 括號前有空格或在第一個逗號後換行時漏抓三參數 `match()`；mawk 1.3.4-20200120（Ubuntu 22.04）連 `{3}`、`{0,3}` 都不匹配，`pmctl-memory-config.sh` 的 `{40}` 因此把合法的 project key 判成 malformed。 | ops/portability | 2026-12-29 | feedback:2026-12-29 pr:#808 pr:#811 | P2 | hygiene |
 | CC-718 | ✅ closed 2026-12-30 | **[#720 回報者的兩個建議：Codex 沙盒裡 worktree 的兩個權限問題分開寫進文件；`.git` 不可寫時 pmctl 直接說「在沙盒外建 worktree」]** 文件已補（`platform-support.md` 並列兩個原因、`sandbox-limitations.md` Pattern 4 註明 worktree 也適用）；pmctl 的提示待做，與 [[CC-707]] 同一類（git 拒絕時說清楚原因）。 | ops/portability | 2026-12-29 | feedback:2026-12-15 | P3 | hygiene |
 | CC-719 | 🟢 someday | **[main 上還有幾處「主機準備不了」的略過用了 `skip_platform`]** `test-memory-hook` 建不出 FIFO、`test-pmctl-memory` 建不出 linked worktree 或 separate git directory 時記成平台限制，Windows 完整測試漏跑也算合格。改成 `skip`，或在 Windows 上讓案例能跑。 | ops/test | 2026-12-30 | feedback:2026-12-30 pr:#813 | P3 | hygiene |
+| CC-720 | 🟢 someday | **[codex 模型清單快取只檢查最後一層資料夾]** 上層若是其他人可寫，別人能換掉整個快取資料夾，讓 tier 別名選錯模型；預設路徑在家目錄下才不受影響。檢查到家目錄或根目錄為止，任一層不安全就不用快取。 | connector/security | 2026-12-31 | feedback:2026-12-31 pr:#819 | P3 | hygiene |
+| CC-721 | 🟢 someday | **[codex 模型清單快取還新但讀不到時不會重新查詢]** 自己擁有但沒有讀取權限（例如 0200）的快取檔仍被當成可用，`cat` 失敗後不查 codex，直接用備用固定版本。讀取失敗時應當作沒有快取，照常查詢。 | connector | 2027-01-01 | feedback:2027-01-01 pr:#819 | P3 | hygiene |
 
 ---
 
@@ -2539,6 +2541,8 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **第 15 步已做（2026-11-03，prompt-scan 只問 sqlite3 一次）**：`_ctx_query_hits_batch` 不再先用一個 `sqlite3` 檢查 FTS5 能不能用（原本的 `_ctx_fts_usable`，已移除）再用另一個查詢，改成一個腳本同時回答兩件事：開頭兩個探測陳述（`P`：對 `content_fts` 做 `MATCH` 能編譯，表示 fts5 模組在、表可用；`T`：有 `content_fts` 表），每個詞再各有符號、FTS5、LIKE 三個陳述；FTS5 陳述在表不可用時編譯失敗而不產生列（CLI 會繼續執行後面的陳述）。LIKE 陳述以一個「有 `content_fts` 表就是空」的 CTE 當連接起點：守衛放在 WHERE 裡（不論前後）仍會掃整個 `file_chunks`，5 萬個區塊上 8 個詞多約 37 ms；從 CTE 起連則掃描根本不會打開（約 2 ms）。唯一一個一次問不完的情況是 `content_fts` 存在但模組不在（例如用有 fts5 的 sqlite3 建、被沒有 fts5 的讀）：沒有 `P` 但有 `T`，這時才用只含 LIKE 的腳本再問第二次（符號列第一次已經印過，重試不再含符號陳述，否則 `context query` 不去重會重複顯示，行為等價審查抓到）。同一種量法 `prompt-scan` 13 降到 12 個行程，`sqlite3` 從 2 個變 1 個；在 5 萬區塊的索引上，單一腳本的 SQL 時間與舊的 FTS 路徑相差約 7 ms，沒有 FTS 的資料庫反而比舊的 LIKE 路徑快。新測試涵蓋三種資料庫：正常（1 次）、沒有 `content_fts`（1 次，LIKE 命中）、模組不在（2 次，LIKE 命中，符號命中數與沒有 `content_fts` 時相同；把會呼叫不存在模組的表手動寫進 schema 來模擬，新版 sqlite3 要先 `.dbconfig defensive off`）；舊版函式庫、「拿掉重試」與「重試再含符號」的變異都會讓它失敗。原生 Windows 的 sqlite3 以 CR LF 結尾，只有標籤的 `P`/`T` 列要先去掉 CR，這是該測試在原生環境才抓到的。已知小差異：`P`、`T` 若遇到忙碌逾時而失敗，會多觸發一次重試，可能重複顯示 FTS 命中（`prompt-scan`、`pack`、`reuse-scan` 會去重；`context query` 不會），發生機率與先前的忙碌逾時退回 LIKE 相當。還沒動：`query`/`pack`/`reuse-scan` 的 `mktemp`（2、8、4 個）；前景剩下的 `prompt-scan` 行程為 `sort`（排名，零或一列時也不叫）與一個 `sqlite3`。
 
+**第 16 步已做（2026-12-31，`query` 只讀片段需要的文字）**：原生 Windows 的新量測（i7-1065G7、Git Bash、單機 5 次）：Claude hook 實際走的 `prompt-scan --defer-event --no-refresh` 中位數 1,235 ms，其中 `query` 912 ms，是最大的一段。原因：全文語句把整個 chunk（最多 2,000 字）送回 bash，但只用前 80 字當片段；bash 從管線一次讀一個位元組，8 個詞約 160 列、約 150 KB，在原生 Windows 每個位元組都是一次慢的 read。現在 SQL 只送前 100 字，並先把 Tab 換成空白。Linux 上同一個查詢：輸出 151,160 → 23,559 位元組，collect 69 → 25 ms；原生 Windows 待實測。**行為改變（修正）**：chunk 任何位置有 Tab 時，舊程式把該列切錯欄，分數的 bm25 變 0、line_end 退回起始行、片段停在 Tab 前；現在三者都正確。對本 repo 的索引以 7 組詞、三種 domain 比對 1,776 列，只有含 Tab 的 chunk 那列不同（`gate-policy.sh:61`：bm25 0 → 735，line_end 61 → 80）。原本釘住舊行為的案例改為 `case_batch_fts_text_is_a_short_prefix_without_tabs`。
+
 **沒做/代價**：每則提示都啟動一個背景工作者並雜湊全部候選檔案（沒有去抖，也沒有用 `git status` 指紋跳過：前者把過期期從一則提示拉長成一段時間，後者是否等價於內容判準未驗證）；沒有改用 `mkdir_lock`（它的擁有者 PID 是馬上結束的 hook，會被誤判為死亡）；沒有 `setsid`（原生 Windows 沒有）；工作者單次索引超過 3 分鐘會讓下一則提示接管而出現兩個並行工作者（資料安全，只是重複工作）；工作者收尾時「讀擁有者再刪鎖」兩步之間若剛好被接管，舊工作者可能刪掉新鎖（risk 審查，靜態推演，需要單次索引超過 3 分鐘；影響只是衍生快取的協調，下一則提示會重新建立鎖）；不可寫入 `.pm-dispatch/ctx` 時不刷新也沒有訊息；以字串「left for the next run」判斷是否還有剩（沒有機器可讀訊號）；宿主拆背景行程時工作者被打斷、下一則重來；初次建索引的總時間比同步更長（背景與前景共用 CPU），第一批之前沒有任何提示；同時兩則提示的單一建置者只用替身驗證，沒有在真實並行下量；回報者的機器沒量。
 
 ## CC-691 — pr-gate 在 reviewers 結束後的收尾階段太久 🔵 active
@@ -3015,3 +3019,25 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：這幾處不再用 `skip_platform`，或寫明它們是平台刻意不同的行為。
 
 **See**: [[CC-709]]。
+
+---
+
+## CC-720 — codex 模型清單快取只檢查最後一層資料夾 🟢 someday
+
+**Problem**：#819 的 gate（`gate-20261231-093140-a252cb`）security-reviewer-F001：`adapters/codex/dispatch.sh` 的快取只檢查快取資料夾本身（擁有者、群組與其他人不可寫、不是 symlink），不檢查上層。上層若是其他人可寫（例如 777），別人可以把整個快取資料夾換掉；reviewer 重現：上層 777、快取資料夾 700 時，預放的清單仍被採用。影響限於選錯 codex 模型。預設路徑在使用者家目錄下（`$XDG_CACHE_HOME` 或 `~/.cache`），要使用者自己指到其他人可寫的位置才會發生。
+
+**Requirement**：從快取資料夾往上檢查到家目錄（或根目錄），任何一層群組或其他人可寫（sticky 的 `/tmp` 另議）就不用快取，並說明原因。
+
+**Done-when**：有案例重現上層 777 的情況，且不採用預放的清單。
+
+**See**: [[CC-716]]；#819。
+
+## CC-721 — codex 模型清單快取還新但讀不到時不會重新查詢 🟢 someday
+
+**Problem**：#819 的 gate（`gate-20270101-003316-466591`）critic-F001：`adapters/codex/dispatch.sh` 的 `_codex_cache_readable` 檢查擁有者、不是 symlink、沒有共用寫入，但不檢查能不能讀。快取檔是使用者自己的、權限 0200 時，`cat` 報 Permission denied，codex 查詢 0 次，最後用備用的 `gpt-6.2-sol`。main 也一樣，不是 #819 造成的。
+
+**Requirement**：快取檔讀不到時當作沒有快取：照常查詢 codex，查詢成功就覆寫快取。
+
+**Done-when**：有案例以非 root 使用者重現 0200 的新快取，且會查詢 codex、選到清單裡最新的模型（root 一律可讀，該步驟在 root 下略過並寫明原因）。
+
+**See**: [[CC-720]]；#819。
