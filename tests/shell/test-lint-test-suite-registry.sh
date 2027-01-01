@@ -344,6 +344,7 @@ test_shard_entry_points_run_their_own_shard() {
   output="$(run_linter "$root")"; status=$?
   [[ "$status" -ne 0 ]] && has_output_line "$output" 'lint-test-suite-registry: registered shards of test-beta are 1 2 but --shard names a total of 3' \
     || bad+=" [missing shard: status=$status output=$output]"
+  # shellcheck disable=SC2016  # the lint's message quotes "$@" literally
   local shape='lint-test-suite-registry: shard entry point must be a shebang and one line exec "<script>" --shard N/M "$@": test-beta-shard-2 (tests/shell/test-beta-shard-2.sh)'
   root="$(mktemp -d "$tmp_root/registry-XXXXXX")"; _shard_fixture "$root" 1/2 1/2
   sed -i '2i # runs --shard 2/2' "$root/tests/shell/test-beta-shard-2.sh"
