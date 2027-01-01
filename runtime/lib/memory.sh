@@ -426,8 +426,9 @@ _memory_usage_commit_sqlite() {
   local store="$1" threshold="$2" today="$3"; shift 3
   local dir legacy sql error_file rel acc last total_events=0 quoted
   local attempt rc=0 max_attempts=4
-  dir="$(dirname "$store")"
-  mkdir -p "$dir" 2>/dev/null || return 1
+  # The parent without a dirname process, and no mkdir when it is there (each a process on native Windows).
+  _memory_parent_var dir "$store"
+  [[ -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || return 1
   legacy="${store%.sqlite3}.tsv"
   sql="$(mktemp "${TMPDIR:-/tmp}/memory-usage.XXXXXX.sql")" || return 1
   error_file="$(mktemp "${TMPDIR:-/tmp}/memory-usage.XXXXXX.err")" || {
@@ -575,6 +576,7 @@ memory_age_bucket_var() {
 # <allow_file> lists, one per line, the linked cards that are REGULAR files: awk opens only those. The old
 # hook tested `[[ -f ]]` before reading a card, and getline would block forever on a FIFO with no writer or
 # read without end from a link to a device, so the test stays and is made by the caller.
+# <memory_md> may be "-" for the index lines on stdin (the hook passes the lines it has already read).
 #   memory_index_snapshot <memory_dir> <memory_md> <keyword_file> <allow_file>
 memory_index_snapshot() {
   MEM_DIR="$1" KW_FILE="$3" ALLOW_FILE="$4" LC_ALL=C awk '
@@ -635,8 +637,8 @@ memory_usage_commit() {
   fi
 
   local dir tmp total_events=0 rel acc last
-  dir="$(dirname "$sidecar")"
-  mkdir -p "$dir" 2>/dev/null || return 1
+  _memory_parent_var dir "$sidecar"
+  [[ -d "$dir" ]] || mkdir -p "$dir" 2>/dev/null || return 1
 
   local -A ACC=() LAST=()
   if [[ -f "$sidecar" ]]; then
