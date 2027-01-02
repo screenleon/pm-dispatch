@@ -287,7 +287,7 @@ case_a_covered_tree_starts_no_setup_process() {
   [[ "$rc" -eq 0 ]] || bad+=" [rc=$rc]"
   ! grep -qE '^(dirname|mkdir) ' "$log" || bad+=" [$(grep -E '^(dirname|mkdir) ' "$log" | head -2 | tr '\n' ';')]"
   ! grep -qE '^git .*check-ignore' "$log" || bad+=" [git check-ignore ran]"
-  ! grep -qE '^stat .*%h' "$log" || bad+=" [link-count stat ran]"
+  ! grep -qE '^stat .*(%h|%l)' "$log" || bad+=" [link-count stat ran]"
   grep -qE "^stat -c %Y.%s.%F.%n |^stat -f %m.%z.%HT.%N " "$log" || bad+=" [no batched stat: $(grep '^stat' "$log" | head -3 | tr '\n' ';')]"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
@@ -329,6 +329,134 @@ case_the_awk_scan_keeps_the_paths_of_the_pattern_loop() {
     pass "$name"
   else
     fail "$name" "awk scan: $(tr '\n' ' ' <<<"$got_a") | pattern loop: $(tr '\n' ' ' <<<"$got_b")"
+  fi
+}
+
+# Behavior: a scan that fails, whole or part way, stops the refresh with a non-zero status and keeps every
+# stored row; the reconciliation would otherwise delete the rows of the files it did not list (CC-690).
+# Steps: index a 5-file repository, then refresh with the scan's awk failing before any output, with it
+# failing after one line, and with `git ls-files` failing; assert each refresh fails and 5 rows stay.
+case_a_failed_scan_keeps_the_index() {
+  local name="index plan: a scan that fails, whole or part way, stops the refresh and keeps every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo mode stubs real_awk real_git out rows bad=""
+  repo="$(new_repo plan-scanfail 5)"
+  refresh "$repo" >/dev/null
+  real_awk="$(command -v awk)"; real_git="$(command -v git)"
+  for mode in awk-none awk-one git; do
+    stubs="$tmp_root/scanfail-$mode"
+    case "$mode" in
+      awk-none)
+        make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real_awk\" \"\$@\"" ;;
+      awk-one)
+        make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then IFS= read -r l; printf "%s/%s\n" "$PMCTL_SCAN_ROOT" "$l"; exit 1; fi' \
+          "exec \"$real_awk\" \"\$@\"" ;;
+      git)
+        make_stub "$stubs" git 'case " $* " in *" ls-files "*) exit 128 ;; esac' "exec \"$real_git\" \"\$@\"" ;;
+    esac
+    out="$(PATH="$stubs:$PATH" refresh "$repo")"
+    rows="$(db_paths "$repo" | grep -c . || true)"
+    [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$rows" -eq 5 ]] \
+      || bad+=" [$mode: out='${out:0:160}' rows=$rows]"
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: a scan that succeeds and lists no file still removes the rows of the files that are gone, so
+# the check for a failed scan does not keep a stale index (CC-690).
+# Steps: index a 3-file repository, remove all three from git and the tree, refresh; assert the refresh
+# succeeds and the index holds no row.
+case_an_empty_scan_still_removes_rows() {
+  local name="index plan: a successful scan with no files still removes every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo out rows
+  repo="$(new_repo plan-empty 3)"
+  refresh "$repo" >/dev/null
+  git -C "$repo" rm -q -r docs
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m gone
+  out="$(refresh "$repo")"
+  rows="$(db_paths "$repo" | grep -c . || true)"
+  if [[ "$out" != FAILED* && "$rows" -eq 0 ]]; then
+    pass "$name"
+  else
+    fail "$name" "out='${out:0:200}' rows=$rows"
+  fi
+}
+
+# Behavior: the stat flavour is probed once per process however many batched stat calls follow (CC-690):
+# the probe used to run inside $(...), where its cached answer was lost.
+# Steps: source the library with a logging stat stub, make one _ctx_batch_mtimes and one
+# _ctx_batch_stat_records call; assert the probe on "." ran once.
+case_the_stat_flavour_is_probed_once() {
+  local name="index plan: the stat flavour is probed once for several batched stat calls"
+  should_run "$name" || return 0
+  local stubs="$tmp_root/probe-stubs" log="$tmp_root/probe-calls" real got
+  real="$(command -v stat)"
+  : > "$log"
+  make_stub "$stubs" stat "echo \"\$*\" >> \"$log\"" "exec \"$real\" \"\$@\""
+  printf 'x\n' > "$tmp_root/probe-file.md"
+  got="$(PATH="$stubs:$PATH" bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    _ctx_batch_mtimes "$2" >/dev/null
+    _ctx_batch_stat_records "$2" >/dev/null
+    echo done
+  ' _ "$REPO_ROOT" "$tmp_root/probe-file.md" 2>&1)" || true
+  local probes
+  probes="$(grep -cE '^(-c %Y|-f %m) \.$' "$log" || true)"
+  if [[ "$got" == done && "$probes" -eq 1 ]]; then
+    pass "$name"
+  else
+    fail "$name" "got='$got' probes=$probes log=$(tr '\n' ';' < "$log")"
+  fi
+}
+
+# Behavior: a hardlinked .gitignore that already covers .pm-dispatch/ctx is left alone without a warning,
+# since nothing would be written to it; one that does not cover it keeps the warning (the pmctl-context
+# suite pins that) (CC-690).
+# Steps: a repository whose .gitignore holds the entry and is hardlinked to a file outside it (skip where
+# hardlinks cannot be made); refresh; assert success, no "hardlinked" warning, and both files unchanged.
+case_a_covered_hardlinked_gitignore_passes_quietly() {
+  local name="index plan: a hardlinked .gitignore that already covers the index passes without a warning"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo target="$tmp_root/gi-covered-target" err rc=0
+  repo="$(new_repo plan-gi-hardlink 2)"
+  printf '%s\n' '.pm-dispatch/ctx' > "$target"
+  if ! ln "$target" "$repo/.gitignore" 2>/dev/null; then
+    skip "$name" "this filesystem cannot make a hardlink"; return 0
+  fi
+  err="$("$PMCTL" context index "$repo" 2>&1 >/dev/null)" || rc=$?
+  if [[ "$rc" -eq 0 && "$err" != *hardlinked* && "$(cat "$target")" == ".pm-dispatch/ctx" ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc stderr='${err:0:200}' target='$(cat "$target")'"
+  fi
+}
+
+# Behavior: in a git repository whose root holds a literal backslash and a t, the one-awk scan keeps the
+# root as it is (it reaches awk through the environment, which does not decode escapes) (CC-690).
+# Steps: a git repository at such a root (skip where the name cannot be made); index it twice; assert every
+# file is indexed and then skipped.
+case_a_backslash_in_a_git_root_keeps_the_index() {
+  local name="index plan: a git root named with a literal backslash and a t is scanned and its rows are kept"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_special_filenames "$name" || return 0
+  local root="$tmp_root/git\\tb" out second
+  mkdir -p "$root/docs"
+  printf '%s\n' "# a" > "$root/docs/a.md"
+  printf '%s\n' "# b" > "$root/docs/b.md"
+  git init -q "$root"
+  git -C "$root" add -A >/dev/null 2>&1
+  git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q -m docs
+  out="$(refresh "$root")"
+  second="$(refresh "$root")"
+  if [[ "$out" == *"2 indexed, 0 skipped"* && "$second" == *"0 indexed, 2 skipped"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "first='$out' second='$second' paths='$(db_paths "$root" | tr '\n' ' ')'"
   fi
 }
 
@@ -544,5 +672,10 @@ case_a_stat_that_ignores_lc_all_still_keeps_every_file
 case_process_count_does_not_grow_with_the_number_of_files
 case_a_covered_tree_starts_no_setup_process
 case_the_awk_scan_keeps_the_paths_of_the_pattern_loop
+case_a_failed_scan_keeps_the_index
+case_an_empty_scan_still_removes_rows
+case_the_stat_flavour_is_probed_once
+case_a_covered_hardlinked_gitignore_passes_quietly
+case_a_backslash_in_a_git_root_keeps_the_index
 
 th_summary

@@ -594,7 +594,7 @@ _ctx_index_plan() {
 _ctx_index_tmp_cleanup() {
   local dir="${1:-}"
   [[ -n "$dir" && -d "$dir" ]] || return 0
-  rm -f -- "$dir/batch.sql" "$dir/known" "$dir/stats" "$dir/scan" "$dir/cands" "$dir/verify" "$dir/sha1s" "$dir/drops" "$dir/long" 2>/dev/null
+  rm -f -- "$dir/batch.sql" "$dir/known" "$dir/stats" "$dir/scan" "$dir/scan.list" "$dir/cands" "$dir/verify" "$dir/sha1s" "$dir/drops" "$dir/long" 2>/dev/null
   rmdir -- "$dir" 2>/dev/null || true
 }
 
@@ -1069,6 +1069,10 @@ _ctx_find_index_files_git() {
           /(^|\/)(\.pm-dispatch|node_modules|vendor|\.cache)\// { next }
           /\.(sh|bash|go|py|ts|tsx|js|jsx|md|yaml|yml|json|txt)$/ { print root "/" $0 }
         ' | sort
+    # Every stage has to succeed: a scan that stops early lists fewer files, and the reconciliation of the
+    # refresh would then delete the rows of the rest as if their files were gone.
+    local -a _ctx_scan_status=("${PIPESTATUS[@]}")
+    [[ "${_ctx_scan_status[*]}" == "0 0 0" ]] || return 1
     return 0
   fi
   git -C "$root" ls-files --cached --others --exclude-standard 2>/dev/null \
@@ -1086,6 +1090,10 @@ _ctx_find_index_files_git() {
             ;;
         esac
       done | sort
+  # git and sort have to succeed, for the reason given above (the loop in between reports the status of its
+  # last command, not of the listing).
+  local -a _ctx_scan_status=("${PIPESTATUS[@]}")
+  [[ "${_ctx_scan_status[0]}" == 0 && "${_ctx_scan_status[2]}" == 0 ]]
 }
 
 # True if $1 (a path relative to repo root) matches any of the remaining
@@ -1219,7 +1227,15 @@ _ctx_index_tree() {
   # about half a millisecond a file each (CC-690), which is most of a refresh that changes nothing.
   pm_timing_phase index.scan
   local -a _ctx_scan_abs=()
-  mapfile -t _ctx_scan_abs < <(_ctx_find_index_files "$root" "$mode")
+  # A listing that failed must stop the refresh here, the way a planner that did not run does below: read
+  # through `< <(...)` its status was lost, and the reconciliation deleted the rows of every file it had not
+  # listed while the run reported success (a failing `git ls-files` emptied the index this way).
+  if ! _ctx_find_index_files "$root" "$mode" > "$ctx_tmp/scan.list"; then
+    printf 'pmctl context index: listing the files to index failed; the index is kept as it was\n' >&2
+    _ctx_index_tmp_cleanup "$ctx_tmp"
+    return 1
+  fi
+  mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list"
   printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"
 
   # One stat pass for every candidate: mtime, size and file type, keyed by the exact path.
