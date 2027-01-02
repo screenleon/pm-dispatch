@@ -45,6 +45,11 @@ db_paths() {
   sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT path FROM files ORDER BY path;" 2>/dev/null | tr -d '\r'
 }
 
+# db_rows <repo>: path and hash of every stored file, sorted.
+db_rows() {
+  sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT path, sha1 FROM files ORDER BY path;" 2>/dev/null | tr -d '\r'
+}
+
 # db_sha1 <repo> <path>: the stored hash of one path.
 db_sha1() {
   sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT sha1 FROM files WHERE path = '$2';" 2>/dev/null | tr -d '\r'
@@ -264,6 +269,422 @@ case_process_count_does_not_grow_with_the_number_of_files() {
   fi
 }
 
+# Behavior: once the .gitignore covers the index directory, a refresh that changes nothing starts no
+# `dirname`, no `mkdir`, no `git check-ignore` and no `stat` for the link count of the .gitignore (CC-690);
+# each was a process on every refresh.
+# Steps: index a repository twice (the first run writes the .gitignore entry), then refresh once more with
+# logging stubs for those tools; assert the refresh succeeds, none of them ran, and every `stat` was a
+# batched one.
+case_a_covered_tree_starts_no_setup_process() {
+  local name="index plan: a refresh of a covered tree starts no dirname, mkdir, git check-ignore or link-count stat"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/setup-stubs" log="$tmp_root/setup-calls" tool real rc=0 bad=""
+  repo="$(new_repo plan-setup 3)"
+  refresh "$repo" >/dev/null
+  grep -qxF '.pm-dispatch/ctx' "$repo/.gitignore" 2>/dev/null || { fail "$name" "the first refresh wrote no .gitignore entry"; return 0; }
+  : > "$log"
+  for tool in dirname mkdir stat git; do
+    real="$(command -v "$tool")" || continue
+    make_stub "$stubs" "$tool" "echo \"$tool \$*\" >> \"$log\"" "exec \"$real\" \"\$@\""
+  done
+  PATH="$stubs:$PATH" "$PMCTL" context index "$repo" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 0 ]] || bad+=" [rc=$rc]"
+  ! grep -qE '^(dirname|mkdir) ' "$log" || bad+=" [$(grep -E '^(dirname|mkdir) ' "$log" | head -2 | tr '\n' ';')]"
+  ! grep -qE '^git .*check-ignore' "$log" || bad+=" [git check-ignore ran]"
+  ! grep -qE '^stat .*(%h|%l)' "$log" || bad+=" [link-count stat ran]"
+  grep -qE "^stat -c %Y.%s.%F.%n |^stat -f %m.%z.%HT.%N " "$log" || bad+=" [no batched stat: $(grep '^stat' "$log" | head -3 | tr '\n' ';')]"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: the scan's one-awk filter (no .pm-dispatch/ctx/ignore file) keeps exactly the paths the bash
+# pattern loop keeps (used when an ignore file has patterns) (CC-690).
+# Steps: a repository with paths under node_modules, vendor, .cache and .pm-dispatch at the top and nested,
+# near-miss names (nodemodules.json, vendorx.ts, novendor/), every indexed extension, other extensions
+# (.SH, .md.bak), a name with a space and an untracked file; index it, then add an ignore file whose only
+# pattern matches nothing and index a fresh copy; assert both hold the same paths, and the expected ones.
+case_the_awk_scan_keeps_the_paths_of_the_pattern_loop() {
+  local name="index plan: the one-awk scan keeps the same paths as the pattern loop"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local a="$tmp_root/scan-awk" b="$tmp_root/scan-loop" f want got_a got_b
+  mkdir -p "$a"
+  for f in node_modules/n.js a/node_modules/x/m.js vendor/v.go b/vendor/w.go .cache/c.md b/.cache/d.md \
+    c/.pm-dispatch/p.md a/nodemodules.json d/vendorx.ts d/novendor/z.ts d/ok.sh d/.sh d/x.SH d/y.md.bak \
+    'd/sp ace.md' d/b.bash d/g.go d/p.py d/t.ts d/t.tsx d/j.js d/j.jsx d/y.yaml d/y.yml d/n.json d/t.txt; do
+    mkdir -p "$a/${f%/*}"
+    printf '%s\n' "# $f" > "$a/$f"
+  done
+  git init -q "$a"
+  git -C "$a" add -A >/dev/null 2>&1
+  git -C "$a" -c user.name=t -c user.email=t@example.invalid commit -q -m files
+  printf '%s\n' '# untracked' > "$a/d/untracked.md"
+  cp -R "$a" "$b"
+  mkdir -p "$b/.pm-dispatch/ctx"
+  printf '%s\n' 'no-such-name-anywhere' > "$b/.pm-dispatch/ctx/ignore"
+  refresh "$a" >/dev/null
+  refresh "$b" >/dev/null
+  got_a="$(db_paths "$a")"
+  got_b="$(db_paths "$b")"
+  want="$(printf '%s\n' a/nodemodules.json d/.sh d/b.bash d/g.go d/j.js d/j.jsx d/n.json d/novendor/z.ts d/ok.sh \
+    d/p.py 'd/sp ace.md' d/t.ts d/t.tsx d/t.txt d/untracked.md d/vendorx.ts d/y.yaml d/y.yml | LC_ALL=C sort)"
+  got_a="$(LC_ALL=C sort <<<"$got_a")"
+  got_b="$(LC_ALL=C sort <<<"$got_b")"
+  if [[ "$got_a" == "$want" && "$got_b" == "$want" ]]; then
+    pass "$name"
+  else
+    fail "$name" "awk scan: $(tr '\n' ' ' <<<"$got_a") | pattern loop: $(tr '\n' ' ' <<<"$got_b")"
+  fi
+}
+
+# Behavior: a scan that fails, whole or part way, stops the refresh with a non-zero status and keeps every
+# stored row; the reconciliation would otherwise delete the rows of the files it did not list (CC-690).
+# Steps: index a 5-file repository, then refresh with the scan's awk failing before any output, with it
+# failing after one line, with `git ls-files` failing and with the scan's sort failing after one line; do
+# the last two again on the pattern loop (an ignore file with a pattern); assert each refresh fails and the
+# stored paths and a query's answer are the same as before.
+# chunk_hits <repo> <text>: how many stored chunks hold the text, read straight from the database (a
+# `pmctl context query` would refresh the index first); "error" when the database cannot be read.
+chunk_hits() {
+  sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT COUNT(*) FROM file_chunks WHERE text LIKE '%$2%';" 2>/dev/null | tr -d '\r' || echo error
+}
+
+case_a_failed_scan_keeps_the_index() {
+  local name="index plan: a scan that fails, whole or part way, stops the refresh and keeps every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo loop mode stubs real_awk real_git real_sort out before after hits_before hits_after bad=""
+  real_awk="$(command -v awk)"; real_git="$(command -v git)"; real_sort="$(command -v sort)"
+  # The same failures on the one-awk path (no ignore file) and on the pattern loop (an ignore file whose
+  # pattern matches nothing), plus a sort that fails part way on both.
+  for loop in no yes; do
+    repo="$(new_repo "plan-scanfail-$loop" 5)"
+    if [[ "$loop" == yes ]]; then
+      mkdir -p "$repo/.pm-dispatch/ctx"
+      printf '%s\n' 'no-such-name-anywhere' > "$repo/.pm-dispatch/ctx/ignore"
+    fi
+    refresh "$repo" >/dev/null
+    before="$(db_paths "$repo")"
+    hits_before="$(chunk_hits "$repo" 'line one of 3')"
+    for mode in awk-none awk-one git sort-one; do
+      [[ "$loop" == yes && "$mode" == awk-* ]] && continue
+      stubs="$tmp_root/scanfail-$loop-$mode"
+      case "$mode" in
+        awk-none)
+          make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real_awk\" \"\$@\"" ;;
+        awk-one)
+          make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then IFS= read -r l; printf "%s/%s\n" "$PMCTL_SCAN_ROOT" "$l"; exit 1; fi' \
+            "exec \"$real_awk\" \"\$@\"" ;;
+        git)
+          make_stub "$stubs" git 'case " $* " in *" ls-files "*) exit 128 ;; esac' "exec \"$real_git\" \"\$@\"" ;;
+        sort-one)
+          # The scan's sort reads the listing from a pipe and is given no argument.
+          make_stub "$stubs" sort 'if [ "$#" -eq 0 ]; then IFS= read -r l; printf "%s\n" "$l"; cat >/dev/null; exit 2; fi' \
+            "exec \"$real_sort\" \"\$@\"" ;;
+      esac
+      out="$(PATH="$stubs:$PATH" refresh "$repo")"
+      after="$(db_paths "$repo")"
+      hits_after="$(chunk_hits "$repo" 'line one of 3')"
+      [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && -n "$before" && "$after" == "$before" \
+         && "$hits_before" -ge 1 && "$hits_after" == "$hits_before" ]] \
+        || bad+=" [loop=$loop $mode: out='${out:0:160}' rows=$(grep -c . <<<"$after" || true) hits=$hits_before/$hits_after]"
+    done
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: in a tree that is not a git repository, and for the memory plane, a `find` that reports a
+# directory it cannot read (exit 1) still has every file it listed indexed, as before the scan's status was
+# checked: only a listing that really failed stops a refresh (CC-690).
+# Steps: with a `find` stub that runs the real one and then exits 1, index a non-git tree through pmctl and
+# a memory directory through _ctx_index_tree; assert both succeed and index their files, and the warning is
+# printed; with a `find` that lists nothing and exits 1, with one that exits 2, and with a `sort` that fails
+# after one line, assert the refresh fails and keeps the rows.
+case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
+  local name="index plan: a find that reports an unreadable directory still indexes the files it listed"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local stubs="$tmp_root/find-exit1" real tree="$tmp_root/find-plain" mem="$tmp_root/find-mem" out rc before bad=""
+  real="$(command -v find)"
+  make_stub "$stubs" find "\"$real\" \"\$@\"" 'exit 1'
+  mkdir -p "$tree/docs" "$mem"
+  printf '%s\n' "# p" > "$tree/docs/p.md"
+  printf '%s\n' "# m" > "$mem/MEMORY.md"
+  out="$(PATH="$stubs:$PATH" refresh "$tree")"
+  [[ "$out" == *"1 indexed"* && "$(db_paths "$tree")" == "docs/p.md" ]] || bad+=" [plain: '${out:0:160}' paths='$(db_paths "$tree")']"
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context index "$tree" 2>&1)" || true
+  [[ "$out" == *"find could not read part of the tree"* ]] || bad+=" [no warning: '${out:0:160}']"
+  rc=0
+  PATH="$stubs:$PATH" bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 0 memory >/dev/null 2>&1
+  ' _ "$REPO_ROOT" "$mem" || rc=$?
+  [[ "$rc" -eq 0 && "$(db_paths "$mem")" == "MEMORY.md" ]] || bad+=" [memory: rc=$rc paths='$(db_paths "$mem")']"
+  # A 1 with nothing listed cannot be told from a tree that could not be read at all: it fails, and the
+  # stored row stays.
+  make_stub "$stubs-empty" find 'exit 1'
+  out="$(PATH="$stubs-empty:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
+    || bad+=" [find rc 1, no listing: '${out:0:160}' paths='$(db_paths "$tree")']"
+  # Any other status of find is a failed listing: an index of a stored tree keeps its rows.
+  make_stub "$stubs-2" find "\"$real\" \"\$@\"" 'exit 2'
+  out="$(PATH="$stubs-2:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
+    || bad+=" [find rc 2: '${out:0:160}' paths='$(db_paths "$tree")']"
+  # So is a sort that fails after one line, whatever find said: both stored rows stay.
+  printf '%s\n' "# q" > "$tree/docs/q.md"
+  refresh "$tree" >/dev/null
+  before="$(db_paths "$tree")"
+  make_stub "$stubs-sort" sort 'if [ "$#" -eq 0 ]; then IFS= read -r l; printf "%s\n" "$l"; cat >/dev/null; exit 2; fi' \
+    "exec \"$(command -v sort)\" \"\$@\""
+  out="$(PATH="$stubs-sort:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(grep -c . <<<"$before")" -eq 2 && "$(db_paths "$tree")" == "$before" ]] \
+    || bad+=" [sort fails part way: '${out:0:160}' paths='$(db_paths "$tree")']"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: `pmctl context status` on a failed listing says freshness cannot be judged and exits non-zero,
+# instead of counting every stored file as deleted (CC-690).
+# Steps: index a 3-file repository; run status with the scan's awk failing; assert a non-zero exit and the
+# message; run it without the stub; assert it reports fresh.
+case_status_on_a_failed_listing_does_not_count_deletions() {
+  local name="index plan: context status on a failed listing exits non-zero instead of reporting deletions"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/status-awkfail" real out rc=0 ok
+  repo="$(new_repo plan-status 3)"
+  refresh "$repo" >/dev/null
+  real="$(command -v awk)"
+  make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>&1)" || rc=$?
+  ok="$("$PMCTL" context status "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
+  if [[ "$rc" -ne 0 && "$out" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc out='${out:0:200}' unstubbed freshness='$ok'"
+  fi
+}
+
+# Behavior: `pmctl context workflow-refresh --json` on a listing that keeps failing exits non-zero, prints
+# nothing on stdout and keeps the index, so a caller cannot take the result for a fresh one (CC-690).
+# Steps: index a 3-file repository; run workflow-refresh with the scan's awk failing, stdout and stderr apart;
+# assert a non-zero exit, an empty stdout, the message on stderr and the same stored paths and hashes; run it
+# without the stub; assert it reports fresh.
+case_workflow_refresh_on_a_failed_listing_prints_no_json() {
+  local name="index plan: workflow-refresh on a listing that keeps failing exits non-zero, prints no JSON and keeps the rows"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/workflow-awkfail" err="$tmp_root/workflow-awkfail.err" real out rc=0 ok before after
+  repo="$(new_repo plan-workflow 3)"
+  refresh "$repo" >/dev/null
+  before="$(db_rows "$repo")"
+  real="$(command -v awk)"
+  make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context workflow-refresh "$repo" --json 2>"$err")" || rc=$?
+  after="$(db_rows "$repo")"
+  ok="$("$PMCTL" context workflow-refresh "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
+  if [[ "$rc" -ne 0 && -z "$out" && "$(cat "$err")" == *"freshness cannot be judged"* \
+    && "$(grep -c . <<<"$before")" -eq 3 && "$after" == "$before" && "$ok" == fresh ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc stdout='${out:0:200}' stderr='$(head -c 200 "$err")' rows='$after' unstubbed freshness='$ok'"
+  fi
+}
+
+# Behavior: an exclusion list (.pm-dispatch/ctx/ignore) that exists but cannot be read stops the refresh and
+# the status, and the file it excludes stays out of the index (CC-690). Only where chmod 000 is enforced.
+# Steps: a 3-file repository with docs/doc2.md excluded; index it; make the list unreadable; run index, status
+# and workflow-refresh; assert each fails, names the list, and leaves the two stored rows as they were.
+case_an_unreadable_exclusion_list_stops_the_refresh() {
+  local name="index plan: an exclusion list that cannot be read stops the refresh, and the excluded file stays out"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_perm_enforcement "$name" || return 0
+  local repo list before cmd out rc bad=""
+  repo="$(new_repo plan-ignore-shut 3)"
+  list="$repo/.pm-dispatch/ctx/ignore"
+  mkdir -p "${list%/*}"
+  printf '%s\n' 'docs/doc2.md' > "$list"
+  refresh "$repo" >/dev/null
+  before="$(db_rows "$repo")"
+  [[ "$(db_paths "$repo")" == $'docs/doc1.md\ndocs/doc3.md' ]] || bad+=" [seed: '$(db_paths "$repo")']"
+  chmod 000 "$list"
+  for cmd in index status workflow-refresh; do
+    rc=0
+    out="$("$PMCTL" context "$cmd" "$repo" 2>&1)" || rc=$?
+    [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$(db_rows "$repo")" == "$before" ]] \
+      || bad+=" [$cmd: rc=$rc out='${out:0:160}' rows='$(db_rows "$repo")']"
+  done
+  chmod 600 "$list"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
+# files indexed (CC-690). Only where chmod 000 is enforced (not as root, not in native Git Bash).
+# Steps: a tree with ok/a.md and shut/b.md, shut made unreadable; index it; assert the refresh succeeds and
+# holds ok/a.md alone.
+case_a_real_unreadable_directory_keeps_indexing() {
+  local name="index plan: a real unreadable directory outside git leaves the readable files indexed"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_perm_enforcement "$name" || return 0
+  local locked="$tmp_root/find-locked" out paths
+  mkdir -p "$locked/ok" "$locked/shut"
+  printf '%s\n' "# a" > "$locked/ok/a.md"
+  printf '%s\n' "# b" > "$locked/shut/b.md"
+  chmod 000 "$locked/shut"
+  out="$(refresh "$locked")"
+  chmod 755 "$locked/shut"
+  paths="$(db_paths "$locked")"
+  if [[ "$out" == *"1 indexed"* && "$paths" == "ok/a.md" ]]; then
+    pass "$name"
+  else
+    fail "$name" "out='${out:0:200}' paths='$paths'"
+  fi
+}
+
+# Behavior: when the checked listing cannot be read back, is read back only in part, or the scan file for the
+# planner cannot be written, the refresh stops and keeps every row (CC-690).
+# Steps: index a 3-file repository; through the library, refresh once with `mapfile` of the listing failing,
+# once with it reading one line and returning 0, and once with the scan file made a directory; assert each
+# returns 1 and the stored paths are unchanged.
+case_a_scan_list_that_cannot_be_kept_keeps_the_index() {
+  local name="index plan: a scan list that cannot be read back or written stops the refresh and keeps every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo before after got bad="" step
+  repo="$(new_repo plan-keptlist 3)"
+  refresh "$repo" >/dev/null
+  before="$(db_paths "$repo")"
+  for step in read short write; do
+    got="$(bash -c '
+      . "$1/runtime/lib/pmctl-context.sh"
+      made_log="$4"
+      if [[ "$3" == read ]]; then
+        # A function takes precedence over the builtin: fail only the read-back of the listing.
+        mapfile() { [[ "${2:-}" == _ctx_scan_abs ]] && return 1; builtin mapfile "$@"; }
+      elif [[ "$3" == short ]]; then
+        # What the builtin does when a read fails part way: the lines so far, and status 0.
+        mapfile() { if [[ "${2:-}" == _ctx_scan_abs ]]; then builtin mapfile -n 1 "$@"; else builtin mapfile "$@"; fi; }
+      else
+        # The run'"'"'s scratch directory, with a directory where the scan file goes.
+        mktemp() { local d; d="$(command mktemp "$@")" || return; [[ "$*" == *ctx-XXXXXX* ]] && { mkdir "$d/scan"; printf "%s\n" "$d" >> "$made_log"; }; printf "%s\n" "$d"; }
+      fi
+      _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 1 repo >/dev/null 2>&1
+      echo "rc=$?"
+    ' _ "$REPO_ROOT" "$repo" "$step" "$tmp_root/keptlist-made" 2>&1)" || true
+    after="$(db_paths "$repo")"
+    [[ "$got" == "rc=1" && -n "$before" && "$after" == "$before" ]] || bad+=" [$step: $got rows=$(grep -c . <<<"$after" || true)]"
+  done
+  # The scratch directories the stub made keep their scan directory, which the cleanup does not remove.
+  local made
+  while IFS= read -r made; do
+    [[ "$made" == /* && -d "$made" ]] && rm -rf -- "$made"
+  done < <(cat "$tmp_root/keptlist-made" 2>/dev/null || true)
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: a scan that succeeds and lists no file still removes the rows of the files that are gone, so
+# the check for a failed scan does not keep a stale index (CC-690).
+# Steps: index a 3-file repository, remove all three from git and the tree, refresh; assert the refresh
+# succeeds and the index holds no row.
+case_an_empty_scan_still_removes_rows() {
+  local name="index plan: a successful scan with no files still removes every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo out rows
+  local before
+  repo="$(new_repo plan-empty 3)"
+  refresh "$repo" >/dev/null
+  before="$(sqlite3 "$repo/.pm-dispatch/ctx/context.db" 'SELECT COUNT(*) FROM files;' 2>/dev/null | tr -d '\r')" || before=""
+  git -C "$repo" rm -q -r docs
+  git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m gone
+  out="$(refresh "$repo")"
+  # A count that must succeed: a database that cannot be read would also show no paths.
+  rows="$(sqlite3 "$repo/.pm-dispatch/ctx/context.db" 'SELECT COUNT(*) FROM files;' 2>/dev/null | tr -d '\r')" || rows="unreadable"
+  if [[ "$out" != FAILED* && "$before" == 3 && "$rows" == 0 ]]; then
+    pass "$name"
+  else
+    fail "$name" "out='${out:0:200}' before=$before rows=$rows"
+  fi
+}
+
+# Behavior: the stat flavour is probed once per process however many batched stat calls follow (CC-690):
+# the probe used to run inside $(...), where its cached answer was lost.
+# Steps: source the library with a logging stat stub, make one _ctx_batch_mtimes and one
+# _ctx_batch_stat_records call; assert the probe on "." ran once.
+case_the_stat_flavour_is_probed_once() {
+  local name="index plan: the stat flavour is probed once for several batched stat calls"
+  should_run "$name" || return 0
+  local stubs="$tmp_root/probe-stubs" log="$tmp_root/probe-calls" real got
+  real="$(command -v stat)"
+  : > "$log"
+  make_stub "$stubs" stat "echo \"\$*\" >> \"$log\"" "exec \"$real\" \"\$@\""
+  printf 'x\n' > "$tmp_root/probe-file.md"
+  got="$(PATH="$stubs:$PATH" bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    # Into files, not $(...): a command substitution would run each call in a subshell of its own.
+    _ctx_batch_mtimes "$2" > "$3/probe-a"
+    _ctx_batch_stat_records "$2" > "$3/probe-b"
+    [[ "$(<"$3/probe-a")" == *"$2"* && "$(<"$3/probe-b")" == *"$2"* ]] && echo done || echo "outputs: [$(<"$3/probe-a")] [$(<"$3/probe-b")]"
+  ' _ "$REPO_ROOT" "$tmp_root/probe-file.md" "$tmp_root" 2>&1)" || true
+  local probes
+  probes="$(grep -cE '^(-c %Y|-f %m) \.$' "$log" || true)"
+  if [[ "$got" == "done" && "$probes" -eq 1 ]]; then
+    pass "$name"
+  else
+    fail "$name" "got='$got' probes=$probes log=$(tr '\n' ';' < "$log")"
+  fi
+}
+
+# Behavior: a hardlinked .gitignore that already covers .pm-dispatch/ctx is left alone without a warning,
+# since nothing would be written to it; one that does not cover it keeps the warning (the pmctl-context
+# suite pins that) (CC-690).
+# Steps: a repository whose .gitignore holds the entry and is hardlinked to a file outside it (skip where
+# hardlinks cannot be made); refresh; assert success, no "hardlinked" warning, and both files unchanged.
+case_a_covered_hardlinked_gitignore_passes_quietly() {
+  local name="index plan: a hardlinked .gitignore that already covers the index passes without a warning"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo target="$tmp_root/gi-covered-target" err rc=0
+  repo="$(new_repo plan-gi-hardlink 2)"
+  printf '%s\n' '.pm-dispatch/ctx' > "$target"
+  if ! ln "$target" "$repo/.gitignore" 2>/dev/null; then
+    skip "$name" "this filesystem cannot make a hardlink"; return 0
+  fi
+  err="$("$PMCTL" context index "$repo" 2>&1 >/dev/null)" || rc=$?
+  if [[ "$rc" -eq 0 && "$err" != *hardlinked* && "$(cat "$target")" == ".pm-dispatch/ctx" ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc stderr='${err:0:200}' target='$(cat "$target")'"
+  fi
+}
+
+# Behavior: in a git repository whose root holds a literal backslash and a t, the one-awk scan keeps the
+# root as it is (it reaches awk through the environment, which does not decode escapes) (CC-690).
+# Steps: a git repository at such a root (skip where the name cannot be made); index it twice; assert every
+# file is indexed and then skipped.
+case_a_backslash_in_a_git_root_keeps_the_index() {
+  local name="index plan: a git root named with a literal backslash and a t is scanned and its rows are kept"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_special_filenames "$name" || return 0
+  local root="$tmp_root/git\\tb" out second
+  mkdir -p "$root/docs"
+  printf '%s\n' "# a" > "$root/docs/a.md"
+  printf '%s\n' "# b" > "$root/docs/b.md"
+  git init -q "$root"
+  git -C "$root" add -A >/dev/null 2>&1
+  git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q -m docs
+  out="$(refresh "$root")"
+  second="$(refresh "$root")"
+  if [[ "$out" == *"2 indexed, 0 skipped"* && "$second" == *"0 indexed, 2 skipped"* ]]; then
+    pass "$name"
+  else
+    fail "$name" "first='$out' second='$second' paths='$(db_paths "$root" | tr '\n' ' ')'"
+  fi
+}
+
 # make_stub <dir> <tool> <script line>...: an executable `tool` in <dir> (created if needed) made of a /bin/sh
 # shebang and the given lines, to put in front of the real one on PATH.
 make_stub() {
@@ -474,5 +895,18 @@ case_a_planner_that_cannot_run_keeps_the_index
 case_a_localized_stat_keeps_every_file
 case_a_stat_that_ignores_lc_all_still_keeps_every_file
 case_process_count_does_not_grow_with_the_number_of_files
+case_a_covered_tree_starts_no_setup_process
+case_the_awk_scan_keeps_the_paths_of_the_pattern_loop
+case_a_failed_scan_keeps_the_index
+case_an_empty_scan_still_removes_rows
+case_a_find_that_reports_an_unreadable_directory_keeps_indexing
+case_a_real_unreadable_directory_keeps_indexing
+case_status_on_a_failed_listing_does_not_count_deletions
+case_workflow_refresh_on_a_failed_listing_prints_no_json
+case_an_unreadable_exclusion_list_stops_the_refresh
+case_a_scan_list_that_cannot_be_kept_keeps_the_index
+case_the_stat_flavour_is_probed_once
+case_a_covered_hardlinked_gitignore_passes_quietly
+case_a_backslash_in_a_git_root_keeps_the_index
 
 th_summary

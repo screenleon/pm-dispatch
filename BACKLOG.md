@@ -166,6 +166,7 @@ CC-001/CC-002 were consumed by PR #24 fix bundle inline, with no standalone entr
 | CC-721 | 🟢 someday | **[codex 模型清單快取還新但讀不到時不會重新查詢]** 自己擁有但沒有讀取權限（例如 0200）的快取檔仍被當成可用，`cat` 失敗後不查 codex，直接用備用固定版本。讀取失敗時應當作沒有快取，照常查詢。 | connector | 2027-01-01 | feedback:2027-01-01 pr:#819 | P3 | hygiene |
 | CC-722 | 🟢 someday | **[main 前進後，gate 不能沿用上一輪審查]** 每合併一個 PR，下一個 PR 的 base 就變了，targeted 重審因為 base 不同而無效，只能重跑完整初審；初審若有一項不阻擋的 finding 決定接受不修，targeted 也永遠發布不了 GO。兩者都讓已經修好的 PR 多花一輪 Codex 額度與一兩個小時。 | ops/gate | 2027-01-01 | feedback:2027-01-01 pr:#819 pr:#821 pr:#822 | P2 | design |
 | CC-723 | 🟢 someday | **[分片入口檔是 CRLF 或含 NUL 時，registry lint 仍通過]** 比對前先去掉行尾的 CR，Bash 讀檔也會丟掉 NUL，所以 `#!/usr/bin/env bash\r` 或 shebang 裡的 NUL 都能通過，直接執行卻是 exit 127。`.gitattributes` 已讓 `*.sh` 用 LF，一般只出現在本機工作檔，而且執行時會失敗，不會被當成通過。 | ops/test | 2027-01-01 | pr:#824 | P3 | hygiene |
+| CC-724 | 🟢 someday | **[`find` 只讀到部分目錄時，那些目錄裡已索引的檔案會被刪除]** 非 git 目錄與記憶平面的 `find` 讀不到一個子目錄（結束碼 1）時，刷新照樣索引它列出的檔案，對帳卻把讀不到的目錄裡原有的列當成已刪除。main 就是這樣，#826 只多印一行警告。 | ops/memory | 2027-01-02 | pr:#826 | P3 | hygiene |
 
 ---
 
@@ -2546,6 +2547,18 @@ symlink 或改名的 adapter 仍被拒絕。
 
 **第 16 步已做（2026-12-31，`query` 只讀片段需要的文字）**：原生 Windows 的新量測（i7-1065G7、Git Bash、單機 5 次）：Claude hook 實際走的 `prompt-scan --defer-event --no-refresh` 中位數 1,235 ms，其中 `query` 912 ms，是最大的一段。原因：全文語句把整個 chunk（最多 2,000 字）送回 bash，但只用前 80 字當片段；bash 從管線一次讀一個位元組，8 個詞約 160 列、約 150 KB，在原生 Windows 每個位元組都是一次慢的 read。現在 SQL 只送前 100 字，並先把 Tab 換成空白。Linux 上同一個查詢：輸出 151,160 → 23,559 位元組，collect 69 → 25 ms；原生 Windows 待實測。**行為改變（修正）**：chunk 任何位置有 Tab 時，舊程式把該列切錯欄，分數的 bm25 變 0、line_end 退回起始行、片段停在 Tab 前；現在三者都正確。對本 repo 的索引以 7 組詞、三種 domain 比對 1,776 列，只有含 Tab 的 chunk 那列不同（`gate-policy.sh:61`：bm25 0 → 735，line_end 61 → 80）。原本釘住舊行為的案例改為 `case_batch_fts_text_is_a_short_prefix_without_tabs`。
 
+
+**第 17 步已做（2027-01-02，索引刷新的 setup、scan、stats）**：第 5 步留下的三段（原生 Windows 各約 270 毫秒）。一、setup：`.gitignore` 已經涵蓋 `.pm-dispatch/ctx` 時（第一次建索引後就會如此），`_ctx_ensure_gitignore` 在檢查連結數的 `stat` 與 `git check-ignore` 之前就返回，因為不需要寫入；`dirname` 改成參數展開；目錄已存在就不跑 `mkdir`。已經涵蓋的硬連結 `.gitignore` 從此不再印警告（反正不會寫入）。二、scan：`.pm-dispatch/ctx/ignore` 沒有模式時，`git ls-files` 的輸出改由一個 `awk` 過濾，取代逐位元組讀管線的 bash 迴圈；root 走環境變數、`LC_ALL=C` 逐位元組比對；有模式時仍走原本的迴圈。三、stats：`_ctx_stat_style` 改成 `_ctx_stat_style_init`，在呼叫端的 shell 設定快取，不再經 `$(...)` 在子殼層裡遺失。
+- 等價性：scan 的輸出與 main 逐位元組相同（本 repo 551 個路徑；巢狀的 node_modules、vendor、.cache、.pm-dispatch，近似名稱，被 git 加引號的名稱，root 含反斜線，`core.quotePath=false` 下的非 UTF-8 位元組）。
+- 量測（雲端 Linux，git 經過一層包裝，每次 git 呼叫較慢）：空刷新暖 p50 約 252 → 180 毫秒（交錯兩輪）；setup 46 → 3、scan 71 → 47 毫秒。原生 Windows 待量。
+- 測試：`test-context-index-plan.sh` 兩個新案例（已涵蓋的樹刷新時不跑 dirname、mkdir、git check-ignore 與連結數 stat；awk 掃描與模式迴圈留下相同路徑）；四種變異（拿掉涵蓋捷徑、一律 mkdir、awk 不排除 vendor、awk 漏掉 jsx）都會失敗；mawk 下 19 項全過。
+- 初審（`gate-20270102-003548-f3037c`）NO-GO：scan 的 `awk` 失敗時呼叫端看不到（`mapfile < <(...)` 丟掉結束碼），對帳把沒列出的檔案當成已刪除，回報成功；`git ls-files` 失敗在 main 上就會清空索引。現在列檔輸出先寫到檔案、檢查結束碼，awk 路徑要求 git、awk、sort 三段都成功，迴圈路徑要求 git 與 sort 成功；失敗就停止刷新、保留原有的列。非 git 目錄與記憶平面用 `find | sort` 列檔，只看 sort 的結束碼：`find` 讀不到一個子目錄時回傳 1 但仍列出其他檔案，pmctl 開了 pipefail，若照整條管線判斷，這種目錄每次刷新都會失敗（重審前由電腦上的 session 讀程式發現並重現）。同時補上審查指出的測試缺口：stat 探測只跑一次、已涵蓋的硬連結 `.gitignore` 不印警告、git repo 的 root 含反斜線、真的沒有檔案的成功掃描仍會刪列。
+- 原生 Windows（Git Bash 5.2.15、gawk 5.0.0、外部程式啟動約 32 到 40 毫秒，551 檔，main 與 head 交錯各兩輪）：warm p50 1,927 / 1,953 → 1,652 / 1,617 毫秒（約 −16%）；setup 238 / 249 → 56 / 59、scan 339 / 335 → 228 / 223、stats 266 / 267 → 234 / 247。head 剩下最大的一段是 `sha1_candidates` 約 313 毫秒。stats 段沒有少跑行程（沒有變動的刷新只呼叫一次批次 `stat`），省下的應該是少一個 `$(...)` 子殼層，這點是推論。
+- 第三次審查（`gate-20270102-024503-82647e`）NO-GO：真實 `chmod 000` 的檢查在原生 Git Bash 上失敗（那裡 `chmod 000` 沒有作用），改成獨立案例、用 `th_require_perm_enforcement` 判斷。同時補上：`find` rc 1 且沒列出任何檔案時改為失敗（main 上會清空索引）；`pmctl context status` 遇到列檔失敗時改為報錯、非零結束，不再把每個檔案都算成已刪除；`scan.list` 讀回、`scan` 寫入失敗與 `find` 其他錯誤碼的測試。
+- 第四次審查（`gate-20270102-032711-86c3ed`）NO-GO：非 git 目錄列檔時 `sort` 失敗的檢查沒有測試。補上測試；同時採用審查附的修法，清單最後多寫一行 `@end`，讀回後必須是最後一行，因為 `mapfile` 讀到一半出錯仍回傳 0（不增加行程）。`workflow-refresh --json` 遇到列檔持續失敗時不輸出 JSON、回傳非零（main 會輸出索引已清空卻寫 `fresh` 的 JSON），與 `pmctl gate run`、`pmctl pm prepare` 用的包裝一致。
+- 第五次審查（`gate-20270102-044609-660850`，改動超過 500 行，改為 full、五位 reviewer）NO-GO：一、`.pm-dispatch/ctx/ignore` 存在但讀不到時，列檔在 `if !` 裡呼叫、errexit 不生效，會帶著空的排除清單繼續，被排除的檔案進了索引（這個 PR 造成；main 是清空索引）。現在讀不到就報錯並停止刷新與 status。二、`workflow-refresh --json` 列檔失敗沒有測試。兩者都照審查附的修法補上，各一個案例。`find` 讀不到部分目錄時刪掉那裡原有的列，是 main 就有的行為，記成 [[CC-724]]。
+- 沒做：`_ctx_db_init` 與讀已存列的兩個 `sqlite3` 合併（pragma 會輸出、錯誤語意不同，原生 sqlite3 也不能在腳本裡讀 `/tmp` 路徑）；write 階段（約 160 毫秒）的 fts5 探測兩個 `sqlite3`。
+
 **沒做/代價**：每則提示都啟動一個背景工作者並雜湊全部候選檔案（沒有去抖，也沒有用 `git status` 指紋跳過：前者把過期期從一則提示拉長成一段時間，後者是否等價於內容判準未驗證）；沒有改用 `mkdir_lock`（它的擁有者 PID 是馬上結束的 hook，會被誤判為死亡）；沒有 `setsid`（原生 Windows 沒有）；工作者單次索引超過 3 分鐘會讓下一則提示接管而出現兩個並行工作者（資料安全，只是重複工作）；工作者收尾時「讀擁有者再刪鎖」兩步之間若剛好被接管，舊工作者可能刪掉新鎖（risk 審查，靜態推演，需要單次索引超過 3 分鐘；影響只是衍生快取的協調，下一則提示會重新建立鎖）；不可寫入 `.pm-dispatch/ctx` 時不刷新也沒有訊息；以字串「left for the next run」判斷是否還有剩（沒有機器可讀訊號）；宿主拆背景行程時工作者被打斷、下一則重來；初次建索引的總時間比同步更長（背景與前景共用 CPU），第一批之前沒有任何提示；同時兩則提示的單一建置者只用替身驗證，沒有在真實並行下量；回報者的機器沒量。
 
 ## CC-691 — pr-gate 在 reviewers 結束後的收尾階段太久 🔵 active
@@ -3065,6 +3078,16 @@ symlink 或改名的 adapter 仍被拒絕。
 **Done-when**：重現上面兩種情況，都能以 targeted 取得可驗證的 GO；main 改到 PR 檔案、或把阻擋的 finding 標成接受時，仍要求完整初審或被拒絕。
 
 **See**：[[CC-691]]（gate 收尾的其他步驟）；#819、#821、#822。
+
+## CC-724 — `find` 只讀到部分目錄時，那些目錄裡已索引的檔案會被刪除 🟢 someday
+
+**Problem**：#826 第五次審查（`gate-20270102-044609-660850`）architecture-reviewer 的不阻擋 finding（只讀程式，沒有另外重現）。非 git 目錄與記憶平面的列檔用 `find`，一個子目錄讀不到時結束碼是 1，刷新照樣索引列出的檔案並印警告；對帳只看這次列出的路徑，所以讀不到的目錄裡原有的列會被刪除，之後這些檔案就查不到。main 上也是如此。
+
+**Requirement**：`find` 結束碼 1 時，保留位於讀不到的目錄底下的舊列（需要知道是哪些目錄，例如從 `find` 的 stderr 取得），或明確記錄為已知限制。
+
+**Done-when**：在有 `chmod 000` 子目錄的非 git 目錄刷新後，原本在該子目錄下的列仍在，或文件寫明這是預期行為。
+
+**See**：[[CC-690]]；#826。
 
 ## CC-723 — 分片入口檔是 CRLF 或含 NUL 時，registry lint 仍通過 🟢 someday
 

@@ -158,6 +158,12 @@ _ctx_ensure_gitignore() {
     printf 'context index: .gitignore is not a regular file; skipping auto-patch\n' >&2
     return 0
   fi
+  # Already covered by the file itself (the usual case once an index has run here): nothing to write, so
+  # neither the link count nor git needs asking. artifact_gitignore_covers is pure bash; the `stat` and
+  # the `git check-ignore` below are a process each on every refresh (CC-690).
+  if [[ -f "$gitignore" ]] && artifact_gitignore_covers "$gitignore" "$PM_CTX_LEAF"; then
+    return 0
+  fi
   if [[ -f "$gitignore" ]]; then
     local nlink
     nlink="$(stat -c '%h' "$gitignore" 2>/dev/null || stat -f '%l' "$gitignore" 2>/dev/null || printf '1')"
@@ -469,7 +475,7 @@ _ctx_file_sha1() {
   _portable_sha1 < "$f" 2>/dev/null || _ctx_fallback unknown
 }
 
-# _ctx_stat_style
+# _ctx_stat_style_init
 # Probe once per process whether `stat` takes GNU (`-c`) or BSD (`-f`)
 # format flags, caching the answer in $_CTX_STAT_STYLE. A batch of files can
 # have some entries fail (unreadable, vanished mid-scan) while most succeed,
@@ -477,7 +483,10 @@ _ctx_file_sha1() {
 # "some of these files errored" -- probing once against a path known to
 # exist (the shell's own cwd) avoids ever needing to guess from a batch
 # call's mixed-outcome exit status.
-_ctx_stat_style() {
+# It sets the variable in the calling shell and prints nothing: it used to print the answer and be called
+# as $(_ctx_stat_style), whose subshell lost the cache on return, so every batched call probed again with
+# one more `stat` (CC-690).
+_ctx_stat_style_init() {
   if [[ -z "${_CTX_STAT_STYLE:-}" ]]; then
     if stat -c '%Y' . >/dev/null 2>&1; then
       _CTX_STAT_STYLE=gnu
@@ -485,7 +494,6 @@ _ctx_stat_style() {
       _CTX_STAT_STYLE=bsd
     fi
   fi
-  printf '%s' "$_CTX_STAT_STYLE"
 }
 
 # _ctx_batch_run <cmd...> -- <abs_path...>
@@ -541,7 +549,8 @@ _ctx_batch_run() {
 # reindex" rather than staying silently stale.
 _ctx_batch_mtimes() {
   [[ $# -gt 0 ]] || return 0
-  if [[ "$(_ctx_stat_style)" == gnu ]]; then
+  _ctx_stat_style_init
+  if [[ "$_CTX_STAT_STYLE" == gnu ]]; then
     _ctx_batch_run stat -c '%Y %n' -- "$@"
   else
     _ctx_batch_run stat -f '%m %N' -- "$@"
@@ -556,7 +565,8 @@ _ctx_batch_stat_records() {
   [[ $# -gt 0 ]] || return 0
   # LC_ALL=C: the file type is a word ("regular file"), and stat translates it to the user's language
   # (a Chinese locale prints another word entirely); the planner reads the English one.
-  if [[ "$(_ctx_stat_style)" == gnu ]]; then
+  _ctx_stat_style_init
+  if [[ "$_CTX_STAT_STYLE" == gnu ]]; then
     LC_ALL=C _ctx_batch_run stat -c $'%Y\x1f%s\x1f%F\x1f%n' -- "$@"
   else
     LC_ALL=C _ctx_batch_run stat -f $'%m\x1f%z\x1f%HT\x1f%N' -- "$@"
@@ -584,7 +594,7 @@ _ctx_index_plan() {
 _ctx_index_tmp_cleanup() {
   local dir="${1:-}"
   [[ -n "$dir" && -d "$dir" ]] || return 0
-  rm -f -- "$dir/batch.sql" "$dir/known" "$dir/stats" "$dir/scan" "$dir/cands" "$dir/verify" "$dir/sha1s" "$dir/drops" "$dir/long" 2>/dev/null
+  rm -f -- "$dir/batch.sql" "$dir/known" "$dir/stats" "$dir/scan" "$dir/scan.list" "$dir/cands" "$dir/verify" "$dir/sha1s" "$dir/drops" "$dir/long" 2>/dev/null
   rmdir -- "$dir" 2>/dev/null || true
 }
 
@@ -1000,9 +1010,9 @@ _ctx_find_index_files() {
   local root="$1" mode="$2"
   case "$mode" in
     memory)
-      find "$root" \
+      _ctx_find_sorted "$root" \
         -not -path '*/.pm-dispatch/*' \
-        -type f \( -name '*.md' -o -name '*.jsonl' \) 2>/dev/null | sort
+        -type f \( -name '*.md' -o -name '*.jsonl' \)
       ;;
     *)
       # Prefer git's own view of the tree: it respects every nested
@@ -1046,7 +1056,29 @@ _ctx_find_index_files_git() {
       line="${line%$'\r'}"
       [[ -z "$line" || "$line" == \#* ]] && continue
       extra_patterns+=("$line")
-    done < "$ignore_file"
+    done < "$ignore_file" || {
+      # Without its patterns the scan would index the files the user excluded. errexit does not stop this
+      # function when its caller checks the status (`if ! ...`), so the failed open is checked here.
+      printf 'pmctl context: cannot read the exclusion list %s\n' "$ignore_file" >&2
+      return 1
+    }
+  fi
+  if [[ "${#extra_patterns[@]}" -eq 0 ]]; then
+    # The same filter as the loop below, in one awk: the loop reads its pipe one byte at a time, which on
+    # native Windows made the scan phase about 280 ms for ~540 paths (CC-690). The root comes in through
+    # the environment (awk -v would decode backslashes in it), and LC_ALL=C keeps the match byte-wise for
+    # a path that is not valid in the user's locale.
+    git -C "$root" ls-files --cached --others --exclude-standard 2>/dev/null \
+      | PMCTL_SCAN_ROOT="$root" LC_ALL=C awk '
+          BEGIN { root = ENVIRON["PMCTL_SCAN_ROOT"] }
+          /(^|\/)(\.pm-dispatch|node_modules|vendor|\.cache)\// { next }
+          /\.(sh|bash|go|py|ts|tsx|js|jsx|md|yaml|yml|json|txt)$/ { print root "/" $0 }
+        ' | sort
+    # Every stage has to succeed: a scan that stops early lists fewer files, and the reconciliation of the
+    # refresh would then delete the rows of the rest as if their files were gone.
+    local -a _ctx_scan_status=("${PIPESTATUS[@]}")
+    [[ "${_ctx_scan_status[*]}" == "0 0 0" ]] || return 1
+    return 0
   fi
   git -C "$root" ls-files --cached --others --exclude-standard 2>/dev/null \
     | while IFS= read -r rel; do
@@ -1063,6 +1095,10 @@ _ctx_find_index_files_git() {
             ;;
         esac
       done | sort
+  # git and sort have to succeed, for the reason given above (the loop in between reports the status of its
+  # last command, not of the listing).
+  local -a _ctx_scan_status=("${PIPESTATUS[@]}")
+  [[ "${_ctx_scan_status[0]}" == 0 && "${_ctx_scan_status[2]}" == 0 ]]
 }
 
 # True if $1 (a path relative to repo root) matches any of the remaining
@@ -1088,7 +1124,7 @@ _ctx_path_matches_ignore_patterns() {
 # directory names directly, since there is no .gitignore to consult here.
 _ctx_find_index_files_walk() {
   local root="$1"
-  find "$root" \
+  _ctx_find_sorted "$root" \
     -not -path '*/.git/*' \
     -not -path '*/.pm-dispatch/*' \
     -not -path '*/node_modules/*' \
@@ -1112,7 +1148,33 @@ _ctx_find_index_files_walk() {
       -name '*.yaml' -o -name '*.yml'  -o \
       -name '*.json' -o \
       -name '*.txt' \
-    \) 2>/dev/null | sort
+    \)
+}
+
+# _ctx_find_sorted <find arguments...>: `find <arguments> | sort` for a listing the refresh relies on, which
+# stops when a listing fails. find exits 1 when one directory cannot be read, while it still lists every
+# other file, and that listing is what a refresh has always indexed (with pipefail on, as pmctl runs, the
+# pipeline itself would report the 1 and stop every refresh of such a tree), so a 1 with a listing only prints
+# a warning. A 1 with nothing listed fails: it cannot be told from a tree that could not be read at all, whose
+# rows the reconciliation would delete. Any other status of find (a signal, a bad invocation) or a failed
+# sort fails too.
+_ctx_find_sorted() {
+  local out status find_rc sort_rc
+  # The statuses ride on a last line of their own, so the listing needs no scratch file.
+  out="$(find "$@" 2>/dev/null | sort; printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")"
+  status="${out##*$'\n'}"
+  out="${out%$'\n'*}"
+  out="${out%$'\n'}"
+  find_rc="${status% *}"
+  sort_rc="${status#* }"
+  [[ "$sort_rc" == 0 ]] || return 1
+  case "$find_rc" in
+    0) ;;
+    1) [[ -n "$out" ]] || return 1
+       printf 'pmctl context index: find could not read part of the tree; files there are left out\n' >&2 ;;
+    *) return 1 ;;
+  esac
+  [[ -z "$out" ]] || printf '%s\n' "$out"
 }
 
 # ── Shared index core (plane-agnostic) ────────────────────────────────────────
@@ -1128,9 +1190,16 @@ _ctx_index_tree() {
   _ctx_now_ms_var _ctx_start_ms
   pm_timing_phase index.setup
 
-  local db_dir
-  db_dir="$(dirname "$db")"
-  if ! mkdir -p "$db_dir" 2>/dev/null; then
+  # dirname without the process (no slash means ".", a leading-only slash means "/"), and no `mkdir`
+  # when the directory is already there: each is a process on every refresh (CC-690).
+  local db_dir="$db"
+  while [[ "$db_dir" == */ && "$db_dir" != "/" ]]; do db_dir="${db_dir%/}"; done
+  case "$db_dir" in
+    /) ;;
+    */*) db_dir="${db_dir%/*}"; [[ -n "$db_dir" ]] || db_dir="/" ;;
+    *)   db_dir="." ;;
+  esac
+  if [[ ! -d "$db_dir" ]] && ! mkdir -p "$db_dir" 2>/dev/null; then
     printf 'pmctl context index: cannot create %s\n' "$db_dir" >&2
     return 1
   fi
@@ -1189,8 +1258,26 @@ _ctx_index_tree() {
   # about half a millisecond a file each (CC-690), which is most of a refresh that changes nothing.
   pm_timing_phase index.scan
   local -a _ctx_scan_abs=()
-  mapfile -t _ctx_scan_abs < <(_ctx_find_index_files "$root" "$mode")
-  printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"
+  # A listing that failed must stop the refresh here, the way a planner that did not run does below: read
+  # through `< <(...)` its status was lost, and the reconciliation deleted the rows of every file it had not
+  # listed while the run reported success (a failing `git ls-files` emptied the index this way).
+  if ! _ctx_find_index_files "$root" "$mode" > "$ctx_tmp/scan.list"; then
+    printf 'pmctl context index: listing the files to index failed; the index is kept as it was\n' >&2
+    _ctx_index_tmp_cleanup "$ctx_tmp"
+    return 1
+  fi
+  # Both steps are checked for the same reason: a list that cannot be read back, or a scan file that cannot
+  # be written, would leave the planner and the reconciliation with fewer paths than the tree holds. mapfile
+  # returns 0 when a read fails part way, so the list ends in a mark (no path: paths here are absolute) that
+  # has to come back as the last line.
+  if ! printf '%s\n' '@end' >> "$ctx_tmp/scan.list" || ! mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list" \
+    || [[ "${#_ctx_scan_abs[@]}" -eq 0 || "${_ctx_scan_abs[${#_ctx_scan_abs[@]}-1]}" != '@end' ]] \
+    || ! unset '_ctx_scan_abs[${#_ctx_scan_abs[@]}-1]' \
+    || ! printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"; then
+    printf 'pmctl context index: the list of files to index could not be kept; the index is kept as it was\n' >&2
+    _ctx_index_tmp_cleanup "$ctx_tmp"
+    return 1
+  fi
 
   # One stat pass for every candidate: mtime, size and file type, keyed by the exact path.
   pm_timing_phase index.stats
@@ -1602,10 +1689,16 @@ pmctl_context_status() {
     # fast path did before it was fixed -- this loop is a separate call site
     # with its own copy of the same per-file cost, so it needed the same fix).
     local -a _status_abs=()
+    # A listing that failed cannot say what changed: every stored file would count as deleted.
+    local _status_list
+    if ! _status_list="$(_ctx_find_index_files "$repo_root" repo)"; then
+      printf 'pmctl context status: listing the files to index failed; freshness cannot be judged\n' >&2
+      return 1
+    fi
     while IFS= read -r abs; do
       [[ -f "$abs" ]] || continue
       _status_abs+=("$abs")
-    done < <(_ctx_find_index_files "$repo_root" repo)
+    done <<< "$_status_list"
     declare -A _status_cur_mtimes=()
     if [[ "${#_status_abs[@]}" -gt 0 ]]; then
       local _sm_mtime _sm_path
