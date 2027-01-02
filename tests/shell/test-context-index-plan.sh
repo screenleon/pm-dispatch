@@ -445,23 +445,23 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
 
 # Behavior: `pmctl context status` on a failed listing says freshness cannot be judged and exits non-zero,
 # instead of counting every stored file as deleted (CC-690).
-# Steps: index a 3-file repository; run status with the scan's awk failing; assert a non-zero exit and the
-# message; run it without the stub; assert it reports fresh.
+# Steps: index a 3-file repository; run status with the scan's awk failing, stdout and stderr apart; assert a
+# non-zero exit, no JSON on stdout and the message on stderr; run it without the stub; assert it reports fresh.
 case_status_on_a_failed_listing_does_not_count_deletions() {
   local name="index plan: context status on a failed listing exits non-zero instead of reporting deletions"
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
-  local repo stubs="$tmp_root/status-awkfail" real out rc=0 ok
+  local repo stubs="$tmp_root/status-awkfail" err="$tmp_root/status-awkfail.err" real out rc=0 ok
   repo="$(new_repo plan-status 3)"
   refresh "$repo" >/dev/null
   real="$(command -v awk)"
   make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
-  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>&1)" || rc=$?
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>"$err")" || rc=$?
   ok="$("$PMCTL" context status "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
-  if [[ "$rc" -ne 0 && "$out" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
+  if [[ "$rc" -ne 0 && -z "$out" && "$(cat "$err")" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
     pass "$name"
   else
-    fail "$name" "rc=$rc out='${out:0:200}' unstubbed freshness='$ok'"
+    fail "$name" "rc=$rc stdout='${out:0:200}' stderr='$(head -c 200 "$err")' unstubbed freshness='$ok'"
   fi
 }
 
@@ -517,6 +517,39 @@ case_an_unreadable_exclusion_list_stops_the_refresh() {
   done
   chmod 600 "$list"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: an exclusion list that is read only in part stops the listing, so the patterns after the failed
+# read cannot be lost (`read` returns the same status at the end of a file and on a read error); a list with
+# CRLF line ends, a non-ASCII pattern and no newline at the end is read whole (CC-690).
+# Steps: a 3-file repository whose list excludes docs/doc1.md then docs/doc2.md, with a UTF-8 comment, CRLF and
+# no final newline; list through the library with `read` stopping after one line, then with the builtin (the
+# library under a UTF-8 locale where one is installed); assert the first fails with the message and the second
+# lists docs/doc3.md alone.
+case_an_exclusion_list_read_in_part_stops_the_listing() {
+  local name="index plan: an exclusion list read only in part stops the listing, and a whole one is read as written"
+  should_run "$name" || return 0
+  local repo list out rc=0 whole utf8
+  repo="$(new_repo plan-ignore-part 3)"
+  list="$repo/.pm-dispatch/ctx/ignore"
+  mkdir -p "${list%/*}"
+  printf '# r\303\251sum\303\251\r\ndocs/doc1.md\r\ndocs/doc2.md' > "$list"
+  out="$(bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    # A function takes precedence over the builtin: the second read fails as a read error would, and
+    # clears the line as the builtin does.
+    _reads=0
+    read() { _reads=$((_reads + 1)); [[ "$_reads" -le 1 ]] || { line=""; return 1; }; builtin read "$@"; }
+    _ctx_find_index_files_git "$2"
+  ' _ "$REPO_ROOT" "$repo" 2>&1)" || rc=$?
+  utf8="$(locale -a 2>/dev/null | grep -m1 -iE "^(c|en_us)\.utf-?8$" || true)"
+  whole="$(LC_ALL="${utf8:-C}" bash -c '. "$1/runtime/lib/pmctl-context.sh"; _ctx_find_index_files_git "$2"' \
+    _ "$REPO_ROOT" "$repo" 2>&1 | sed "s|^$repo/||")" || true
+  if [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$whole" == "docs/doc3.md" ]]; then
+    pass "$name"
+  else
+    fail "$name" "part: rc=$rc out='${out:0:160}' whole: '${whole:0:160}' (locale ${utf8:-C})"
+  fi
 }
 
 # Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
@@ -904,6 +937,7 @@ case_a_real_unreadable_directory_keeps_indexing
 case_status_on_a_failed_listing_does_not_count_deletions
 case_workflow_refresh_on_a_failed_listing_prints_no_json
 case_an_unreadable_exclusion_list_stops_the_refresh
+case_an_exclusion_list_read_in_part_stops_the_listing
 case_a_scan_list_that_cannot_be_kept_keeps_the_index
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly

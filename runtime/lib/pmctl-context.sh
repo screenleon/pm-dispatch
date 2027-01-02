@@ -1046,22 +1046,45 @@ _ctx_find_index_files() {
 # the already-gitignored `.pm-dispatch/ctx/` state dir, so it is local/per-
 # checkout by default, not team-shared, unless a project deliberately
 # un-ignores it.
+# _ctx_read_exclusion_list <file>: set _CTX_EXCLUSION_PATTERNS to the patterns of an exclusion list (one per
+# line, CR stripped, blank lines and # comments skipped); an output global, not a nameref, keeps the library at
+# bash 4.0 (see memory.sh). Fails when the file cannot be opened, and
+# when it is read only in part: `read` returns the same status at the end of the file and on a read error, so
+# the bytes read, counted before the CR is stripped, must reach the size of the file. The size takes one
+# process, and only a checkout that has an exclusion list pays it.
+_ctx_read_exclusion_list() {
+  local file="$1" line size bytes=0
+  _CTX_EXCLUSION_PATTERNS=()
+  # Byte lengths for ${#line}, whatever the caller's locale.
+  local LC_ALL=C
+  size="$(wc -c < "$file" 2>/dev/null)" || return 1
+  size="${size//[[:space:]]/}"
+  [[ "$size" =~ ^[0-9]+$ ]] || return 1
+  {
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      bytes=$((bytes + ${#line} + 1))
+      line="${line%$'\r'}"
+      [[ -z "$line" || "$line" == \#* ]] && continue
+      _CTX_EXCLUSION_PATTERNS+=("$line")
+    done
+  } < "$file" || return 1
+  # A last line without a newline counts one byte more than the file holds.
+  (( bytes >= size ))
+}
+
 _ctx_find_index_files_git() {
   local root="$1" rel
   local -a extra_patterns=()
   local ignore_file="$root/.pm-dispatch/ctx/ignore"
   if [[ -f "$ignore_file" ]]; then
-    local line
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      line="${line%$'\r'}"
-      [[ -z "$line" || "$line" == \#* ]] && continue
-      extra_patterns+=("$line")
-    done < "$ignore_file" || {
+    if ! _ctx_read_exclusion_list "$ignore_file"; then
       # Without its patterns the scan would index the files the user excluded. errexit does not stop this
-      # function when its caller checks the status (`if ! ...`), so the failed open is checked here.
+      # function when its caller checks the status (`if ! ...`), so the failure is checked here.
       printf 'pmctl context: cannot read the exclusion list %s\n' "$ignore_file" >&2
       return 1
-    }
+    fi
+    # Guarded: bash before 4.4 calls an empty "${array[@]}" unbound under set -u.
+    (( ${#_CTX_EXCLUSION_PATTERNS[@]} == 0 )) || extra_patterns=("${_CTX_EXCLUSION_PATTERNS[@]}")
   fi
   if [[ "${#extra_patterns[@]}" -eq 0 ]]; then
     # The same filter as the loop below, in one awk: the loop reads its pipe one byte at a time, which on
