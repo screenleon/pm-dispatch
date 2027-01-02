@@ -1041,14 +1041,15 @@ _ctx_read_exclusion_list() {
   local file="$1" line text
   _CTX_EXCLUSION_PATTERNS=()
   # The group hides bash's warning about a NUL byte in the list, which is dropped.
-  { text="$(cat "$file")" || return 1; } 2>/dev/null
-  while [[ -n "$text" ]]; do
-    line="${text%%$'\n'*}"
-    if [[ "$text" == *$'\n'* ]]; then text="${text#*$'\n'}"; else text=""; fi
+  { text="$(cat -- "$file")" || return 1; } 2>/dev/null
+  # One pass over the text read: cutting the first line off the string at each step copied the rest of it
+  # every time, so a list of a few thousand lines took seconds. The text is already in memory, so this read
+  # cannot fail part way.
+  while IFS= read -r line; do
     line="${line%$'\r'}"
     [[ -z "$line" || "$line" == \#* ]] && continue
     _CTX_EXCLUSION_PATTERNS+=("$line")
-  done
+  done <<< "$text"
   return 0
 }
 
