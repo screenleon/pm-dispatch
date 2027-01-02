@@ -445,23 +445,23 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
 
 # Behavior: `pmctl context status` on a failed listing says freshness cannot be judged and exits non-zero,
 # instead of counting every stored file as deleted (CC-690).
-# Steps: index a 3-file repository; run status with the scan's awk failing; assert a non-zero exit and the
-# message; run it without the stub; assert it reports fresh.
+# Steps: index a 3-file repository; run status with the scan's awk failing, stdout and stderr apart; assert a
+# non-zero exit, no JSON on stdout and the message on stderr; run it without the stub; assert it reports fresh.
 case_status_on_a_failed_listing_does_not_count_deletions() {
   local name="index plan: context status on a failed listing exits non-zero instead of reporting deletions"
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
-  local repo stubs="$tmp_root/status-awkfail" real out rc=0 ok
+  local repo stubs="$tmp_root/status-awkfail" err="$tmp_root/status-awkfail.err" real out rc=0 ok
   repo="$(new_repo plan-status 3)"
   refresh "$repo" >/dev/null
   real="$(command -v awk)"
   make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
-  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>&1)" || rc=$?
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>"$err")" || rc=$?
   ok="$("$PMCTL" context status "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
-  if [[ "$rc" -ne 0 && "$out" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
+  if [[ "$rc" -ne 0 && -z "$out" && "$(cat "$err")" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
     pass "$name"
   else
-    fail "$name" "rc=$rc out='${out:0:200}' unstubbed freshness='$ok'"
+    fail "$name" "rc=$rc stdout='${out:0:200}' stderr='$(head -c 200 "$err")' unstubbed freshness='$ok'"
   fi
 }
 
@@ -516,6 +516,39 @@ case_an_unreadable_exclusion_list_stops_the_refresh() {
       || bad+=" [$cmd: rc=$rc out='${out:0:160}' rows='$(db_rows "$repo")']"
   done
   chmod 600 "$list"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: an exclusion list that is read only in part stops the refresh and the status, however little is
+# missing, so no pattern is lost or cut short; a list with CRLF line ends, a NUL and UTF-8 in a comment and no
+# newline at the end is read whole (CC-690).
+# Steps: a 3-file repository whose list excludes docs/doc1.md then docs/doc2.md; index it and assert that only
+# docs/doc3.md is stored; with a `cat` that fails after the first pattern, and one that fails one byte before the
+# end, run index and status; assert each fails, names the list, and leaves the stored row as it was.
+case_an_exclusion_list_read_in_part_stops_the_listing() {
+  local name="index plan: an exclusion list read only in part stops the listing, and a whole one is read as written"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo list before size real cut cmd out rc stubs bad=""
+  repo="$(new_repo plan-ignore-part 3)"
+  list="$repo/.pm-dispatch/ctx/ignore"
+  mkdir -p "${list%/*}"
+  printf '# r\303\251sum\303\251 \000\r\ndocs/doc1.md\r\ndocs/doc2.md' > "$list"
+  out="$(refresh "$repo")"
+  before="$(db_rows "$repo")"
+  [[ "$(db_paths "$repo")" == docs/doc3.md ]] || bad+=" [whole: '${out:0:160}' paths='$(db_paths "$repo")']"
+  size="$(wc -c < "$list")"
+  real="$(command -v cat)"
+  for cut in $((size - 12)) $((size - 1)); do
+    stubs="$tmp_root/ignore-cat-$cut"
+    make_stub "$stubs" cat "case \"\$*\" in */ctx/ignore) head -c $cut \"\$1\"; exit 1 ;; esac" "exec \"$real\" \"\$@\""
+    for cmd in index status; do
+      rc=0
+      out="$(PATH="$stubs:$PATH" "$PMCTL" context "$cmd" "$repo" 2>&1)" || rc=$?
+      [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$(db_rows "$repo")" == "$before" ]] \
+        || bad+=" [$cmd, $cut of $size bytes: rc=$rc out='${out:0:160}' rows='$(db_rows "$repo")']"
+    done
+  done
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
@@ -904,6 +937,7 @@ case_a_real_unreadable_directory_keeps_indexing
 case_status_on_a_failed_listing_does_not_count_deletions
 case_workflow_refresh_on_a_failed_listing_prints_no_json
 case_an_unreadable_exclusion_list_stops_the_refresh
+case_an_exclusion_list_read_in_part_stops_the_listing
 case_a_scan_list_that_cannot_be_kept_keeps_the_index
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly
