@@ -534,14 +534,15 @@ case_an_exclusion_list_read_in_part_stops_the_listing() {
   list="$repo/.pm-dispatch/ctx/ignore"
   mkdir -p "${list%/*}"
   printf '# r\303\251sum\303\251 \000\r\ndocs/doc1.md\r\ndocs/doc2.md' > "$list"
-  out="$(refresh "$repo")"
+  rc=0
+  out="$("$PMCTL" context index "$repo" 2>&1)" || rc=$?
   before="$(db_rows "$repo")"
-  [[ "$(db_paths "$repo")" == docs/doc3.md ]] || bad+=" [whole: '${out:0:160}' paths='$(db_paths "$repo")']"
+  [[ "$rc" -eq 0 && "$(db_paths "$repo")" == docs/doc3.md ]] || bad+=" [whole: rc=$rc '${out:0:160}' paths='$(db_paths "$repo")']"
   size="$(wc -c < "$list")"
   real="$(command -v cat)"
   for cut in $((size - 12)) $((size - 1)); do
     stubs="$tmp_root/ignore-cat-$cut"
-    make_stub "$stubs" cat "case \"\$*\" in */ctx/ignore) head -c $cut \"\$1\"; exit 1 ;; esac" "exec \"$real\" \"\$@\""
+    make_stub "$stubs" cat "case \"\$*\" in */ctx/ignore) head -c $cut \"\$2\"; exit 1 ;; esac" "exec \"$real\" \"\$@\""
     for cmd in index status; do
       rc=0
       out="$(PATH="$stubs:$PATH" "$PMCTL" context "$cmd" "$repo" 2>&1)" || rc=$?
