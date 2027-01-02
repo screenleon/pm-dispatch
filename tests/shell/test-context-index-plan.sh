@@ -392,8 +392,8 @@ case_a_failed_scan_keeps_the_index() {
 # directory it cannot read (exit 1) still has every file it listed indexed, as before the scan's status was
 # checked: only a listing that really failed stops a refresh (CC-690).
 # Steps: with a `find` stub that runs the real one and then exits 1, index a non-git tree through pmctl and
-# a memory directory through _ctx_index_tree; assert both succeed and index their files. Where not root, also
-# index a non-git tree with a real unreadable directory and assert the readable file is indexed.
+# a memory directory through _ctx_index_tree; assert both succeed and index their files, and the warning is
+# printed; with a `find` that exits 2, assert the refresh fails and keeps the row.
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
   local name="index plan: a find that reports an unreadable directory still indexes the files it listed"
   should_run "$name" || return 0
@@ -414,16 +414,71 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
     _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 0 memory >/dev/null 2>&1
   ' _ "$REPO_ROOT" "$mem" || rc=$?
   [[ "$rc" -eq 0 && "$(db_paths "$mem")" == "MEMORY.md" ]] || bad+=" [memory: rc=$rc paths='$(db_paths "$mem")']"
-  if [[ "$(id -u)" != 0 ]]; then
-    local locked="$tmp_root/find-locked"
-    mkdir -p "$locked/ok" "$locked/shut"
-    printf '%s\n' "# a" > "$locked/ok/a.md"
-    printf '%s\n' "# b" > "$locked/shut/b.md"
-    chmod 000 "$locked/shut"
-    out="$(refresh "$locked")"
-    chmod 755 "$locked/shut"
-    [[ "$out" == *"1 indexed"* && "$(db_paths "$locked")" == "ok/a.md" ]] || bad+=" [real unreadable dir: '${out:0:160}']"
+  # Any other status of find is a failed listing: an index of a stored tree keeps its rows.
+  make_stub "$stubs-2" find "\"$real\" \"\$@\"" 'exit 2'
+  out="$(PATH="$stubs-2:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
+    || bad+=" [find rc 2: '${out:0:160}' paths='$(db_paths "$tree")']"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
+# files indexed (CC-690). Only where chmod 000 is enforced (not as root, not in native Git Bash).
+# Steps: a tree with ok/a.md and shut/b.md, shut made unreadable; index it; assert the refresh succeeds and
+# holds ok/a.md alone.
+case_a_real_unreadable_directory_keeps_indexing() {
+  local name="index plan: a real unreadable directory outside git leaves the readable files indexed"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_perm_enforcement "$name" || return 0
+  local locked="$tmp_root/find-locked" out paths
+  mkdir -p "$locked/ok" "$locked/shut"
+  printf '%s\n' "# a" > "$locked/ok/a.md"
+  printf '%s\n' "# b" > "$locked/shut/b.md"
+  chmod 000 "$locked/shut"
+  out="$(refresh "$locked")"
+  chmod 755 "$locked/shut"
+  paths="$(db_paths "$locked")"
+  if [[ "$out" == *"1 indexed"* && "$paths" == "ok/a.md" ]]; then
+    pass "$name"
+  else
+    fail "$name" "out='${out:0:200}' paths='$paths'"
   fi
+}
+
+# Behavior: when the checked listing cannot be read back, or the scan file for the planner cannot be written,
+# the refresh stops and keeps every row (CC-690).
+# Steps: index a 3-file repository; through the library, refresh once with `mapfile` of the listing failing
+# and once with the scan file made a directory; assert each returns 1 and the stored paths are unchanged.
+case_a_scan_list_that_cannot_be_kept_keeps_the_index() {
+  local name="index plan: a scan list that cannot be read back or written stops the refresh and keeps every row"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo before after got bad="" step
+  repo="$(new_repo plan-keptlist 3)"
+  refresh "$repo" >/dev/null
+  before="$(db_paths "$repo")"
+  for step in read write; do
+    got="$(bash -c '
+      . "$1/runtime/lib/pmctl-context.sh"
+      if [[ "$3" == read ]]; then
+        # A function takes precedence over the builtin: fail only the read-back of the listing.
+        mapfile() { [[ "${2:-}" == _ctx_scan_abs ]] && return 1; builtin mapfile "$@"; }
+      else
+        # The run'"'"'s scratch directory, with a directory where the scan file goes.
+        mktemp() { local d; d="$(command mktemp "$@")" || return; [[ "$*" == *ctx-XXXXXX* ]] && { mkdir "$d/scan"; printf "%s\n" "$d" >> "$4"; }; printf "%s\n" "$d"; }
+      fi
+      _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 1 repo >/dev/null 2>&1
+      echo "rc=$?"
+    ' _ "$REPO_ROOT" "$repo" "$step" "$tmp_root/keptlist-made" 2>&1)" || true
+    after="$(db_paths "$repo")"
+    [[ "$got" == "rc=1" && -n "$before" && "$after" == "$before" ]] || bad+=" [$step: $got rows=$(grep -c . <<<"$after" || true)]"
+  done
+  # The scratch directories the stub made keep their scan directory, which the cleanup does not remove.
+  local made
+  while IFS= read -r made; do
+    [[ "$made" == /* && -d "$made" ]] && rm -rf -- "$made"
+  done < <(cat "$tmp_root/keptlist-made" 2>/dev/null || true)
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
@@ -743,6 +798,8 @@ case_the_awk_scan_keeps_the_paths_of_the_pattern_loop
 case_a_failed_scan_keeps_the_index
 case_an_empty_scan_still_removes_rows
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing
+case_a_real_unreadable_directory_keeps_indexing
+case_a_scan_list_that_cannot_be_kept_keeps_the_index
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly
 case_a_backslash_in_a_git_root_keeps_the_index
