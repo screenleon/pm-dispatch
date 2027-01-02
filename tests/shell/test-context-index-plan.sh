@@ -45,6 +45,11 @@ db_paths() {
   sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT path FROM files ORDER BY path;" 2>/dev/null | tr -d '\r'
 }
 
+# db_rows <repo>: path and hash of every stored file, sorted.
+db_rows() {
+  sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT path, sha1 FROM files ORDER BY path;" 2>/dev/null | tr -d '\r'
+}
+
 # db_sha1 <repo> <path>: the stored hash of one path.
 db_sha1() {
   sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT sha1 FROM files WHERE path = '$2';" 2>/dev/null | tr -d '\r'
@@ -460,6 +465,60 @@ case_status_on_a_failed_listing_does_not_count_deletions() {
   fi
 }
 
+# Behavior: `pmctl context workflow-refresh --json` on a listing that keeps failing exits non-zero, prints
+# nothing on stdout and keeps the index, so a caller cannot take the result for a fresh one (CC-690).
+# Steps: index a 3-file repository; run workflow-refresh with the scan's awk failing, stdout and stderr apart;
+# assert a non-zero exit, an empty stdout, the message on stderr and the same stored paths and hashes; run it
+# without the stub; assert it reports fresh.
+case_workflow_refresh_on_a_failed_listing_prints_no_json() {
+  local name="index plan: workflow-refresh on a listing that keeps failing exits non-zero, prints no JSON and keeps the rows"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/workflow-awkfail" err="$tmp_root/workflow-awkfail.err" real out rc=0 ok before after
+  repo="$(new_repo plan-workflow 3)"
+  refresh "$repo" >/dev/null
+  before="$(db_rows "$repo")"
+  real="$(command -v awk)"
+  make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context workflow-refresh "$repo" --json 2>"$err")" || rc=$?
+  after="$(db_rows "$repo")"
+  ok="$("$PMCTL" context workflow-refresh "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
+  if [[ "$rc" -ne 0 && -z "$out" && "$(cat "$err")" == *"freshness cannot be judged"* \
+    && "$(grep -c . <<<"$before")" -eq 3 && "$after" == "$before" && "$ok" == fresh ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc stdout='${out:0:200}' stderr='$(head -c 200 "$err")' rows='$after' unstubbed freshness='$ok'"
+  fi
+}
+
+# Behavior: an exclusion list (.pm-dispatch/ctx/ignore) that exists but cannot be read stops the refresh and
+# the status, and the file it excludes stays out of the index (CC-690). Only where chmod 000 is enforced.
+# Steps: a 3-file repository with docs/doc2.md excluded; index it; make the list unreadable; run index, status
+# and workflow-refresh; assert each fails, names the list, and leaves the two stored rows as they were.
+case_an_unreadable_exclusion_list_stops_the_refresh() {
+  local name="index plan: an exclusion list that cannot be read stops the refresh, and the excluded file stays out"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  th_require_perm_enforcement "$name" || return 0
+  local repo list before cmd out rc bad=""
+  repo="$(new_repo plan-ignore-shut 3)"
+  list="$repo/.pm-dispatch/ctx/ignore"
+  mkdir -p "${list%/*}"
+  printf '%s\n' 'docs/doc2.md' > "$list"
+  refresh "$repo" >/dev/null
+  before="$(db_rows "$repo")"
+  [[ "$(db_paths "$repo")" == $'docs/doc1.md\ndocs/doc3.md' ]] || bad+=" [seed: '$(db_paths "$repo")']"
+  chmod 000 "$list"
+  for cmd in index status workflow-refresh; do
+    rc=0
+    out="$("$PMCTL" context "$cmd" "$repo" 2>&1)" || rc=$?
+    [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$(db_rows "$repo")" == "$before" ]] \
+      || bad+=" [$cmd: rc=$rc out='${out:0:160}' rows='$(db_rows "$repo")']"
+  done
+  chmod 600 "$list"
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 # Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
 # files indexed (CC-690). Only where chmod 000 is enforced (not as root, not in native Git Bash).
 # Steps: a tree with ok/a.md and shut/b.md, shut made unreadable; index it; assert the refresh succeeds and
@@ -843,6 +902,8 @@ case_an_empty_scan_still_removes_rows
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing
 case_a_real_unreadable_directory_keeps_indexing
 case_status_on_a_failed_listing_does_not_count_deletions
+case_workflow_refresh_on_a_failed_listing_prints_no_json
+case_an_unreadable_exclusion_list_stops_the_refresh
 case_a_scan_list_that_cannot_be_kept_keeps_the_index
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly

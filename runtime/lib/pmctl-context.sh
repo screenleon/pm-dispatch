@@ -1056,7 +1056,12 @@ _ctx_find_index_files_git() {
       line="${line%$'\r'}"
       [[ -z "$line" || "$line" == \#* ]] && continue
       extra_patterns+=("$line")
-    done < "$ignore_file"
+    done < "$ignore_file" || {
+      # Without its patterns the scan would index the files the user excluded. errexit does not stop this
+      # function when its caller checks the status (`if ! ...`), so the failed open is checked here.
+      printf 'pmctl context: cannot read the exclusion list %s\n' "$ignore_file" >&2
+      return 1
+    }
   fi
   if [[ "${#extra_patterns[@]}" -eq 0 ]]; then
     # The same filter as the loop below, in one awk: the loop reads its pipe one byte at a time, which on
