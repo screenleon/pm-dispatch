@@ -405,7 +405,7 @@ case_the_stat_flavour_is_probed_once() {
   ' _ "$REPO_ROOT" "$tmp_root/probe-file.md" 2>&1)" || true
   local probes
   probes="$(grep -cE '^(-c %Y|-f %m) \.$' "$log" || true)"
-  if [[ "$got" == done && "$probes" -eq 1 ]]; then
+  if [[ "$got" == "done" && "$probes" -eq 1 ]]; then
     pass "$name"
   else
     fail "$name" "got='$got' probes=$probes log=$(tr '\n' ';' < "$log")"
