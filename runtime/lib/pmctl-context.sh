@@ -1149,12 +1149,19 @@ _ctx_find_index_files_walk() {
 }
 
 # _ctx_find_sorted_ok <status of find> <status of sort>: the status of a `find | sort` listing for the
-# refresh, which stops when a listing fails. Only sort counts: find exits 1 when one directory cannot be
-# read, while it still lists every other file, and that listing is what a refresh has always indexed
-# (with pipefail on, as pmctl runs, the pipeline itself would report the 1 and stop every refresh of
-# such a tree).
+# refresh, which stops when a listing fails. find exits 1 when one directory cannot be read, while it still
+# lists every other file, and that listing is what a refresh has always indexed (with pipefail on, as pmctl
+# runs, the pipeline itself would report the 1 and stop every refresh of such a tree), so a 1 only prints a
+# warning. Any other status of find (a signal, a bad invocation) or a failed sort fails the listing.
 _ctx_find_sorted_ok() {
-  [[ "${2:-1}" == 0 ]]
+  local find_rc="${1:-1}" sort_rc="${2:-1}"
+  [[ "$sort_rc" == 0 ]] || return 1
+  case "$find_rc" in
+    0) return 0 ;;
+    1) printf 'pmctl context index: find could not read part of the tree; files there are left out\n' >&2
+       return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # ── Shared index core (plane-agnostic) ────────────────────────────────────────
@@ -1246,8 +1253,13 @@ _ctx_index_tree() {
     _ctx_index_tmp_cleanup "$ctx_tmp"
     return 1
   fi
-  mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list"
-  printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"
+  # Both steps are checked for the same reason: a list that cannot be read back, or a scan file that cannot
+  # be written, would leave the planner and the reconciliation with fewer paths than the tree holds.
+  if ! mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list" || ! printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"; then
+    printf 'pmctl context index: the list of files to index could not be kept; the index is kept as it was\n' >&2
+    _ctx_index_tmp_cleanup "$ctx_tmp"
+    return 1
+  fi
 
   # One stat pass for every candidate: mtime, size and file type, keyed by the exact path.
   pm_timing_phase index.stats

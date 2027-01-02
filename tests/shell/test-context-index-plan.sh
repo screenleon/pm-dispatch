@@ -335,30 +335,55 @@ case_the_awk_scan_keeps_the_paths_of_the_pattern_loop() {
 # Behavior: a scan that fails, whole or part way, stops the refresh with a non-zero status and keeps every
 # stored row; the reconciliation would otherwise delete the rows of the files it did not list (CC-690).
 # Steps: index a 5-file repository, then refresh with the scan's awk failing before any output, with it
-# failing after one line, and with `git ls-files` failing; assert each refresh fails and 5 rows stay.
+# failing after one line, with `git ls-files` failing and with the scan's sort failing after one line; do
+# the last two again on the pattern loop (an ignore file with a pattern); assert each refresh fails and the
+# stored paths and a query's answer are the same as before.
+# chunk_hits <repo> <text>: how many stored chunks hold the text, read straight from the database (a
+# `pmctl context query` would refresh the index first); "error" when the database cannot be read.
+chunk_hits() {
+  sqlite3 "$1/.pm-dispatch/ctx/context.db" "SELECT COUNT(*) FROM file_chunks WHERE text LIKE '%$2%';" 2>/dev/null | tr -d '\r' || echo error
+}
+
 case_a_failed_scan_keeps_the_index() {
   local name="index plan: a scan that fails, whole or part way, stops the refresh and keeps every row"
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
-  local repo mode stubs real_awk real_git out rows bad=""
-  repo="$(new_repo plan-scanfail 5)"
-  refresh "$repo" >/dev/null
-  real_awk="$(command -v awk)"; real_git="$(command -v git)"
-  for mode in awk-none awk-one git; do
-    stubs="$tmp_root/scanfail-$mode"
-    case "$mode" in
-      awk-none)
-        make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real_awk\" \"\$@\"" ;;
-      awk-one)
-        make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then IFS= read -r l; printf "%s/%s\n" "$PMCTL_SCAN_ROOT" "$l"; exit 1; fi' \
-          "exec \"$real_awk\" \"\$@\"" ;;
-      git)
-        make_stub "$stubs" git 'case " $* " in *" ls-files "*) exit 128 ;; esac' "exec \"$real_git\" \"\$@\"" ;;
-    esac
-    out="$(PATH="$stubs:$PATH" refresh "$repo")"
-    rows="$(db_paths "$repo" | grep -c . || true)"
-    [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$rows" -eq 5 ]] \
-      || bad+=" [$mode: out='${out:0:160}' rows=$rows]"
+  local repo loop mode stubs real_awk real_git real_sort out before after hits_before hits_after bad=""
+  real_awk="$(command -v awk)"; real_git="$(command -v git)"; real_sort="$(command -v sort)"
+  # The same failures on the one-awk path (no ignore file) and on the pattern loop (an ignore file whose
+  # pattern matches nothing), plus a sort that fails part way on both.
+  for loop in no yes; do
+    repo="$(new_repo "plan-scanfail-$loop" 5)"
+    if [[ "$loop" == yes ]]; then
+      mkdir -p "$repo/.pm-dispatch/ctx"
+      printf '%s\n' 'no-such-name-anywhere' > "$repo/.pm-dispatch/ctx/ignore"
+    fi
+    refresh "$repo" >/dev/null
+    before="$(db_paths "$repo")"
+    hits_before="$(chunk_hits "$repo" 'line one of 3')"
+    for mode in awk-none awk-one git sort-one; do
+      [[ "$loop" == yes && "$mode" == awk-* ]] && continue
+      stubs="$tmp_root/scanfail-$loop-$mode"
+      case "$mode" in
+        awk-none)
+          make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real_awk\" \"\$@\"" ;;
+        awk-one)
+          make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then IFS= read -r l; printf "%s/%s\n" "$PMCTL_SCAN_ROOT" "$l"; exit 1; fi' \
+            "exec \"$real_awk\" \"\$@\"" ;;
+        git)
+          make_stub "$stubs" git 'case " $* " in *" ls-files "*) exit 128 ;; esac' "exec \"$real_git\" \"\$@\"" ;;
+        sort-one)
+          # The scan's sort reads the listing from a pipe and is given no argument.
+          make_stub "$stubs" sort 'if [ "$#" -eq 0 ]; then IFS= read -r l; printf "%s\n" "$l"; cat >/dev/null; exit 2; fi' \
+            "exec \"$real_sort\" \"\$@\"" ;;
+      esac
+      out="$(PATH="$stubs:$PATH" refresh "$repo")"
+      after="$(db_paths "$repo")"
+      hits_after="$(chunk_hits "$repo" 'line one of 3')"
+      [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && -n "$before" && "$after" == "$before" \
+         && "$hits_before" -ge 1 && "$hits_after" == "$hits_before" ]] \
+        || bad+=" [loop=$loop $mode: out='${out:0:160}' rows=$(grep -c . <<<"$after" || true) hits=$hits_before/$hits_after]"
+    done
   done
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
@@ -381,6 +406,8 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
   printf '%s\n' "# m" > "$mem/MEMORY.md"
   out="$(PATH="$stubs:$PATH" refresh "$tree")"
   [[ "$out" == *"1 indexed"* && "$(db_paths "$tree")" == "docs/p.md" ]] || bad+=" [plain: '${out:0:160}' paths='$(db_paths "$tree")']"
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context index "$tree" 2>&1)" || true
+  [[ "$out" == *"find could not read part of the tree"* ]] || bad+=" [no warning: '${out:0:160}']"
   rc=0
   PATH="$stubs:$PATH" bash -c '
     . "$1/runtime/lib/pmctl-context.sh"
@@ -409,16 +436,19 @@ case_an_empty_scan_still_removes_rows() {
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
   local repo out rows
+  local before
   repo="$(new_repo plan-empty 3)"
   refresh "$repo" >/dev/null
+  before="$(sqlite3 "$repo/.pm-dispatch/ctx/context.db" 'SELECT COUNT(*) FROM files;' 2>/dev/null | tr -d '\r')" || before=""
   git -C "$repo" rm -q -r docs
   git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m gone
   out="$(refresh "$repo")"
-  rows="$(db_paths "$repo" | grep -c . || true)"
-  if [[ "$out" != FAILED* && "$rows" -eq 0 ]]; then
+  # A count that must succeed: a database that cannot be read would also show no paths.
+  rows="$(sqlite3 "$repo/.pm-dispatch/ctx/context.db" 'SELECT COUNT(*) FROM files;' 2>/dev/null | tr -d '\r')" || rows="unreadable"
+  if [[ "$out" != FAILED* && "$before" == 3 && "$rows" == 0 ]]; then
     pass "$name"
   else
-    fail "$name" "out='${out:0:200}' rows=$rows"
+    fail "$name" "out='${out:0:200}' before=$before rows=$rows"
   fi
 }
 
@@ -436,10 +466,11 @@ case_the_stat_flavour_is_probed_once() {
   printf 'x\n' > "$tmp_root/probe-file.md"
   got="$(PATH="$stubs:$PATH" bash -c '
     . "$1/runtime/lib/pmctl-context.sh"
-    _ctx_batch_mtimes "$2" >/dev/null
-    _ctx_batch_stat_records "$2" >/dev/null
-    echo done
-  ' _ "$REPO_ROOT" "$tmp_root/probe-file.md" 2>&1)" || true
+    # Into files, not $(...): a command substitution would run each call in a subshell of its own.
+    _ctx_batch_mtimes "$2" > "$3/probe-a"
+    _ctx_batch_stat_records "$2" > "$3/probe-b"
+    [[ "$(<"$3/probe-a")" == *"$2"* && "$(<"$3/probe-b")" == *"$2"* ]] && echo done || echo "outputs: [$(<"$3/probe-a")] [$(<"$3/probe-b")]"
+  ' _ "$REPO_ROOT" "$tmp_root/probe-file.md" "$tmp_root" 2>&1)" || true
   local probes
   probes="$(grep -cE '^(-c %Y|-f %m) \.$' "$log" || true)"
   if [[ "$got" == "done" && "$probes" -eq 1 ]]; then
