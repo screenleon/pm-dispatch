@@ -393,7 +393,8 @@ case_a_failed_scan_keeps_the_index() {
 # checked: only a listing that really failed stops a refresh (CC-690).
 # Steps: with a `find` stub that runs the real one and then exits 1, index a non-git tree through pmctl and
 # a memory directory through _ctx_index_tree; assert both succeed and index their files, and the warning is
-# printed; with a `find` that exits 2, assert the refresh fails and keeps the row.
+# printed; with a `find` that lists nothing and exits 1, and with one that exits 2, assert the refresh fails
+# and keeps the row.
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
   local name="index plan: a find that reports an unreadable directory still indexes the files it listed"
   should_run "$name" || return 0
@@ -414,12 +415,40 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
     _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 0 memory >/dev/null 2>&1
   ' _ "$REPO_ROOT" "$mem" || rc=$?
   [[ "$rc" -eq 0 && "$(db_paths "$mem")" == "MEMORY.md" ]] || bad+=" [memory: rc=$rc paths='$(db_paths "$mem")']"
+  # A 1 with nothing listed cannot be told from a tree that could not be read at all: it fails, and the
+  # stored row stays.
+  make_stub "$stubs-empty" find 'exit 1'
+  out="$(PATH="$stubs-empty:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
+    || bad+=" [find rc 1, no listing: '${out:0:160}' paths='$(db_paths "$tree")']"
   # Any other status of find is a failed listing: an index of a stored tree keeps its rows.
   make_stub "$stubs-2" find "\"$real\" \"\$@\"" 'exit 2'
   out="$(PATH="$stubs-2:$PATH" refresh "$tree")"
   [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
     || bad+=" [find rc 2: '${out:0:160}' paths='$(db_paths "$tree")']"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
+# Behavior: `pmctl context status` on a failed listing says freshness cannot be judged and exits non-zero,
+# instead of counting every stored file as deleted (CC-690).
+# Steps: index a 3-file repository; run status with the scan's awk failing; assert a non-zero exit and the
+# message; run it without the stub; assert it reports fresh.
+case_status_on_a_failed_listing_does_not_count_deletions() {
+  local name="index plan: context status on a failed listing exits non-zero instead of reporting deletions"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo stubs="$tmp_root/status-awkfail" real out rc=0 ok
+  repo="$(new_repo plan-status 3)"
+  refresh "$repo" >/dev/null
+  real="$(command -v awk)"
+  make_stub "$stubs" awk 'if [ -n "${PMCTL_SCAN_ROOT:-}" ]; then exit 1; fi' "exec \"$real\" \"\$@\""
+  out="$(PATH="$stubs:$PATH" "$PMCTL" context status "$repo" --json 2>&1)" || rc=$?
+  ok="$("$PMCTL" context status "$repo" --json 2>/dev/null | jq -r '.freshness' 2>/dev/null || true)"
+  if [[ "$rc" -ne 0 && "$out" == *"freshness cannot be judged"* && "$ok" == fresh ]]; then
+    pass "$name"
+  else
+    fail "$name" "rc=$rc out='${out:0:200}' unstubbed freshness='$ok'"
+  fi
 }
 
 # Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
@@ -800,6 +829,7 @@ case_a_failed_scan_keeps_the_index
 case_an_empty_scan_still_removes_rows
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing
 case_a_real_unreadable_directory_keeps_indexing
+case_status_on_a_failed_listing_does_not_count_deletions
 case_a_scan_list_that_cannot_be_kept_keeps_the_index
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly

@@ -1010,10 +1010,9 @@ _ctx_find_index_files() {
   local root="$1" mode="$2"
   case "$mode" in
     memory)
-      find "$root" \
+      _ctx_find_sorted "$root" \
         -not -path '*/.pm-dispatch/*' \
-        -type f \( -name '*.md' -o -name '*.jsonl' \) 2>/dev/null | sort
-      _ctx_find_sorted_ok "${PIPESTATUS[@]}"
+        -type f \( -name '*.md' -o -name '*.jsonl' \)
       ;;
     *)
       # Prefer git's own view of the tree: it respects every nested
@@ -1120,7 +1119,7 @@ _ctx_path_matches_ignore_patterns() {
 # directory names directly, since there is no .gitignore to consult here.
 _ctx_find_index_files_walk() {
   local root="$1"
-  find "$root" \
+  _ctx_find_sorted "$root" \
     -not -path '*/.git/*' \
     -not -path '*/.pm-dispatch/*' \
     -not -path '*/node_modules/*' \
@@ -1144,24 +1143,33 @@ _ctx_find_index_files_walk() {
       -name '*.yaml' -o -name '*.yml'  -o \
       -name '*.json' -o \
       -name '*.txt' \
-    \) 2>/dev/null | sort
-  _ctx_find_sorted_ok "${PIPESTATUS[@]}"
+    \)
 }
 
-# _ctx_find_sorted_ok <status of find> <status of sort>: the status of a `find | sort` listing for the
-# refresh, which stops when a listing fails. find exits 1 when one directory cannot be read, while it still
-# lists every other file, and that listing is what a refresh has always indexed (with pipefail on, as pmctl
-# runs, the pipeline itself would report the 1 and stop every refresh of such a tree), so a 1 only prints a
-# warning. Any other status of find (a signal, a bad invocation) or a failed sort fails the listing.
-_ctx_find_sorted_ok() {
-  local find_rc="${1:-1}" sort_rc="${2:-1}"
+# _ctx_find_sorted <find arguments...>: `find <arguments> | sort` for a listing the refresh relies on, which
+# stops when a listing fails. find exits 1 when one directory cannot be read, while it still lists every
+# other file, and that listing is what a refresh has always indexed (with pipefail on, as pmctl runs, the
+# pipeline itself would report the 1 and stop every refresh of such a tree), so a 1 with a listing only prints
+# a warning. A 1 with nothing listed fails: it cannot be told from a tree that could not be read at all, whose
+# rows the reconciliation would delete. Any other status of find (a signal, a bad invocation) or a failed
+# sort fails too.
+_ctx_find_sorted() {
+  local out status find_rc sort_rc
+  # The statuses ride on a last line of their own, so the listing needs no scratch file.
+  out="$(find "$@" 2>/dev/null | sort; printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")"
+  status="${out##*$'\n'}"
+  out="${out%$'\n'*}"
+  out="${out%$'\n'}"
+  find_rc="${status% *}"
+  sort_rc="${status#* }"
   [[ "$sort_rc" == 0 ]] || return 1
   case "$find_rc" in
-    0) return 0 ;;
-    1) printf 'pmctl context index: find could not read part of the tree; files there are left out\n' >&2
-       return 0 ;;
+    0) ;;
+    1) [[ -n "$out" ]] || return 1
+       printf 'pmctl context index: find could not read part of the tree; files there are left out\n' >&2 ;;
     *) return 1 ;;
   esac
+  [[ -z "$out" ]] || printf '%s\n' "$out"
 }
 
 # ── Shared index core (plane-agnostic) ────────────────────────────────────────
@@ -1671,10 +1679,16 @@ pmctl_context_status() {
     # fast path did before it was fixed -- this loop is a separate call site
     # with its own copy of the same per-file cost, so it needed the same fix).
     local -a _status_abs=()
+    # A listing that failed cannot say what changed: every stored file would count as deleted.
+    local _status_list
+    if ! _status_list="$(_ctx_find_index_files "$repo_root" repo)"; then
+      printf 'pmctl context status: listing the files to index failed; freshness cannot be judged\n' >&2
+      return 1
+    fi
     while IFS= read -r abs; do
       [[ -f "$abs" ]] || continue
       _status_abs+=("$abs")
-    done < <(_ctx_find_index_files "$repo_root" repo)
+    done <<< "$_status_list"
     declare -A _status_cur_mtimes=()
     if [[ "${#_status_abs[@]}" -gt 0 ]]; then
       local _sm_mtime _sm_path
