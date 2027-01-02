@@ -461,12 +461,13 @@ case_a_scan_list_that_cannot_be_kept_keeps_the_index() {
   for step in read write; do
     got="$(bash -c '
       . "$1/runtime/lib/pmctl-context.sh"
+      made_log="$4"
       if [[ "$3" == read ]]; then
         # A function takes precedence over the builtin: fail only the read-back of the listing.
         mapfile() { [[ "${2:-}" == _ctx_scan_abs ]] && return 1; builtin mapfile "$@"; }
       else
         # The run'"'"'s scratch directory, with a directory where the scan file goes.
-        mktemp() { local d; d="$(command mktemp "$@")" || return; [[ "$*" == *ctx-XXXXXX* ]] && { mkdir "$d/scan"; printf "%s\n" "$d" >> "$4"; }; printf "%s\n" "$d"; }
+        mktemp() { local d; d="$(command mktemp "$@")" || return; [[ "$*" == *ctx-XXXXXX* ]] && { mkdir "$d/scan"; printf "%s\n" "$d" >> "$made_log"; }; printf "%s\n" "$d"; }
       fi
       _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 1 repo >/dev/null 2>&1
       echo "rc=$?"
