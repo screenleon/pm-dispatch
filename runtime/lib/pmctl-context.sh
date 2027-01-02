@@ -1262,8 +1262,13 @@ _ctx_index_tree() {
     return 1
   fi
   # Both steps are checked for the same reason: a list that cannot be read back, or a scan file that cannot
-  # be written, would leave the planner and the reconciliation with fewer paths than the tree holds.
-  if ! mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list" || ! printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"; then
+  # be written, would leave the planner and the reconciliation with fewer paths than the tree holds. mapfile
+  # returns 0 when a read fails part way, so the list ends in a mark (no path: paths here are absolute) that
+  # has to come back as the last line.
+  if ! printf '%s\n' '@end' >> "$ctx_tmp/scan.list" || ! mapfile -t _ctx_scan_abs < "$ctx_tmp/scan.list" \
+    || [[ "${#_ctx_scan_abs[@]}" -eq 0 || "${_ctx_scan_abs[${#_ctx_scan_abs[@]}-1]}" != '@end' ]] \
+    || ! unset '_ctx_scan_abs[${#_ctx_scan_abs[@]}-1]' \
+    || ! printf '%s\n' "${_ctx_scan_abs[@]}" > "$ctx_tmp/scan"; then
     printf 'pmctl context index: the list of files to index could not be kept; the index is kept as it was\n' >&2
     _ctx_index_tmp_cleanup "$ctx_tmp"
     return 1

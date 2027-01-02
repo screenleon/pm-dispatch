@@ -393,13 +393,13 @@ case_a_failed_scan_keeps_the_index() {
 # checked: only a listing that really failed stops a refresh (CC-690).
 # Steps: with a `find` stub that runs the real one and then exits 1, index a non-git tree through pmctl and
 # a memory directory through _ctx_index_tree; assert both succeed and index their files, and the warning is
-# printed; with a `find` that lists nothing and exits 1, and with one that exits 2, assert the refresh fails
-# and keeps the row.
+# printed; with a `find` that lists nothing and exits 1, with one that exits 2, and with a `sort` that fails
+# after one line, assert the refresh fails and keeps the rows.
 case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
   local name="index plan: a find that reports an unreadable directory still indexes the files it listed"
   should_run "$name" || return 0
   th_require_cmd "$name" sqlite3 || return 0
-  local stubs="$tmp_root/find-exit1" real tree="$tmp_root/find-plain" mem="$tmp_root/find-mem" out rc bad=""
+  local stubs="$tmp_root/find-exit1" real tree="$tmp_root/find-plain" mem="$tmp_root/find-mem" out rc before bad=""
   real="$(command -v find)"
   make_stub "$stubs" find "\"$real\" \"\$@\"" 'exit 1'
   mkdir -p "$tree/docs" "$mem"
@@ -426,6 +426,15 @@ case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
   out="$(PATH="$stubs-2:$PATH" refresh "$tree")"
   [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(db_paths "$tree")" == "docs/p.md" ]] \
     || bad+=" [find rc 2: '${out:0:160}' paths='$(db_paths "$tree")']"
+  # So is a sort that fails after one line, whatever find said: both stored rows stay.
+  printf '%s\n' "# q" > "$tree/docs/q.md"
+  refresh "$tree" >/dev/null
+  before="$(db_paths "$tree")"
+  make_stub "$stubs-sort" sort 'if [ "$#" -eq 0 ]; then IFS= read -r l; printf "%s\n" "$l"; cat >/dev/null; exit 2; fi' \
+    "exec \"$(command -v sort)\" \"\$@\""
+  out="$(PATH="$stubs-sort:$PATH" refresh "$tree")"
+  [[ "$out" == FAILED* && "$out" == *"listing the files to index failed"* && "$(grep -c . <<<"$before")" -eq 2 && "$(db_paths "$tree")" == "$before" ]] \
+    || bad+=" [sort fails part way: '${out:0:160}' paths='$(db_paths "$tree")']"
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
@@ -475,10 +484,11 @@ case_a_real_unreadable_directory_keeps_indexing() {
   fi
 }
 
-# Behavior: when the checked listing cannot be read back, or the scan file for the planner cannot be written,
-# the refresh stops and keeps every row (CC-690).
-# Steps: index a 3-file repository; through the library, refresh once with `mapfile` of the listing failing
-# and once with the scan file made a directory; assert each returns 1 and the stored paths are unchanged.
+# Behavior: when the checked listing cannot be read back, is read back only in part, or the scan file for the
+# planner cannot be written, the refresh stops and keeps every row (CC-690).
+# Steps: index a 3-file repository; through the library, refresh once with `mapfile` of the listing failing,
+# once with it reading one line and returning 0, and once with the scan file made a directory; assert each
+# returns 1 and the stored paths are unchanged.
 case_a_scan_list_that_cannot_be_kept_keeps_the_index() {
   local name="index plan: a scan list that cannot be read back or written stops the refresh and keeps every row"
   should_run "$name" || return 0
@@ -487,13 +497,16 @@ case_a_scan_list_that_cannot_be_kept_keeps_the_index() {
   repo="$(new_repo plan-keptlist 3)"
   refresh "$repo" >/dev/null
   before="$(db_paths "$repo")"
-  for step in read write; do
+  for step in read short write; do
     got="$(bash -c '
       . "$1/runtime/lib/pmctl-context.sh"
       made_log="$4"
       if [[ "$3" == read ]]; then
         # A function takes precedence over the builtin: fail only the read-back of the listing.
         mapfile() { [[ "${2:-}" == _ctx_scan_abs ]] && return 1; builtin mapfile "$@"; }
+      elif [[ "$3" == short ]]; then
+        # What the builtin does when a read fails part way: the lines so far, and status 0.
+        mapfile() { if [[ "${2:-}" == _ctx_scan_abs ]]; then builtin mapfile -n 1 "$@"; else builtin mapfile "$@"; fi; }
       else
         # The run'"'"'s scratch directory, with a directory where the scan file goes.
         mktemp() { local d; d="$(command mktemp "$@")" || return; [[ "$*" == *ctx-XXXXXX* ]] && { mkdir "$d/scan"; printf "%s\n" "$d" >> "$made_log"; }; printf "%s\n" "$d"; }
