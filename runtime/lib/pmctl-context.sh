@@ -1013,6 +1013,7 @@ _ctx_find_index_files() {
       find "$root" \
         -not -path '*/.pm-dispatch/*' \
         -type f \( -name '*.md' -o -name '*.jsonl' \) 2>/dev/null | sort
+      _ctx_find_sorted_ok "${PIPESTATUS[@]}"
       ;;
     *)
       # Prefer git's own view of the tree: it respects every nested
@@ -1144,6 +1145,16 @@ _ctx_find_index_files_walk() {
       -name '*.json' -o \
       -name '*.txt' \
     \) 2>/dev/null | sort
+  _ctx_find_sorted_ok "${PIPESTATUS[@]}"
+}
+
+# _ctx_find_sorted_ok <status of find> <status of sort>: the status of a `find | sort` listing for the
+# refresh, which stops when a listing fails. Only sort counts: find exits 1 when one directory cannot be
+# read, while it still lists every other file, and that listing is what a refresh has always indexed
+# (with pipefail on, as pmctl runs, the pipeline itself would report the 1 and stop every refresh of
+# such a tree).
+_ctx_find_sorted_ok() {
+  [[ "${2:-1}" == 0 ]]
 }
 
 # ── Shared index core (plane-agnostic) ────────────────────────────────────────

@@ -363,6 +363,43 @@ case_a_failed_scan_keeps_the_index() {
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
+# Behavior: in a tree that is not a git repository, and for the memory plane, a `find` that reports a
+# directory it cannot read (exit 1) still has every file it listed indexed, as before the scan's status was
+# checked: only a listing that really failed stops a refresh (CC-690).
+# Steps: with a `find` stub that runs the real one and then exits 1, index a non-git tree through pmctl and
+# a memory directory through _ctx_index_tree; assert both succeed and index their files. Where not root, also
+# index a non-git tree with a real unreadable directory and assert the readable file is indexed.
+case_a_find_that_reports_an_unreadable_directory_keeps_indexing() {
+  local name="index plan: a find that reports an unreadable directory still indexes the files it listed"
+  should_run "$name" || return 0
+  th_require_cmd "$name" sqlite3 || return 0
+  local stubs="$tmp_root/find-exit1" real tree="$tmp_root/find-plain" mem="$tmp_root/find-mem" out rc bad=""
+  real="$(command -v find)"
+  make_stub "$stubs" find "\"$real\" \"\$@\"" 'exit 1'
+  mkdir -p "$tree/docs" "$mem"
+  printf '%s\n' "# p" > "$tree/docs/p.md"
+  printf '%s\n' "# m" > "$mem/MEMORY.md"
+  out="$(PATH="$stubs:$PATH" refresh "$tree")"
+  [[ "$out" == *"1 indexed"* && "$(db_paths "$tree")" == "docs/p.md" ]] || bad+=" [plain: '${out:0:160}' paths='$(db_paths "$tree")']"
+  rc=0
+  PATH="$stubs:$PATH" bash -c '
+    . "$1/runtime/lib/pmctl-context.sh"
+    _ctx_index_tree "$2" "$2/.pm-dispatch/ctx/context.db" 0 memory >/dev/null 2>&1
+  ' _ "$REPO_ROOT" "$mem" || rc=$?
+  [[ "$rc" -eq 0 && "$(db_paths "$mem")" == "MEMORY.md" ]] || bad+=" [memory: rc=$rc paths='$(db_paths "$mem")']"
+  if [[ "$(id -u)" != 0 ]]; then
+    local locked="$tmp_root/find-locked"
+    mkdir -p "$locked/ok" "$locked/shut"
+    printf '%s\n' "# a" > "$locked/ok/a.md"
+    printf '%s\n' "# b" > "$locked/shut/b.md"
+    chmod 000 "$locked/shut"
+    out="$(refresh "$locked")"
+    chmod 755 "$locked/shut"
+    [[ "$out" == *"1 indexed"* && "$(db_paths "$locked")" == "ok/a.md" ]] || bad+=" [real unreadable dir: '${out:0:160}']"
+  fi
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
+}
+
 # Behavior: a scan that succeeds and lists no file still removes the rows of the files that are gone, so
 # the check for a failed scan does not keep a stale index (CC-690).
 # Steps: index a 3-file repository, remove all three from git and the tree, refresh; assert the refresh
@@ -674,6 +711,7 @@ case_a_covered_tree_starts_no_setup_process
 case_the_awk_scan_keeps_the_paths_of_the_pattern_loop
 case_a_failed_scan_keeps_the_index
 case_an_empty_scan_still_removes_rows
+case_a_find_that_reports_an_unreadable_directory_keeps_indexing
 case_the_stat_flavour_is_probed_once
 case_a_covered_hardlinked_gitignore_passes_quietly
 case_a_backslash_in_a_git_root_keeps_the_index

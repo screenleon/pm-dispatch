@@ -2551,7 +2551,7 @@ symlink 或改名的 adapter 仍被拒絕。
 - 等價性：scan 的輸出與 main 逐位元組相同（本 repo 551 個路徑；巢狀的 node_modules、vendor、.cache、.pm-dispatch，近似名稱，被 git 加引號的名稱，root 含反斜線，`core.quotePath=false` 下的非 UTF-8 位元組）。
 - 量測（雲端 Linux，git 經過一層包裝，每次 git 呼叫較慢）：空刷新暖 p50 約 252 → 180 毫秒（交錯兩輪）；setup 46 → 3、scan 71 → 47 毫秒。原生 Windows 待量。
 - 測試：`test-context-index-plan.sh` 兩個新案例（已涵蓋的樹刷新時不跑 dirname、mkdir、git check-ignore 與連結數 stat；awk 掃描與模式迴圈留下相同路徑）；四種變異（拿掉涵蓋捷徑、一律 mkdir、awk 不排除 vendor、awk 漏掉 jsx）都會失敗；mawk 下 19 項全過。
-- 初審（`gate-20270102-003548-f3037c`）NO-GO：scan 的 `awk` 失敗時呼叫端看不到（`mapfile < <(...)` 丟掉結束碼），對帳把沒列出的檔案當成已刪除，回報成功；`git ls-files` 失敗在 main 上就會清空索引。現在列檔輸出先寫到檔案、檢查結束碼，awk 路徑要求 git、awk、sort 三段都成功，迴圈路徑要求 git 與 sort 成功；失敗就停止刷新、保留原有的列。同時補上審查指出的測試缺口：stat 探測只跑一次、已涵蓋的硬連結 `.gitignore` 不印警告、git repo 的 root 含反斜線、真的沒有檔案的成功掃描仍會刪列。
+- 初審（`gate-20270102-003548-f3037c`）NO-GO：scan 的 `awk` 失敗時呼叫端看不到（`mapfile < <(...)` 丟掉結束碼），對帳把沒列出的檔案當成已刪除，回報成功；`git ls-files` 失敗在 main 上就會清空索引。現在列檔輸出先寫到檔案、檢查結束碼，awk 路徑要求 git、awk、sort 三段都成功，迴圈路徑要求 git 與 sort 成功；失敗就停止刷新、保留原有的列。非 git 目錄與記憶平面用 `find | sort` 列檔，只看 sort 的結束碼：`find` 讀不到一個子目錄時回傳 1 但仍列出其他檔案，pmctl 開了 pipefail，若照整條管線判斷，這種目錄每次刷新都會失敗（重審前由電腦上的 session 讀程式發現並重現）。同時補上審查指出的測試缺口：stat 探測只跑一次、已涵蓋的硬連結 `.gitignore` 不印警告、git repo 的 root 含反斜線、真的沒有檔案的成功掃描仍會刪列。
 - 原生 Windows（Git Bash 5.2.15、gawk 5.0.0、外部程式啟動約 32 到 40 毫秒，551 檔，main 與 head 交錯各兩輪）：warm p50 1,927 / 1,953 → 1,652 / 1,617 毫秒（約 −16%）；setup 238 / 249 → 56 / 59、scan 339 / 335 → 228 / 223、stats 266 / 267 → 234 / 247。head 剩下最大的一段是 `sha1_candidates` 約 313 毫秒。stats 段沒有少跑行程（沒有變動的刷新只呼叫一次批次 `stat`），省下的應該是少一個 `$(...)` 子殼層，這點是推論。
 - 沒做：`_ctx_db_init` 與讀已存列的兩個 `sqlite3` 合併（pragma 會輸出、錯誤語意不同，原生 sqlite3 也不能在腳本裡讀 `/tmp` 路徑）；write 階段（約 160 毫秒）的 fts5 探測兩個 `sqlite3`。
 
