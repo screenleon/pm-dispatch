@@ -1031,6 +1031,27 @@ _ctx_find_index_files() {
   esac
 }
 
+# _ctx_read_exclusion_list <file>: set _CTX_EXCLUSION_PATTERNS to the patterns of an exclusion list (one per
+# line, CR stripped, blank lines and # comments skipped); an output global, not a nameref, keeps the library at
+# bash 4.0 (see memory.sh). Fails when the file cannot be opened or is read only in part. `cat` reads it, since
+# its status tells a read error from the end of the file; bash's `read` returns the same status for both, and
+# on an error leaves the variable as it was, so a `read || [[ -n "$line" ]]` loop would never end. That is one
+# process, and only a checkout that has an exclusion list pays it.
+_ctx_read_exclusion_list() {
+  local file="$1" line text
+  _CTX_EXCLUSION_PATTERNS=()
+  # The group hides bash's warning about a NUL byte in the list, which is dropped.
+  { text="$(cat "$file")" || return 1; } 2>/dev/null
+  while [[ -n "$text" ]]; do
+    line="${text%%$'\n'*}"
+    if [[ "$text" == *$'\n'* ]]; then text="${text#*$'\n'}"; else text=""; fi
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    _CTX_EXCLUSION_PATTERNS+=("$line")
+  done
+  return 0
+}
+
 # git-tracked or untracked-but-not-ignored candidates under $root, filtered to
 # the same extension set and always-excluded operational dirs as the `find`
 # fallback. `--exclude-standard` already keeps out anything `.gitignore`,
@@ -1046,32 +1067,6 @@ _ctx_find_index_files() {
 # the already-gitignored `.pm-dispatch/ctx/` state dir, so it is local/per-
 # checkout by default, not team-shared, unless a project deliberately
 # un-ignores it.
-# _ctx_read_exclusion_list <file>: set _CTX_EXCLUSION_PATTERNS to the patterns of an exclusion list (one per
-# line, CR stripped, blank lines and # comments skipped); an output global, not a nameref, keeps the library at
-# bash 4.0 (see memory.sh). Fails when the file cannot be opened, and
-# when it is read only in part: `read` returns the same status at the end of the file and on a read error, so
-# the bytes read, counted before the CR is stripped, must reach the size of the file. The size takes one
-# process, and only a checkout that has an exclusion list pays it.
-_ctx_read_exclusion_list() {
-  local file="$1" line size bytes=0
-  _CTX_EXCLUSION_PATTERNS=()
-  # Byte lengths for ${#line}, whatever the caller's locale.
-  local LC_ALL=C
-  size="$(wc -c < "$file" 2>/dev/null)" || return 1
-  size="${size//[[:space:]]/}"
-  [[ "$size" =~ ^[0-9]+$ ]] || return 1
-  {
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      bytes=$((bytes + ${#line} + 1))
-      line="${line%$'\r'}"
-      [[ -z "$line" || "$line" == \#* ]] && continue
-      _CTX_EXCLUSION_PATTERNS+=("$line")
-    done
-  } < "$file" || return 1
-  # A last line without a newline counts one byte more than the file holds.
-  (( bytes >= size ))
-}
-
 _ctx_find_index_files_git() {
   local root="$1" rel
   local -a extra_patterns=()

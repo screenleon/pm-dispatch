@@ -519,37 +519,37 @@ case_an_unreadable_exclusion_list_stops_the_refresh() {
   if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
-# Behavior: an exclusion list that is read only in part stops the listing, so the patterns after the failed
-# read cannot be lost (`read` returns the same status at the end of a file and on a read error); a list with
-# CRLF line ends, a non-ASCII pattern and no newline at the end is read whole (CC-690).
-# Steps: a 3-file repository whose list excludes docs/doc1.md then docs/doc2.md, with a UTF-8 comment, CRLF and
-# no final newline; list through the library with `read` stopping after one line, then with the builtin (the
-# library under a UTF-8 locale where one is installed); assert the first fails with the message and the second
-# lists docs/doc3.md alone.
+# Behavior: an exclusion list that is read only in part stops the refresh and the status, however little is
+# missing, so no pattern is lost or cut short; a list with CRLF line ends, a NUL and UTF-8 in a comment and no
+# newline at the end is read whole (CC-690).
+# Steps: a 3-file repository whose list excludes docs/doc1.md then docs/doc2.md; index it and assert that only
+# docs/doc3.md is stored; with a `cat` that fails after the first pattern, and one that fails one byte before the
+# end, run index and status; assert each fails, names the list, and leaves the stored row as it was.
 case_an_exclusion_list_read_in_part_stops_the_listing() {
   local name="index plan: an exclusion list read only in part stops the listing, and a whole one is read as written"
   should_run "$name" || return 0
-  local repo list out rc=0 whole utf8
+  th_require_cmd "$name" sqlite3 || return 0
+  local repo list before size real cut cmd out rc stubs bad=""
   repo="$(new_repo plan-ignore-part 3)"
   list="$repo/.pm-dispatch/ctx/ignore"
   mkdir -p "${list%/*}"
-  printf '# r\303\251sum\303\251\r\ndocs/doc1.md\r\ndocs/doc2.md' > "$list"
-  out="$(bash -c '
-    . "$1/runtime/lib/pmctl-context.sh"
-    # A function takes precedence over the builtin: the second read fails as a read error would, and
-    # clears the line as the builtin does.
-    _reads=0
-    read() { _reads=$((_reads + 1)); [[ "$_reads" -le 1 ]] || { line=""; return 1; }; builtin read "$@"; }
-    _ctx_find_index_files_git "$2"
-  ' _ "$REPO_ROOT" "$repo" 2>&1)" || rc=$?
-  utf8="$(locale -a 2>/dev/null | grep -m1 -iE "^(c|en_us)\.utf-?8$" || true)"
-  whole="$(LC_ALL="${utf8:-C}" bash -c '. "$1/runtime/lib/pmctl-context.sh"; _ctx_find_index_files_git "$2"' \
-    _ "$REPO_ROOT" "$repo" 2>&1 | sed "s|^$repo/||")" || true
-  if [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$whole" == "docs/doc3.md" ]]; then
-    pass "$name"
-  else
-    fail "$name" "part: rc=$rc out='${out:0:160}' whole: '${whole:0:160}' (locale ${utf8:-C})"
-  fi
+  printf '# r\303\251sum\303\251 \000\r\ndocs/doc1.md\r\ndocs/doc2.md' > "$list"
+  out="$(refresh "$repo")"
+  before="$(db_rows "$repo")"
+  [[ "$(db_paths "$repo")" == docs/doc3.md ]] || bad+=" [whole: '${out:0:160}' paths='$(db_paths "$repo")']"
+  size="$(wc -c < "$list")"
+  real="$(command -v cat)"
+  for cut in $((size - 12)) $((size - 1)); do
+    stubs="$tmp_root/ignore-cat-$cut"
+    make_stub "$stubs" cat "case \"\$*\" in */ctx/ignore) head -c $cut \"\$1\"; exit 1 ;; esac" "exec \"$real\" \"\$@\""
+    for cmd in index status; do
+      rc=0
+      out="$(PATH="$stubs:$PATH" "$PMCTL" context "$cmd" "$repo" 2>&1)" || rc=$?
+      [[ "$rc" -ne 0 && "$out" == *"cannot read the exclusion list"* && "$(db_rows "$repo")" == "$before" ]] \
+        || bad+=" [$cmd, $cut of $size bytes: rc=$rc out='${out:0:160}' rows='$(db_rows "$repo")']"
+    done
+  done
+  if [[ -z "$bad" ]]; then pass "$name"; else fail "$name" "$bad"; fi
 }
 
 # Behavior: a real directory that cannot be read, in a tree that is not a git repository, leaves the readable
